@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>创作蓝图 · 进度流程图 v1</title>
+<style>
+  :root {
+    --font-display: "Songti SC", "STSong", "Noto Serif SC", serif;
+    --font-sans: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --c-bg: #faf9f7;
+    --c-surface: #ffffff;
+    --c-surface-soft: #f4f2ee;
+    --c-border: #e8e5df;
+    --c-border-strong: #d5d1c8;
+    --c-text: #23211d;
+    --c-text-soft: #6f6a60;
+    --c-text-mute: #9b958a;
+    --c-brand: #10b981;
+    --c-brand-soft: #e6f7f1;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--c-bg);
+    font-family: var(--font-sans);
+    color: var(--c-text);
+    padding: 48px 24px;
+  }
+  .page { max-width: 1080px; margin: 0 auto; }
+  .kicker { font-size: 11px; letter-spacing: .14em; color: var(--c-text-mute); text-transform: uppercase; }
+  h1 { font-family: var(--font-display); font-size: 20px; font-weight: 600; margin-top: 6px; display: flex; align-items: baseline; gap: 10px; }
+  h1 .note { font-family: var(--font-sans); font-size: 12px; font-weight: 400; color: var(--c-text-mute); letter-spacing: .02em; }
+  .legend { display: flex; gap: 16px; margin: 18px 0 8px; font-size: 11px; color: var(--c-text-mute); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  .legend .d-cur i { background: var(--c-text); }
+  .legend .d-done i { background: var(--c-brand); }
+  .legend .d-future i { background: var(--c-surface); border: 1.5px solid var(--c-border-strong); }
+
+  /* 流程图 */
+  .flow {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    margin-top: 24px;
+    overflow-x: auto;
+    padding: 8px 4px 16px;
+  }
+  .flow-step {
+    display: flex;
+    align-items: center;
+    flex: none;
+  }
+  .flow-box {
+    width: 168px;
+    border: 1.5px solid var(--c-border-strong);
+    border-radius: 12px;
+    background: var(--c-surface);
+    padding: 12px 12px 10px;
+    cursor: pointer;
+    transition: all .15s ease;
+    position: relative;
+  }
+  .flow-box:hover { border-color: var(--c-brand); box-shadow: 0 2px 12px rgba(16,185,129,.12); transform: translateY(-2px); }
+  .flow-box .num { font-size: 10px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
+  .flow-box .name { font-family: var(--font-display); font-size: 14px; font-weight: 600; margin-top: 4px; line-height: 1.4; }
+  .flow-box .sum { font-size: 10.5px; color: var(--c-text-soft); margin-top: 6px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .flow-box .tag { display: inline-block; margin-top: 8px; font-size: 9px; letter-spacing: .06em; padding: 2px 7px; border-radius: 999px; }
+  .flow-box.done { border-color: var(--c-brand); background: linear-gradient(180deg, #fbfffd, #f2fbf7); }
+  .flow-box.done .tag { background: var(--c-brand-soft); color: var(--c-brand); }
+  .flow-box.cur { border-color: var(--c-text); background: var(--c-text); }
+  .flow-box.cur .num, .flow-box.cur .name, .flow-box.cur .sum { color: #f6f4ef; }
+  .flow-box.cur .tag { background: rgba(255,255,255,.14); color: #f6f4ef; }
+  .flow-box.future .tag { background: var(--c-surface-soft); color: var(--c-text-mute); border: 1px solid var(--c-border); }
+  .flow-arrow {
+    flex: none;
+    width: 34px;
+    position: relative;
+    align-self: center;
+    height: 20px;
+  }
+  .flow-arrow::before { content: ''; position: absolute; left: 4px; right: 10px; top: 50%; height: 1.5px; background: var(--c-border-strong); }
+  .flow-arrow::after { content: ''; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 5px solid transparent; border-left-color: var(--c-border-strong); }
+
+  .vol-flag { display: inline-flex; align-items: center; gap: 8px; margin-top: 20px; }
+  .vol-flag .v-name { font-family: var(--font-display); font-size: 13px; font-weight: 600; }
+  .vol-flag .v-range { font-size: 11px; color: var(--c-text-mute); }
+  .vol-line { flex: 1; height: 1px; background: var(--c-border); margin-left: 8px; }
+  .prev-next { display: flex; gap: 10px; margin-top: 26px; }
+  .pn-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--c-border-strong); border-radius: 999px; background: var(--c-surface); font-size: 12px; color: var(--c-text-soft); cursor: pointer; }
+  .pn-btn:hover { border-color: var(--c-text); color: var(--c-text); }
+  .pn-btn.primary { background: var(--c-text); color: #f6f4ef; border-color: var(--c-text); }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="kicker">CREATION BLUEPRINT · PROGRESS</div>
+  <h1>进度 <span class="note">已写 1 章 · 目标 100 章 · 第一卷雨夜来电进行中</span></h1>
+  <div class="legend">
+    <span class="d-cur"><i></i>当前章</span>
+    <span class="d-done"><i></i>已写</span>
+    <span class="d-future"><i></i>未写</span>
+  </div>
+
+  <div class="vol-flag">
+    <span class="v-name">第一卷 · 雨夜来电</span>
+    <span class="v-range">第 1 ~ 25 章</span>
+    <span class="vol-line"></span>
+  </div>
+
+  <div class="flow">
+    <!-- 第一章 已写 -->
+    <div class="flow-step">
+      <div class="flow-box done">
+        <div class="num">CHAPTER 01</div>
+        <div class="name">第十通电话</div>
+        <div class="sum">深夜电台，林晚接到一通自称来自十年前的电话，对方准确说出她明天的遭遇。</div>
+        <span class="tag">✓ 已写 2,640 字</span>
+      </div>
+      <div class="flow-arrow"></div>
+    </div>
+    <!-- 当前章 -->
+    <div class="flow-step">
+      <div class="flow-box cur">
+        <div class="num">CHAPTER 02</div>
+        <div class="name">明天的预言</div>
+        <div class="sum">林晚按电话预言行事，果然应验；她开始怀疑来电者与自己失踪有关。</div>
+        <span class="tag">● 当前 · 明天写</span>
+      </div>
+      <div class="flow-arrow"></div>
+    </div>
+    <div class="flow-step">
+      <div class="flow-box future">
+        <div class="num">CHAPTER 03</div>
+        <div class="name">记忆缺口</div>
+        <div class="sum">第二通来电后，林晚发现一段记忆凭空消失，同事却说她从未有过那段记忆。</div>
+        <span class="tag">○ 未写</span>
+      </div>
+      <div class="flow-arrow"></div>
+    </div>
+    <div class="flow-step">
+      <div class="flow-box future">
+        <div class="num">CHAPTER 04</div>
+        <div class="name">旧疤作痛</div>
+        <div class="sum">旧电台仓库的照片里，林晚认出自己十年前的样子，陈嘉刻意回避话题。</div>
+        <span class="tag">○ 未写</span>
+      </div>
+      <div class="flow-arrow"></div>
+    </div>
+    <div class="flow-step">
+      <div class="flow-box future">
+        <div class="num">CHAPTER 05</div>
+        <div class="name">深夜来电</div>
+        <div class="sum">第三通电话预告一场暴雨，林晚决定反向设局验证来电者的真实身份。</div>
+        <span class="tag">○ 未写</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="prev-next">
+    <button class="pn-btn">← 上一章</button>
+    <button class="pn-btn">下一章 →</button>
+    <button class="pn-btn primary">去写作页写第 2 章</button>
+  </div>
+
+  <p style="margin-top:22px;font-size:10.5px;color:#9b958a;">
+    方案：方框 = 一章（章号 / 标题 / 梗概摘要 / 状态标签），箭头 = 流程方向；当前章黑底反白，已写绿边，未写灰边；整行横向滚动，左右按钮翻页。
+  </p>
+</div>
+</body>
+</html>

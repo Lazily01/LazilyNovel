@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>事实抽取横幅 · 样式预览</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #f6f2e9; color: #23211d;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 14px; padding: 40px 24px 80px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  .label { font-size: 12px; color: #a49d8c; letter-spacing: .08em; margin: 36px 0 10px; }
+  .label:first-child { margin-top: 0; }
+  .title { font-size: 18px; font-weight: 600; margin-bottom: 20px; }
+  .stage {
+    position: relative;
+    background: #fdfcf7;
+    border: 1px solid #e6dfcf;
+    border-radius: 12px;
+    overflow: hidden;
+    min-height: 120px;
+  }
+  /* 写作页顶部假氛围 */
+  .stage::before {
+    content: ""; display: block; height: 28px;
+    background: linear-gradient(#fdfcf7, #fdfcf7);
+  }
+
+  /* ═══ 方案A：通栏细条（克制版） ═══ */
+  .bar-a {
+    position: sticky; top: 0; z-index: 40;
+    display: flex; align-items: center; gap: 9px;
+    padding: 7px 16px;
+    background: #fdfcf7;
+    border-bottom: 1px solid #e6dfcf;
+    font-size: 12px; color: #6b6557;
+  }
+  .bar-a .ic { display: inline-flex; flex-shrink: 0; color: #10b981; }
+  .bar-a .ic.spin svg { animation: rot 1s linear infinite; }
+  .bar-a .txt { font-weight: 500; font-variant-numeric: tabular-nums; }
+  .bar-a .num { color: #23211d; font-weight: 600; }
+  .bar-a .track {
+    flex: 1; max-width: 260px; height: 4px; margin-left: auto;
+    border-radius: 999px; background: #f4efe4; overflow: hidden;
+  }
+  .bar-a .fill { display: block; height: 100%; width: 55%; background: #10b981; border-radius: 999px; }
+  .bar-a .x {
+    margin-left: 8px; width: 20px; height: 20px; display: grid; place-items: center;
+    border: none; background: transparent; color: #a49d8c; cursor: pointer; border-radius: 6px;
+  }
+  .bar-a .x:hover { background: #f4efe4; color: #6b6557; }
+  .bar-a.done .ic { color: #059669; }
+  .bar-a.done .txt { color: #059669; font-weight: 600; }
+  .bar-a.done .fill { background: #059669; }
+
+  /* ═══ 方案B：悬浮胶囊（轻状态条） ═══ */
+  .stage-b { padding-top: 46px; }
+  .pill-b {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px 6px 12px;
+    background: #fdfcf7;
+    border: 1px solid #e6dfcf;
+    border-radius: 999px;
+    box-shadow: 0 1px 3px rgba(35, 33, 29, 0.06), 0 4px 14px rgba(35, 33, 29, 0.05);
+    font-size: 12px; color: #6b6557;
+    white-space: nowrap;
+  }
+  .pill-b .ic { display: inline-flex; flex-shrink: 0; color: #10b981; }
+  .pill-b .ic.spin svg { animation: rot 1s linear infinite; }
+  .pill-b .txt { font-weight: 500; font-variant-numeric: tabular-nums; }
+  .pill-b .num { color: #23211d; font-weight: 600; }
+  .pill-b .track { width: 140px; height: 3px; margin: 0 2px; border-radius: 999px; background: #f4efe4; overflow: hidden; }
+  .pill-b .fill { display: block; height: 100%; width: 55%; background: #10b981; border-radius: 999px; }
+  .pill-b .x {
+    width: 18px; height: 18px; display: grid; place-items: center;
+    border: none; background: transparent; color: #a49d8c; cursor: pointer; border-radius: 999px;
+  }
+  .pill-b .x:hover { background: #f4efe4; color: #6b6557; }
+  .pill-b.done { border-color: #d1fae5; }
+  .pill-b.done .ic { color: #059669; }
+  .pill-b.done .txt { color: #059669; font-weight: 600; }
+  .pill-b.done .fill { background: #059669; width: 100%; }
+
+  @keyframes rot { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title">事实抽取横幅 · 两版样式预览</div>
+
+  <div class="label">方案A · 通栏细条（克制，信息量完整）</div>
+  <div class="stage">
+    <div class="bar-a">
+      <span class="ic spin">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+      </span>
+      <span class="txt">正在分析世界观 <span class="num">· 第3章 · 55%</span></span>
+      <span class="track"><span class="fill"></span></span>
+      <button class="x" title="隐藏">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div style="padding:16px 16px 0;color:#a49d8c;font-size:12px;">（写作编辑器区域……）</div>
+  </div>
+
+  <div class="label">方案A · 完成态</div>
+  <div class="stage">
+    <div class="bar-a done">
+      <span class="ic">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      </span>
+      <span class="txt">世界观分析完成 <span class="num" style="font-weight:500;">· 第3章</span></span>
+      <span class="track"><span class="fill" style="width:100%;"></span></span>
+      <button class="x" title="隐藏">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div style="padding:16px 16px 0;color:#a49d8c;font-size:12px;">（1.5秒后自动消失）</div>
+  </div>
+
+  <div class="label">方案B · 悬浮胶囊（轻状态条，悬浮在编辑区顶部居中）</div>
+  <div class="stage stage-b">
+    <div class="pill-b">
+      <span class="ic spin">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+      </span>
+      <span class="txt">正在分析世界观 <span class="num">· 第3章 · 55%</span></span>
+      <span class="track"><span class="fill"></span></span>
+      <button class="x" title="隐藏">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div style="padding:52px 16px 16px;color:#a49d8c;font-size:12px;">（写作编辑器区域……）</div>
+  </div>
+
+  <div class="label">方案B · 完成态</div>
+  <div class="stage stage-b">
+    <div class="pill-b done">
+      <span class="ic">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      </span>
+      <span class="txt">世界观分析完成 <span class="num" style="font-weight:500;">· 第3章</span></span>
+      <button class="x" title="隐藏">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div style="padding:52px 16px 16px;color:#a49d8c;font-size:12px;">（1.5秒后自动消失）</div>
+  </div>
+</div>
+</body>
+</html>

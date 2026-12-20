@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>人物工作台 — 预览 v1</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-faint: #a89e86;
+    --c-brand: #10b981;
+    --c-brand-deep: #047857;
+    --c-brand-faint: #ecfdf5;
+    --c-danger: #dc2626;
+    --c-warning: #b45309;
+    --radius: 8px;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+    --shadow-sm: 0 1px 2px 0 rgb(35 33 29 / 0.05);
+    --shadow-md: 0 4px 8px -2px rgb(35 33 29 / 0.07);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans); background: var(--c-bg); color: var(--c-text);
+    font-size: 14px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  .icon { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7;
+          fill: none; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+  .page { max-width: 1280px; margin: 20px auto 60px; padding: 0 24px; }
+
+  /* ── 设计说明条 ── */
+  .design-note {
+    max-width: 1280px; margin: 16px auto 0; padding: 10px 16px;
+    background: var(--c-brand-faint); border: 1px solid rgba(16,185,129,0.25); border-radius: var(--radius);
+    font-size: 12.5px; color: var(--c-brand-deep); line-height: 1.6;
+  }
+  .design-note b { font-weight: 600; }
+
+  /* ── 头部 ── */
+  .wb-head { display: flex; align-items: center; gap: 14px; margin: 16px 0 14px; }
+  .wb-head h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; line-height: 1.35; }
+  .seg {
+    display: inline-flex; background: var(--c-surface); border: 1px solid var(--c-border);
+    border-radius: var(--radius); padding: 2px; margin-left: 10px;
+  }
+  .seg button {
+    font-family: var(--font-sans); font-size: 13px; letter-spacing: 0.02em;
+    border: none; background: none; padding: 5px 14px; border-radius: 6px;
+    color: var(--c-text-soft); cursor: pointer;
+  }
+  .seg button.active { background: var(--c-brand); color: #fff; font-weight: 550; }
+  .range {
+    display: flex; align-items: center; gap: 6px;
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); padding: 5px 10px;
+  }
+  .range label { font-size: 11px; color: var(--c-text-faint); }
+  .range select {
+    font-family: var(--font-sans); font-size: 13px; color: var(--c-text);
+    border: 1px solid var(--c-border); border-radius: 6px; padding: 2px 6px; background: var(--c-surface); cursor: pointer;
+  }
+  .search {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
+    padding: 6px 12px; width: 210px; color: var(--c-text-faint);
+  }
+  .search input {
+    border: none; outline: none; background: none; font-family: var(--font-sans);
+    font-size: 13px; color: var(--c-text); width: 100%;
+  }
+  .search:focus-within { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans);
+    font-size: 13px; letter-spacing: 0.02em; padding: 6px 13px; border-radius: var(--radius);
+    border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text);
+    cursor: pointer; line-height: 1.5;
+  }
+  .btn:hover { background: var(--c-surface-soft); }
+  .btn:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 2px; }
+
+  /* ── 三栏 ── */
+  .wb { display: grid; grid-template-columns: 240px minmax(0,1fr) 380px; gap: 14px; align-items: stretch; }
+  .col {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius);
+    box-shadow: var(--shadow-sm); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .col-title {
+    font-size: 12px; letter-spacing: 0.06em; color: var(--c-text-faint);
+    padding: 12px 14px 6px;
+  }
+  .col-title .n { margin-left: auto; letter-spacing: 0; }
+
+  /* 左：名册 */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 10px; }
+  .chip {
+    font-size: 11px; padding: 2px 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft);
+  }
+  .chip.on { border-color: var(--c-brand); background: var(--c-brand-faint); color: var(--c-brand-deep); font-weight: 550; }
+  .roster { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+  .roster-item {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 7px 8px; border-radius: 6px; border: none; background: none;
+    font-family: var(--font-sans); text-align: left; cursor: pointer;
+  }
+  .roster-item:hover { background: var(--c-surface-soft); }
+  .roster-item:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: -2px; }
+  .roster-item.selected { background: var(--c-brand-faint); }
+  .avatar {
+    width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-display); font-size: 13px; font-weight: 600;
+    background: var(--c-surface-soft); color: var(--c-text-soft);
+    border: 1px solid var(--c-border);
+  }
+  .roster-item.selected .avatar { background: var(--c-brand); border-color: var(--c-brand); color: #fff; }
+  .roster-item .lbl { flex: 1; min-width: 0; }
+  .roster-item .nm { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 550; color: var(--c-text); line-height: 1.4; }
+  .roster-item .ds { display: block; font-size: 11px; color: var(--c-text-faint); line-height: 1.4; }
+  .edited-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-warning); flex-shrink: 0; }
+  .ghost-tag { font-size: 10px; color: var(--c-text-faint); border: 1px dashed var(--c-border); border-radius: 4px; padding: 0 4px; }
+
+  /* 中：关系图 */
+  .graph-wrap { position: relative; flex: 1; min-height: 520px; }
+  .graph-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .graph-hint {
+    position: absolute; left: 14px; bottom: 12px; font-size: 11px; color: var(--c-text-faint);
+    display: flex; gap: 14px;
+  }
+  .graph-hint .k { display: inline-flex; align-items: center; gap: 5px; }
+  .graph-hint .sw { width: 14px; height: 3px; border-radius: 2px; }
+  .graph-toolbar { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .gbtn {
+    width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--c-border);
+    background: var(--c-surface); color: var(--c-text-soft); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .gbtn:hover { background: var(--c-surface-soft); }
+  .gbtn:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 2px; }
+
+  /* 右：人物档案（原弹窗内容就地化） */
+  .profile { flex: 1; overflow-y: auto; padding: 14px 16px 16px; }
+  .profile-head { display: flex; align-items: center; gap: 10px; }
+  .profile-head h2 { font-family: var(--font-display); font-size: 19px; font-weight: 600; line-height: 1.4; }
+  .badge {
+    font-size: 11px; letter-spacing: 0.02em; padding: 1px 8px; border-radius: 999px;
+    background: var(--c-surface-soft); color: var(--c-text-soft); white-space: nowrap;
+  }
+  .badge-tier { background: var(--c-brand-faint); color: var(--c-brand-deep); }
+  .alias-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .alias {
+    font-size: 11.5px; padding: 1px 9px; border-radius: 999px;
+    background: var(--c-surface-soft); color: var(--c-text-soft);
+  }
+  .alias .ed { color: var(--c-warning); }
+  .kv { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.7; }
+  .kv .k { color: var(--c-text-faint); min-width: 30px; }
+  .sec-label {
+    font-size: 12px; color: var(--c-brand-deep); letter-spacing: 0.04em;
+    display: flex; align-items: center; gap: 7px; margin: 16px 0 6px;
+  }
+  .sec-label::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--c-brand); }
+  .sec-label .more { margin-left: auto; color: var(--c-text-faint); font-size: 11px; letter-spacing: 0; }
+
+  /* 外貌卡（档案卡风） */
+  .look-card {
+    margin-top: 10px; padding: 10px 12px;
+    border: 1px solid var(--c-border); border-radius: var(--radius);
+    background: var(--c-bg);
+  }
+  .look-label {
+    font-size: 10.5px; letter-spacing: 0.06em; color: var(--c-text-faint); margin-bottom: 4px;
+  }
+  .look-text {
+    font-family: var(--font-display); font-size: 13px; line-height: 1.8; color: var(--c-text);
+  }
+  .look-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .look-seg { display: inline-flex; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 999px; padding: 1px; }
+  .look-seg button {
+    font-family: var(--font-sans); font-size: 10.5px; border: none; background: none;
+    padding: 1px 9px; border-radius: 999px; color: var(--c-text-soft); cursor: pointer;
+  }
+  .look-seg button.on { background: var(--c-brand); color: #fff; font-weight: 550; }
+  .look-seg button:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .look-meta { margin-top: 4px; font-size: 10.5px; color: var(--c-text-faint); }
+  .evo-item { display: flex; gap: 10px; padding: 7px 0; border-top: 1px dashed var(--c-border); }
+  .evo-item:first-of-type { border-top: none; padding-top: 2px; }
+  .evo-ch {
+    flex-shrink: 0; font-size: 10.5px; font-weight: 600; color: var(--c-brand-deep);
+    background: var(--c-brand-faint); border-radius: 999px; padding: 1px 8px; height: fit-content;
+  }
+  .evo-tag { margin-top: 2px; font-size: 10.5px; font-weight: 550; }
+  .evo-note { margin-top: 8px; font-size: 10.5px; color: var(--c-text-faint); }
+
+  .fold summary { list-style: none; }
+  .fold summary::-webkit-details-marker { display: none; }
+  .fold[open] summary .more { color: var(--c-text-soft); }
+
+  /* 关系列表 */
+  .rel-item {
+    width: 100%; text-align: left; border: none; background: none; cursor: pointer;
+    font-family: var(--font-sans); padding: 8px 6px; border-radius: 6px;
+    border-bottom: 1px dashed var(--c-border);
+  }
+  .rel-item:hover { background: var(--c-surface-soft); }
+  .rel-item:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: -2px; }
+  .rel-item .top { display: flex; align-items: center; gap: 7px; }
+  .rel-item .who { font-size: 13px; font-weight: 550; color: var(--c-text); }
+  .rel-item .st { font-size: 10.5px; padding: 0 7px; border-radius: 999px; }
+  .rel-item .evo { display: block; font-size: 11px; color: var(--c-text-faint); margin-top: 2px; line-height: 1.5; }
+  .st-intimate { background: #fce7f3; color: #be185d; }
+  .st-family { background: #f4efe4; color: #8a5a32; }
+  .st-hostile { background: #fee2e2; color: #dc2626; }
+  .st-social { background: #ecfdf5; color: #059669; }
+  .st-worsen { background: #fee2e2; color: #b91c1c; }
+
+  /* 经历 */
+  .exp-item { display: flex; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--c-border); font-size: 12px; line-height: 1.55; }
+  .exp-item:last-child { border-bottom: none; }
+  .exp-item .ch { color: var(--c-brand-deep); font-weight: 600; white-space: nowrap; }
+  .exp-item .tx { color: var(--c-text-soft); }
+
+  .profile-actions { display: flex; gap: 8px; margin-top: 16px; }
+  .profile-actions .btn { padding: 5px 12px; font-size: 12px; }
+
+  /* ── 演示：写操作用的小对话框（弹窗新角色） ── */
+  .demo-modal-mask {
+    position: fixed; inset: 0; background: rgba(35,33,29,0.35);
+    display: flex; align-items: center; justify-content: center; z-index: 50;
+  }
+  .demo-modal {
+    width: 380px; background: var(--c-surface); border-radius: 12px;
+    box-shadow: 0 24px 48px -14px rgb(35 33 29 / 0.25); padding: 18px 20px;
+  }
+  .demo-modal h3 { font-family: var(--font-display); font-size: 15px; font-weight: 600; }
+  .demo-modal .desc { font-size: 12px; color: var(--c-text-soft); margin-top: 4px; }
+  .demo-modal input {
+    width: 100%; margin-top: 12px; font-family: var(--font-sans); font-size: 13px;
+    padding: 7px 10px; border: 1px solid var(--c-border); border-radius: var(--radius);
+    background: var(--c-bg); color: var(--c-text);
+  }
+  .demo-modal input:focus-visible { outline: 2px solid var(--c-brand-deep); outline-offset: 1px; }
+  .demo-modal .hint { font-size: 11px; color: var(--c-text-faint); margin-top: 6px; }
+  .demo-modal .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+  @media (max-width: 1000px) {
+    .wb { grid-template-columns: 200px minmax(0,1fr); }
+    .col-profile { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<p class="design-note">
+  <b>弹窗策略（本次改版核心）：</b>① <b>看档案 → 右栏</b>，永不弹窗——点节点/名册即切换，关系图始终可见；② <b>写操作（改别名/改关系）→ 小对话框</b>，只装表单与确认，看完即走（点下方「编辑别名」可看演示）；③ <b>跨页深查阅（时间线）→ 跳整页</b>，不再用弹窗中转。原来的 619 行大弹窗四 Tab，就地拆成右栏纵排。右栏加宽至 380px：新增「外貌」卡（正文抽取的首次外貌描写），放名字下方——档案先回答「这个人长什么样」，再看关系与经历；经历/物品折叠防拥挤。
+</p>
+
+<div class="page">
+
+  <!-- 头部 -->
+  <header class="wb-head">
+    <h1>人物</h1>
+    <div class="seg" role="tablist" aria-label="视图切换">
+      <button class="active" role="tab" aria-selected="true">关系图</button>
+      <button role="tab" aria-selected="false">名册</button>
+    </div>
+    <div class="range">
+      <label>章节</label>
+      <select aria-label="起始章"><option>第 1 章</option></select>
+      <span style="font-size:11px;color:var(--c-text-faint)">至</span>
+      <select aria-label="结束章"><option>第 29 章</option><option>第 14 章</option></select>
+    </div>
+    <label class="search">
+      <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg>
+      <input type="search" placeholder="搜索人物、别名…" aria-label="搜索人物">
+    </label>
+  </header>
+
+  <div class="wb">
+    <!-- ═══ 左：名册 ═══ -->
+    <nav class="col" aria-label="人物名册">
+      <p class="col-title">名册<span class="n">30 人</span></p>
+      <div class="chips">
+        <button class="chip on">全部</button>
+        <button class="chip">许家</button>
+        <button class="chip">丝厂</button>
+        <button class="chip">血友</button>
+        <button class="chip">规划人物</button>
+      </div>
+      <div class="roster">
+        <button class="roster-item selected">
+          <span class="avatar">许</span>
+          <span class="lbl">
+            <span class="nm">许三观 <span class="edited-dot" title="有人工修正"></span></span>
+            <span class="ds">主角 · 全书 29 章 · 别名 2</span>
+          </span>
+        </button>
+        <button class="roster-item">
+          <span class="avatar">许</span>
+          <span class="lbl">
+            <span class="nm">许玉兰</span>
+            <span class="ds">妻子 · 28 章 ·「油条西施」</span>
+          </span>
+        </button>
+        <button class="roster-item">
+          <span class="avatar">一</span>
+          <span class="lbl">
+            <span class="nm">一乐</span>
+            <span class="ds">长子 · 24 章 · 身世之争</span>
+          </span>
+        </button>
+        <button class="roster-item">
+          <span class="avatar">何</span>
+          <span class="lbl">
+            <span class="nm">何小勇</span>
+            <span class="ds">邻居 · 15 章 · 与一乐血亲之谜</span>
+          </span>
+        </button>
+        <button class="roster-item">
+          <span class="avatar">根</span>
+          <span class="lbl">
+            <span class="nm">根龙</span>
+            <span class="ds">卖血引路人 · 6 章</span>
+          </span>
+        </button>
+        <button class="roster-item">
+          <span class="avatar">阿</span>
+          <span class="lbl">
+            <span class="nm">阿方</span>
+            <span class="ds">卖血同伴 · 5 章</span>
+          </span>
+        </button>
+        <button class="roster-item">
+          <span class="avatar">方</span>
+          <span class="lbl">
+            <span class="nm">方铁匠</span>
+            <span class="ds">欠债冲突 · 4 章</span>
+          </span>
+        </button>
+        <button class="roster-item">
+          <span class="avatar" style="border-style:dashed;color:var(--c-text-faint)">林</span>
+          <span class="lbl">
+            <span class="nm">林芬芳 <span class="ghost-tag">规划</span></span>
+            <span class="ds">设定中 · 尚未出场</span>
+          </span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- ═══ 中：关系图 ═══ -->
+    <main class="col graph-col" aria-label="关系图视图">
+      <div class="graph-wrap">
+        <svg viewBox="0 0 640 540" preserveAspectRatio="xMidYMid meet" aria-label="人物关系图（示意）">
+          <!-- 二度/弱关系（淡化） -->
+          <g stroke="#c9bfa8" stroke-width="1" stroke-dasharray="2 4" opacity="0.55">
+            <line x1="320" y1="270" x2="480" y2="420"/>
+            <line x1="320" y1="270" x2="150" y2="420"/>
+          </g>
+          <!-- 一度关系（实线，按类型着色） -->
+          <g stroke-width="2">
+            <line x1="320" y1="270" x2="320" y2="120" stroke="#be185d"/>            <!-- 夫妻 -->
+            <line x1="320" y1="270" x2="180" y2="200" stroke="#8a5a32"/>            <!-- 父子 -->
+            <line x1="320" y1="270" x2="440" y2="180" stroke="#8a5a32"/>            <!-- 父子 -->
+            <line x1="320" y1="270" x2="470" y2="300" stroke="#8a5a32"/>            <!-- 父子 -->
+            <line x1="320" y1="120" x2="180" y2="200" stroke="#8a5a32" opacity="0.6"/>
+            <line x1="180" y1="200" x2="120" y2="90"  stroke="#dc2626"/>            <!-- 与何小勇：恩怨 -->
+            <line x1="320" y1="270" x2="140" y2="330" stroke="#059669"/>            <!-- 卖血同伴 -->
+            <line x1="320" y1="270" x2="240" y2="360" stroke="#059669" opacity="0.75"/>
+          </g>
+          <!-- 边标签 -->
+          <g font-family="PingFang SC, sans-serif" font-size="10.5" fill="#a89e86" text-anchor="middle">
+            <text x="332" y="190" fill="#be185d">夫妻</text>
+            <text x="243" y="228" fill="#8a5a32">父子</text>
+            <text x="388" y="218" fill="#8a5a32">父子</text>
+            <text x="402" y="292" fill="#8a5a32">父子</text>
+            <text x="143" y="140" fill="#dc2626">宿敌</text>
+            <text x="222" y="312" fill="#059669">同伙卖血</text>
+            <text x="238" y="340" fill="#059669">同伙卖血</text>
+            <!-- 演变标注：夫妻边中点 -->
+            <text x="332" y="205" fill="#b45309">第22章起 紧张 ↓</text>
+          </g>
+          <!-- 普通节点 -->
+          <g font-family="PingFang SC, sans-serif" font-size="12" text-anchor="middle">
+            <circle cx="320" cy="120" r="20" fill="#f4efe4" stroke="#6b6557"/>
+            <text x="320" y="125" fill="#3d382e">许玉兰</text>
+
+            <circle cx="180" cy="200" r="17" fill="#f4efe4" stroke="#6b6557"/>
+            <text x="180" y="205" fill="#3d382e">一乐</text>
+
+            <circle cx="440" cy="180" r="14" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="440" y="184" fill="#524d3f">二乐</text>
+
+            <circle cx="470" cy="300" r="14" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="470" y="304" fill="#524d3f">三乐</text>
+
+            <circle cx="120" cy="90" r="15" fill="#f4efe4" stroke="#dc2626" stroke-dasharray="3 3"/>
+            <text x="120" y="94" fill="#524d3f">何小勇</text>
+
+            <circle cx="140" cy="330" r="13" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="140" y="334" fill="#524d3f">根龙</text>
+
+            <circle cx="240" cy="360" r="13" fill="#f4efe4" stroke="#a89e86"/>
+            <text x="240" y="364" fill="#524d3f">阿方</text>
+
+            <circle cx="480" cy="420" r="12" fill="#f4efe4" stroke="#c9bfa8" opacity="0.7"/>
+            <text x="480" y="424" fill="#a89e86">方铁匠</text>
+
+            <circle cx="150" cy="420" r="12" fill="#f4efe4" stroke="#c9bfa8" opacity="0.7"/>
+            <text x="150" y="424" fill="#a89e86">林浦医生</text>
+
+            <!-- 选中节点：许三观 -->
+            <circle cx="320" cy="270" r="46" fill="none" stroke="#10b981" stroke-width="1.2" stroke-dasharray="2 4" opacity="0.65"/>
+            <circle cx="320" cy="270" r="30" fill="#047857"/>
+            <text x="320" y="266" fill="#ffffff" font-size="14" font-weight="600">许三观</text>
+            <text x="320" y="282" fill="#a7f3d0" font-size="9.5">29 章 · 主角</text>
+          </g>
+        </svg>
+
+        <div class="graph-toolbar">
+          <button class="gbtn" title="查看全貌">
+            <svg class="icon" viewBox="0 0 24 24"><path d="m3 21 9-9m0 0 9 9M12 3v18"/></svg>
+          </button>
+          <button class="gbtn" title="放大">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button class="gbtn" title="缩小">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+          </button>
+        </div>
+
+        <div class="graph-hint">
+          <span class="k"><span class="sw" style="background:#be185d"></span>亲密</span>
+          <span class="k"><span class="sw" style="background:#8a5a32"></span>血亲</span>
+          <span class="k"><span class="sw" style="background:#059669"></span>社交</span>
+          <span class="k"><span class="sw" style="background:#dc2626"></span>敌对</span>
+          <span class="k"><span class="sw" style="background:#c9bfa8"></span>选中者的关系实线 · 其余淡化</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- ═══ 右：人物档案（原弹窗内容就地化） ═══ -->
+    <aside class="col col-profile" aria-label="人物档案">
+      <div class="profile">
+        <div class="profile-head">
+          <h2>许三观</h2>
+          <span class="badge badge-tier">主角</span>
+        </div>
+        <div class="alias-row">
+          <span class="alias">许炼钢 <span class="ed">· 你改过</span></span>
+          <span class="alias">三观</span>
+          <button class="btn" style="padding:2px 9px;font-size:11px;" onclick="document.getElementById('demo-modal-mask').style.display='flex'">
+            <svg class="icon" viewBox="0 0 24 24" style="width:11px;height:11px;"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            编辑别名
+          </button>
+        </div>
+
+        <div class="look-card">
+          <div class="look-head">
+            <p class="look-label">外貌</p>
+            <div class="look-seg" role="tablist" aria-label="外貌视图">
+              <button class="on" id="look-btn-first" onclick="lookView('first')">首次</button>
+              <button id="look-btn-evo" onclick="lookView('evo')">演变 · 4 次描写</button>
+            </div>
+          </div>
+          <!-- 首描视图 -->
+          <div id="look-first">
+            <p class="look-text">个头不高，背有些驼，一张团团的脸总是洗得干干净净；蓝布围裙系在腰上，笑起来眼睛眯成一条缝。</p>
+            <p class="look-meta">第 1 章 · 首次出场描写</p>
+          </div>
+          <!-- 演变视图：随章节的外貌变化时间线 -->
+          <div id="look-evo" style="display:none;">
+            <div class="evo-item">
+              <span class="evo-ch">第1章</span>
+              <div>
+                <p class="look-text">个头不高，背有些驼，一张团团的脸总是洗得干干净净；蓝布围裙系在腰上。</p>
+                <p class="evo-tag" style="color:#8a5a32;">青年 · 初始形象</p>
+              </div>
+            </div>
+            <div class="evo-item">
+              <span class="evo-ch">第12章</span>
+              <div>
+                <p class="look-text">饥荒里瘦了一圈，颧骨凸出来，眼窝深深陷下去，走路时裤腰晃荡。</p>
+                <p class="evo-tag" style="color:#b45309;">消瘦 · 饥荒段</p>
+              </div>
+            </div>
+            <div class="evo-item">
+              <span class="evo-ch">第19章</span>
+              <div>
+                <p class="look-text">穿上许玉兰做的新棉袄，人精神了不少，见人先笑。</p>
+                <p class="evo-tag" style="color:#059669;">着装变化</p>
+              </div>
+            </div>
+            <div class="evo-item">
+              <span class="evo-ch">第28章</span>
+              <div>
+                <p class="look-text">头发白了大半，脸上的皱纹像刀刻的，腰弯得更低，只有笑起来还是从前模样。</p>
+                <p class="evo-tag" style="color:#dc2626;">衰老 · 结局段</p>
+              </div>
+            </div>
+            <p class="evo-note">以上按章节自动归并外貌描写 · 正文证据逐条可查</p>
+          </div>
+        </div>
+
+        <div class="kv" style="margin-top:10px;">
+          <span class="k">出场</span><span>第 1–29 章（全部）· 提及 412 次</span>
+        </div>
+        <div class="kv">
+          <span class="k">归属</span><span>许家 · 丝厂工人</span>
+        </div>
+
+        <!-- 关系 -->
+        <p class="sec-label">关系 <span class="more">按当前章节范围</span></p>
+        <div>
+          <button class="rel-item">
+            <span class="top">
+              <span class="who">许玉兰</span>
+              <span class="st st-intimate">夫妻</span>
+            </span>
+            <span class="evo">第1–21章 亲密 → 第22章起 紧张（一乐身世）</span>
+          </button>
+          <button class="rel-item">
+            <span class="top">
+              <span class="who">一乐</span>
+              <span class="st st-family">父子</span>
+            </span>
+            <span class="evo">全书 亲密 · 第9章起「非亲生」之争</span>
+          </button>
+          <button class="rel-item">
+            <span class="top">
+              <span class="who">何小勇</span>
+              <span class="st st-worsen">宿敌</span>
+            </span>
+            <span class="evo">第6章起 结怨（方铁匠事件牵连）→ 第25章 和解</span>
+          </button>
+          <button class="rel-item">
+            <span class="top">
+              <span class="who">根龙 · 阿方</span>
+              <span class="st st-social">同伙卖血</span>
+            </span>
+            <span class="evo">第3–15章 引路人与同伴</span>
+          </button>
+        </div>
+
+        <!-- 经历：默认收起，防拥挤 -->
+        <details class="fold">
+          <summary class="sec-label" style="cursor:pointer;">经历 <span class="more">43 条 · 展开</span></summary>
+          <div>
+            <div class="exp-item"><span class="ch">第28章</span><span class="tx">为救一乐一路卖血到上海，三天四次</span></div>
+            <div class="exp-item"><span class="ch">第25章</span><span class="tx">替何小勇喊魂，与宿敌和解</span></div>
+            <div class="exp-item"><span class="ch">第22章</span><span class="tx">得知一乐非亲生，家中冷战</span></div>
+          </div>
+        </details>
+
+        <details class="fold">
+          <summary class="sec-label" style="cursor:pointer;">关联物品 <span class="more">6 件 · 展开</span></summary>
+          <div class="alias-row" style="margin-top:2px;">
+            <span class="alias">三角石头</span>
+            <span class="alias">三十元钱</span>
+            <span class="alias">一乐的新棉袄</span>
+          </div>
+        </details>
+
+        <div class="profile-actions">
+          <button class="btn">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 3 3v6.5M6 8.5V15a3 3 0 0 0 3 3h6.5"/></svg>
+            在时间线中查看
+          </button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+</div>
+
+<!-- 演示：写操作小对话框（弹窗的新角色：只装表单，不装档案） -->
+<div class="demo-modal-mask" id="demo-modal-mask" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+  <div class="demo-modal" role="dialog" aria-modal="true" aria-label="编辑别名">
+    <h3>编辑别名 — 许三观</h3>
+    <p class="desc">别名是抽取出的称呼变体。人工修正会覆盖 AI 归并，可随时撤销。</p>
+    <input type="text" value="许炼钢" aria-label="别名内容">
+    <p class="hint">首次出现于 第 5 章 · 大炼钢铁情节（自动抽取）</p>
+    <div class="acts">
+      <button class="btn" onclick="document.getElementById('demo-modal-mask').style.display='none'">取消</button>
+      <button class="btn" style="background:var(--c-brand);border-color:var(--c-brand);color:#fff;" onclick="document.getElementById('demo-modal-mask').style.display='none'">保存修正</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function lookView(v) {
+  document.getElementById('look-first').style.display = v === 'first' ? '' : 'none'
+  document.getElementById('look-evo').style.display = v === 'evo' ? '' : 'none'
+  document.getElementById('look-btn-first').classList.toggle('on', v === 'first')
+  document.getElementById('look-btn-evo').classList.toggle('on', v === 'evo')
+}
+</script>
+</body>
+</html>

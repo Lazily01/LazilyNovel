@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>剧情工作台 — 预览 v5（章回手卷）</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9; --c-surface: #fdfcf7; --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf; --c-text: #23211d; --c-text-soft: #6b6557; --c-text-faint: #a89e86;
+    --c-brand: #10b981; --c-brand-deep: #047857; --c-brand-faint: #ecfdf5;
+    --c-warning: #b45309; --c-danger: #b91c1c;
+    --radius: 8px;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+    --font-sans: 'PingFang SC', 'HarmonyOS Sans', 'Inter', system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font-sans); background: var(--c-bg); color: var(--c-text); font-size: 14px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  .icon { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .page { max-width: 1280px; margin: 20px auto 60px; padding: 0 24px; }
+  .design-note { max-width: 1280px; margin: 16px auto 0; padding: 10px 16px; background: var(--c-brand-faint); border: 1px solid rgba(16,185,129,0.25); border-radius: var(--radius); font-size: 12.5px; color: var(--c-brand-deep); line-height: 1.6; }
+  .design-note b { font-weight: 600; }
+
+  .wb-head { display: flex; align-items: center; gap: 14px; margin: 16px 0 14px; }
+  .wb-head h1 { font-family: var(--font-display); font-size: 24px; font-weight: 600; }
+  .range { display: flex; align-items: center; gap: 6px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); padding: 5px 10px; }
+  .range label { font-size: 11px; color: var(--c-text-faint); }
+  .range select { font-family: var(--font-sans); font-size: 13px; border: 1px solid var(--c-border); border-radius: 6px; padding: 2px 6px; background: var(--c-surface); }
+  .search { margin-left: auto; display: flex; align-items: center; gap: 8px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); padding: 6px 12px; width: 210px; }
+  .search input { border: none; outline: none; background: none; font-family: var(--font-sans); font-size: 13px; width: 100%; }
+
+  .wb { display: grid; grid-template-columns: 250px minmax(0,1fr) 340px; gap: 14px; align-items: stretch; }
+  .col { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden; min-height: 580px; box-shadow: 0 2px 4px rgb(35 33 29 / 0.04); }
+  .col-title { font-size: 12px; letter-spacing: 0.06em; color: var(--c-text-faint); padding: 12px 14px 6px; }
+  .col-title .n { float: right; letter-spacing: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 10px; }
+  .chip { font-size: 11px; padding: 2px 10px; border-radius: 999px; cursor: pointer; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); }
+  .chip.on { border-color: var(--c-brand); background: var(--c-brand-faint); color: var(--c-brand-deep); font-weight: 550; }
+  .chip .warn { color: var(--c-warning); } .chip .ok { color: var(--c-brand-deep); }
+
+  .flist { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+  .f-item { display: block; width: 100%; text-align: left; border: none; background: none; cursor: pointer; font-family: var(--font-sans); padding: 8px 9px; border-radius: 6px; border-bottom: 1px dashed var(--c-border); }
+  .f-item:hover { background: var(--c-surface-soft); }
+  .f-item.selected { background: var(--c-brand-faint); }
+  .f-item .top { display: flex; align-items: center; gap: 7px; }
+  .f-item .nm { font-size: 13px; font-weight: 550; flex: 1; min-width: 0; }
+  .f-item .st { font-size: 10px; padding: 0 7px; border-radius: 999px; }
+  .st-pending { background: #fef3c7; color: #b45309; }
+  .st-paid { background: var(--c-brand-faint); color: var(--c-brand-deep); }
+  .f-item .ds { display: block; margin-top: 2px; font-size: 11px; color: var(--c-text-faint); }
+
+  /* 中：山脉 + 章回手卷 */
+  .hub { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .ridge-sec { padding: 10px 14px 0; border-bottom: 1px solid var(--c-border); background: linear-gradient(180deg, #f2ede1, var(--c-surface-soft)); }
+  .ridge-svg { display: block; width: 100%; }
+  .peak-flag { cursor: pointer; }
+  .peak-flag text { font-family: var(--font-display); font-size: 11px; fill: #524d3f; }
+  .peak-flag:hover text { fill: var(--c-brand-deep); }
+  .peak-flag:hover circle { fill: #10b981; }
+  .arc-g { cursor: pointer; }
+  .arc-g path { fill: none; stroke-width: 1.4; opacity: 0.5; }
+  .arc-g:hover path, .arc-g.sel path { stroke-width: 2.4; opacity: 1; }
+  .arc-g.sel circle { opacity: 1; }
+  .arc-g text { font-family: var(--font-sans); font-size: 9.5px; opacity: 0; }
+  .arc-g:hover text, .arc-g.sel text { opacity: 1; }
+
+  /* 叙事段 tab */
+  .seg-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 10px; border-bottom: 1px dashed var(--c-border); }
+  .seg-tab { font-size: 11.5px; padding: 3px 12px; border-radius: 999px; cursor: pointer; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); }
+  .seg-tab.on { border-color: var(--c-brand); background: var(--c-brand-faint); color: var(--c-brand-deep); font-weight: 550; }
+  .seg-tab .r { color: var(--c-text-faint); font-size: 10px; margin-left: 4px; }
+
+  /* 章回手卷：有戏的章 = 卡片，平静的章 = 细语分隔线 */
+  .scroll-list { flex: 1; overflow-y: auto; padding: 10px 16px 16px; }
+  .whisper {
+    display: flex; align-items: center; gap: 10px; padding: 0 4px; height: 30px;
+    color: var(--c-text-faint); font-size: 10.5px; user-select: none;
+  }
+  .whisper::before, .whisper::after { content: ""; flex: 1; height: 1px; background: var(--c-border); opacity: 0.6; }
+  .whisper .wn { font-family: var(--font-display); letter-spacing: 0.08em; }
+
+  .hui-card {
+    background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px;
+    padding: 12px 16px; margin: 7px 0; cursor: pointer; position: relative;
+    box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); transition: box-shadow .15s, transform .15s;
+  }
+  .hui-card:hover { box-shadow: 0 6px 16px -8px rgb(35 33 29 / 0.25); transform: translateY(-1px); }
+  .hui-card::before {
+    content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px;
+    background: var(--spine, #d6cbb2);
+  }
+  .hui-top { display: flex; align-items: center; gap: 10px; }
+  .hui-no { font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: 0.04em; }
+  .hui-title { font-family: var(--font-display); font-size: 14px; color: var(--c-text); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seal { font-size: 10px; padding: 1px 8px; border-radius: 4px; border: 1px solid currentColor; flex-shrink: 0; }
+  .seal.warn { color: var(--c-warning); }
+  .seal.danger { color: var(--c-danger); }
+  .hui-sub { margin-top: 4px; padding-left: 2px; font-size: 12px; color: var(--c-text-soft); line-height: 1.7; }
+  .hui-sub .more { color: var(--c-text-faint); font-size: 11px; }
+  .hui-sub .ev { display: flex; gap: 8px; padding: 3px 0; cursor: pointer; }
+  .hui-sub .ev:hover { color: var(--c-brand-deep); }
+
+  /* 右详情 */
+  .detail { flex: 1; overflow-y: auto; padding: 14px 16px 16px; }
+  .detail h2 { font-family: var(--font-display); font-size: 18px; font-weight: 600; display: inline-block; margin-right: 8px; }
+  .badge { font-size: 11px; padding: 1px 9px; border-radius: 999px; vertical-align: 2px; }
+  .kv { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.7; margin-top: 6px; }
+  .kv .k { color: var(--c-text-faint); min-width: 30px; flex-shrink: 0; }
+  .sec-label { font-size: 12px; color: var(--c-brand-deep); letter-spacing: 0.04em; display: flex; align-items: center; gap: 7px; margin: 16px 0 6px; }
+  .sec-label::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--c-brand); }
+  .quote { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-bg); font-family: var(--font-display); font-size: 13px; line-height: 1.8; }
+  .chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .rel-chip { font-size: 11.5px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-soft); }
+
+  .modal-mask { position: fixed; inset: 0; background: rgba(35,33,29,0.4); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .modal { width: 560px; max-height: 80vh; overflow-y: auto; background: var(--c-surface); border-radius: 14px; padding: 20px 24px; box-shadow: 0 24px 48px -14px rgb(35 33 29 / 0.3); }
+  .modal-head { display: flex; align-items: flex-start; gap: 10px; }
+  .modal-head h3 { font-family: var(--font-display); font-size: 17px; font-weight: 600; flex: 1; line-height: 1.5; }
+  .chapter-chip { flex-shrink: 0; font-family: var(--font-display); font-size: 13px; font-weight: 600; background: var(--c-brand-faint); color: var(--c-brand-deep); border-radius: 999px; padding: 2px 12px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .meta-tag { font-size: 11px; padding: 2px 10px; border-radius: 999px; background: var(--c-surface-soft); color: var(--c-text-soft); }
+  .meta-tag.warn { background: #fef3c7; color: var(--c-warning); }
+  .quote { margin-top: 12px; }
+  .nav-row { display: flex; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--c-border); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans); font-size: 12.5px; padding: 6px 13px; border-radius: var(--radius); border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); cursor: pointer; }
+  .spacer { flex: 1; }
+</style>
+</head>
+<body>
+
+<p class="design-note">
+  <b>v5 · 章回手卷</b>：上一版难看的根源是 20 个平静章节各占一整行、重复同一句灰字。v5 让<b>版面节奏 = 小说节奏</b>：
+  有戏的章节是一张<b>章回卡</b>（宋体回目「第九回」+ 情绪脊线 + 事件摘要），平静的章节压成一条<b>细语线</b>（一根淡线 + 小字章号，28px 高）——
+  页面读起来疏密起伏，平静处真的安静，高潮处真的醒目。山脉加了远山两层，弧线悬停显示伏笔名。
+</p>
+
+<div class="page">
+  <header class="wb-head">
+    <h1>剧情</h1>
+    <div class="range">
+      <label>章节</label>
+      <select><option>第 1 章</option></select>
+      <span style="font-size:11px;color:var(--c-text-faint)">至</span>
+      <select><option selected>第 29 章</option></select>
+    </div>
+    <label class="search">
+      <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4"/></svg>
+      <input type="search" placeholder="搜索伏笔、事件…" aria-label="搜索">
+    </label>
+  </header>
+
+  <div class="wb">
+    <nav class="col" aria-label="线索列表">
+      <p class="col-title">伏笔<span class="n">50 条</span></p>
+      <div class="chips">
+        <button class="chip on" onclick="filterF('all', this)">全部</button>
+        <button class="chip" onclick="filterF('pending', this)">待回收 <span class="warn">41</span></button>
+        <button class="chip" onclick="filterF('paid_off', this)">已回收 <span class="ok">9</span></button>
+      </div>
+      <div class="flist" id="flist"></div>
+    </nav>
+
+    <main class="col" aria-label="剧情手卷">
+      <div class="hub">
+        <div class="ridge-sec">
+          <svg class="ridge-svg" id="ridge" viewBox="0 0 1000 230"></svg>
+        </div>
+        <div class="seg-tabs" id="seg-tabs"></div>
+        <div class="scroll-list" id="scroll-list"></div>
+      </div>
+    </main>
+
+    <aside class="col detail" id="detail" aria-label="详情面板"></aside>
+  </div>
+</div>
+
+<div class="modal-mask" id="modal-mask" onclick="if(event.target===this)closeModal()">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="事件详情">
+    <div class="modal-head">
+      <span class="chapter-chip" id="m-chapter">第九回</span>
+      <h3 id="m-summary">—</h3>
+    </div>
+    <div class="meta" id="m-meta"></div>
+    <p class="quote" id="m-quote">—</p>
+    <div class="nav-row">
+      <button class="btn" onclick="closeModal()">关闭</button>
+      <span class="spacer"></span>
+      <button class="btn" onclick="closeModal()">在正文中查看 →</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const EVENTS = {
+  5:  [{ major: true, title: "门槛哭诉，传言初起", summary: "许玉兰坐门槛哭诉前世造孽，二乐说破「一乐像何小勇」", type: "社交", tone: "悲伤", toneColor: "#7c8ba1", location: "城里" }],
+  9:  [
+    { major: true, title: "身世摆上台面", summary: "二乐当众说破一乐非亲生，一乐打二乐，三观打一乐", type: "社交", tone: "紧张", toneColor: "#c2554d", location: "许玉兰家" },
+    { title: "四声爹", summary: "一乐独自到何小勇家叫了四声爹，被赶了出来", type: "其他", tone: "悲伤", toneColor: "#7c8ba1", location: "何小勇家" },
+  ],
+  12: [{ title: "嘴唇炒菜", summary: "灾年过去，许玉兰用嘴给全家人「炒」了一桌菜", type: "日常", tone: "温情", toneColor: "#3f9e7d", location: "许三观家" }],
+  19: [
+    { major: true, title: "天灾进门", summary: "水灾淹了城里，许三观的家七天成为池塘", type: "灾难", tone: "紧张", toneColor: "#c2554d", location: "城里" },
+    { title: "玉米稀粥", summary: "全家每天只喝两次稀粥，躺到十二月七日", type: "日常", tone: "隐忍", toneColor: "#b0a488", location: "许三观家" },
+  ],
+  25: [{ major: true, title: "屋顶喊魂", summary: "一乐爬上屋顶为何小勇喊魂，与宿敌一家和解", type: "其他", tone: "悲悯", toneColor: "#8f9a6b", location: "何小勇家" }],
+  27: [
+    { major: true, title: "一乐病危", summary: "一乐肝炎命危，连夜送往上海", type: "危机", tone: "危急", toneColor: "#b45309", location: "上海" },
+    { title: "二乐病倒", summary: "二乐也病倒，许三观先送二乐回家再南下", type: "危机", tone: "焦急", toneColor: "#c2884d", location: "途中" },
+  ],
+  28: [{ major: true, title: "三卖险丧命", summary: "三天之内卖血四次，险些丧命于百里长街上", type: "危机", tone: "悲壮", toneColor: "#8a5a44", location: "百里" }],
+  29: [
+    { major: true, title: "血老无门", summary: "想为自己卖一次血被拒——血老了，没人要了，他哭了", type: "结局", tone: "苍凉", toneColor: "#6b6557", location: "城里" },
+    { title: "炒猪肝与黄酒", summary: "许玉兰扶他走向胜利饭店，点一份炒猪肝、二两黄酒", type: "日常", tone: "温情", toneColor: "#3f9e7d", location: "胜利饭店" },
+  ],
+}
+const INTENSITY = [2.5,3,3.5,4,5.5,4.5,4,4.5,8.5,4.5,3.5,4,4.5,3.5,4,4,3.5,4.5,7,4.5,4,4.5,5,3.5,6,4,6.5,9,8]
+const PEAKS = [
+  { ch: 5, label: "传言初起" }, { ch: 9, label: "身世对质" }, { ch: 19, label: "天灾饥荒" },
+  { ch: 25, label: "喊魂和解" }, { ch: 28, label: "连续卖血" }, { ch: 29, label: "血老无门" },
+]
+const FORESHADOWS = [
+  { name: "一乐的生父", status: "paid_off", first: 5, last: 27, content: "一乐长得不像许三观——全书最大的悬念线。从第 5 章传言入耳，历经第 9 章当众对质、第 25 章喊魂和解，至第 27 章随卖血之路收束。", related: ["许三观","许玉兰","许一乐","何小勇"] },
+  { name: "一乐的亲生父亲是谁", status: "paid_off", first: 6, last: 23, content: "身世悬念的正面追问线，12 次提及，第 23 章收束。", related: ["何小勇","许一乐","许三观"] },
+  { name: "第一夜是否见红", status: "paid_off", first: 5, last: 25, content: "许玉兰婚前「见红」的传言线，与一乐身世互为表里。", related: ["许三观","许玉兰"] },
+  { name: "许三观卖血无门", status: "pending", first: 29, last: 29, content: "许三观第一次为自己卖血被沈血头拒绝，得知自己老了、血没人要了。这一困境尚未解决——全书最后留下的问号。", related: ["沈血头","许三观"] },
+  { name: "一乐肝炎命危上海", status: "pending", first: 27, last: 27, content: "一乐肝炎病危，卖血之路能否赶到上海，悬而未决。", related: ["许一乐","许三观","许玉兰"] },
+]
+const CHAPTERS = 29
+const CN_NUM = ["零","一","二","三","四","五","六","七","八","九","十","十一","十二","十三","十四","十五","十六","十七","十八","十九","二十","廿一","廿二","廿三","廿四","廿五","廿六","廿七","廿八","廿九","三十"]
+const hui = (ch) => `第${CN_NUM[ch] || ch}回`
+const $ = (id) => document.getElementById(id)
+
+// ── 山脉（两层远山 + 峰旗 + 伏笔弧线） ──
+function renderRidge() {
+  const svg = $("ridge")
+  const W = 1000, H = 230, base = 170, top = 30
+  const x = (ch) => (ch - 0.5) / CHAPTERS * W
+  const y = (v) => base - (v / 10) * (base - top)
+  const smooth = (arr) => {
+    let d = `M 0 ${base} L ${x(1)} ${y(arr[0])}`
+    for (let i = 1; i < arr.length; i++) {
+      d += ` Q ${(x(i) + x(i + 1)) / 2} ${(y(arr[i - 1]) + y(arr[i])) / 2} ${x(i + 1)} ${y(arr[i])}`
+    }
+    return d + ` L ${W} ${base}`
+  }
+  // 远山（弱化镜像）
+  const back = INTENSITY.map((v) => v * 0.55 + 1.2)
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="ink1" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#877d66" stop-opacity="0.22"/><stop offset="100%" stop-color="#877d66" stop-opacity="0.03"/>
+      </linearGradient>
+      <linearGradient id="ink2" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#524d3f" stop-opacity="0.45"/><stop offset="100%" stop-color="#524d3f" stop-opacity="0.06"/>
+      </linearGradient>
+    </defs>
+    <path d="${smooth(back)}" fill="url(#ink1)" stroke="none"/>
+    <line x1="0" y1="${base}" x2="${W}" y2="${base}" stroke="#d6cbb2" stroke-width="1.5"/>
+    <path d="${smooth(INTENSITY)}" fill="url(#ink2)" stroke="#524d3f" stroke-width="1.5"/>
+    <g id="arcs"></g>
+    <g id="flags"></g>`
+  // 峰旗
+  const flags = svg.querySelector("#flags")
+  PEAKS.forEach((p) => {
+    const px = x(p.ch), py = y(INTENSITY[p.ch - 1])
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g")
+    g.setAttribute("class", "peak-flag")
+    g.innerHTML = `<line x1="${px}" y1="${py - 6}" x2="${px}" y2="${py - 26}" stroke="#a89e86" stroke-width="1"/>
+      <circle cx="${px}" cy="${py - 30}" r="3.5" fill="#fdfcf7" stroke="#047857" stroke-width="1.5"/>
+      <text x="${px}" y="${py - 38}" text-anchor="middle">${p.label}</text>`
+    g.onclick = () => openChapter(p.ch)
+    flags.appendChild(g)
+  })
+  // 伏笔弧线
+  const arcs = svg.querySelector("#arcs")
+  FORESHADOWS.forEach((f, i) => {
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g")
+    g.setAttribute("class", "arc-g" + (f.name === currentF ? " sel" : ""))
+    const x1 = x(f.first), x2 = x(f.last), dip = 18 + i * 9
+    const color = f.status === "paid_off" ? "#0d9488" : "#b45309"
+    g.innerHTML = `
+      <path stroke="${color}" d="M ${x1} ${base + 5} Q ${(x1 + x2) / 2} ${base + dip + 16} ${x2} ${base + 5}"/>
+      <circle cx="${x1}" cy="${base + 5}" r="2.5" fill="${color}" opacity="0.8"/>
+      <circle cx="${x2}" cy="${base + 5}" r="2.5" fill="${color}" opacity="0.8"/>
+      <text x="${(x1 + x2) / 2}" y="${base + dip + 26}" text-anchor="middle" fill="${color}">${f.name}</text>`
+    g.onclick = () => selectForeshadow(FORESHADOWS.indexOf(f))
+    arcs.appendChild(g)
+  })
+}
+
+// ── 章回手卷 ──
+// ── 叙事段：以重大事件章为界自动聚类（有卷的书应改用卷边界） ──
+const SEGMENTS = (() => {
+  const majors = PEAKS.map((p) => p.ch)
+  const starts = [1, ...majors.slice(1)]
+  return starts.map((start, i) => {
+    const end = (i + 1 < starts.length ? starts[i + 1] - 1 : CHAPTERS)
+    const evs = EVENTS[start] ?? []
+    const name = evs.find((e) => e.major)?.title ?? evs[0]?.title ?? `第${start}章起`
+    return { start, end, name }
+  })
+})()
+let currentSeg = -1  // -1 = 全书
+
+function renderTabs() {
+  const bar = $("seg-tabs")
+  const tab = (label, idx, range) =>
+    `<button class="seg-tab ${currentSeg === idx ? "on" : ""}" onclick="setSeg(${idx})">${label}<span class="r">${range}</span></button>`
+  bar.innerHTML =
+    tab("全书", -1, `一至${CN_NUM[CHAPTERS]}回`) +
+    SEGMENTS.map((sg, i) =>
+      tab(sg.name, i, `${CN_NUM[sg.start]}至${CN_NUM[sg.end]}回`)).join("")
+}
+function setSeg(i) {
+  currentSeg = i
+  renderTabs()
+  renderScroll()
+}
+
+function renderScroll() {
+  const list = $("scroll-list")
+  list.innerHTML = ""
+  const seg = currentSeg >= 0 ? SEGMENTS[currentSeg] : null
+  const chFrom = seg ? seg.start : 1
+  const chTo = seg ? seg.end : CHAPTERS
+  let quietRun = []
+  const flushQuiet = () => {
+    if (!quietRun.length) return
+    const from = quietRun[0], to = quietRun[quietRun.length - 1]
+    const label = from === to ? hui(from) : `${hui(from)} — ${hui(to)}`
+    list.insertAdjacentHTML("beforeend", `<div class="whisper"><span class="wn">${label} · 平静</span></div>`)
+    quietRun = []
+  }
+  for (let ch = chFrom; ch <= chTo; ch++) {
+    const evs = EVENTS[ch]
+    if (!evs) { quietRun.push(ch); continue }
+    flushQuiet()
+    const major = evs.find((e) => e.major)
+    const spine = evs[0].toneColor
+    const inSpan = currentHighlight?.has(ch)
+    const card = document.createElement("div")
+    card.className = "hui-card"
+    card.style.setProperty("--spine", spine)
+    card.innerHTML = `
+      <div class="hui-top">
+        <span class="hui-no">${hui(ch)}</span>
+        <span class="hui-title">${major ? major.title : evs[0].title}</span>
+        ${evs.length > 1 ? `<span class="seal" style="color:var(--c-text-faint)">${evs.length} 件事</span>` : ""}
+        ${major ? `<span class="seal ${major.tone === "危急" || major.tone === "紧张" ? "danger" : "warn"}">${major.tone}</span>` : ""}
+        ${inSpan ? `<span class="seal warn">伏笔线内</span>` : ""}
+      </div>
+      <div class="hui-sub">
+        ${evs.map((e) => `
+          <div class="ev" onclick='openModal(${ch}, ${JSON.stringify(e.summary).replaceAll("'", "&#39;")}, "${e.type}", "${e.tone || ""}", "${e.location || ""}");event.stopPropagation();'>
+            <span>${e.major ? "◆" : "·"} ${e.summary}</span>
+          </div>`).join("")}
+      </div>`
+    card.onclick = () => openChapterModal(ch)
+    list.appendChild(card)
+  }
+  flushQuiet()
+}
+
+function openChapterModal(ch) {
+  const evs = EVENTS[ch] ?? []
+  if (!evs.length) return
+  const major = evs.find((e) => e.major) ?? evs[0]
+  $("m-chapter").textContent = hui(ch)
+  $("m-summary").textContent = evs.length > 1 ? `本章 ${evs.length} 件事` : major.summary
+  $("m-meta").innerHTML = `<span class="meta-tag">${major.type}</span><span class="meta-tag warn">情绪 · ${major.tone}</span><span class="meta-tag">地点 · ${major.location}</span>`
+  $("m-quote").innerHTML = evs.map((e) => `
+    <div style="padding:7px 0;border-bottom:1px dashed var(--c-border);cursor:pointer;" onclick="openModal(${ch}, ${JSON.stringify(e.summary).replaceAll("'", "&#39;")}, '${e.type}', '${e.tone || ""}', '${e.location || ""}')">
+      ${e.major ? `<span class="badge st-pending" style="margin-right:6px;">重大</span>` : `<span class="badge" style="margin-right:6px;background:var(--c-surface-soft);color:var(--c-text-faint);">事件</span>`}
+      <span style="font-family:var(--font-sans);">${e.summary}</span>
+      <span style="display:block;font-size:11px;color:var(--c-text-faint);margin-top:2px;">${e.type}${e.tone ? ` · ${e.tone}` : ""}${e.location ? ` · ${e.location}` : ""}</span>
+    </div>`).join("")
+  $("modal-mask").style.display = "flex"
+}
+function openModal(ch, summary, type, tone, location) {
+  $("m-chapter").textContent = hui(ch)
+  $("m-summary").textContent = summary
+  $("m-meta").innerHTML = `<span class="meta-tag">${type}</span>${tone ? `<span class="meta-tag warn">情绪 · ${tone}</span>` : ""}${location ? `<span class="meta-tag">地点 · ${location}</span>` : ""}`
+  $("m-quote").textContent = "实现后：此处展示该事件的原文证据、关联人物与地点，均可点击跳转。"
+  $("modal-mask").style.display = "flex"
+}
+function closeModal() { $("modal-mask").style.display = "none" }
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal() })
+
+// ── 左栏 + 右栏 ──
+let currentF = null
+let currentHighlight = null
+let currentFilter = "all"
+function renderList(filter) {
+  const fl = $("flist")
+  fl.innerHTML = ""
+  FORESHADOWS.filter((f) => filter === "all" || f.status === filter).forEach((f) => {
+    const b = document.createElement("button")
+    b.className = "f-item" + (f.name === currentF ? " selected" : "")
+    b.innerHTML = `<span class="top"><span class="nm">${f.name}</span><span class="st ${f.status === "paid_off" ? "st-paid" : "st-pending"}">${f.status === "paid_off" ? "已回收" : "待回收"}</span></span>
+      <span class="ds">第 ${f.first}–${f.last} 章 · ${f.related.join("、")}</span>`
+    b.onclick = () => selectForeshadow(FORESHADOWS.indexOf(f))
+    fl.appendChild(b)
+  })
+}
+function filterF(f, btn) {
+  currentFilter = f
+  document.querySelectorAll(".chips .chip").forEach((c) => c.classList.remove("on"))
+  btn.classList.add("on")
+  renderList(f)
+}
+function selectForeshadow(i) {
+  const f = FORESHADOWS[i]
+  currentF = f.name
+  currentHighlight = new Set()
+  for (let c = f.first; c <= f.last; c++) currentHighlight.add(c)
+  renderRidge()
+  renderScroll()
+  renderList(currentFilter)
+  $("detail").innerHTML = `
+    <h2>${f.name}</h2><span class="badge ${f.status === "paid_off" ? "st-paid" : "st-pending"}">${f.status === "paid_off" ? "已回收" : "待回收"}</span>
+    <div class="kv"><span class="k">跨度</span><span>第 ${f.first} 章 埋设${f.status === "paid_off" ? ` → 第 ${f.last} 章 回收` : "（尚未回收）"} · 横跨 ${f.last - f.first + 1} 章</span></div>
+    <p class="sec-label">内容</p><p class="quote">${f.content}</p>
+    <p class="sec-label">相关人物</p>
+    <div class="chips-row">${f.related.map((r) => `<button class="rel-chip">${r}</button>`).join("")}</div>
+    <p class="sec-label">在山脉上</p>
+    <p class="kv"><span class="k">弧线</span><span style="color:var(--c-text-faint);">山脚下这条${f.status === "paid_off" ? "绿色" : "琥珀色"}弧线就是本条伏笔，跨度内的章回在手卷中已标「伏笔线内」。</span></p>`
+}
+
+renderRidge()
+renderTabs()
+renderScroll()
+renderList("all")
+selectForeshadow(0)
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+"""Factions / organization network data endpoint."""
+
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+from fastapi import APIRouter, Query
+from shared.exceptions import NotFound
+
+from src.db import novel_store
+from src.services.visualization_service import get_factions_data, get_analyzed_range
+
+router = APIRouter(prefix="/novels/{novel_id}/factions", tags=["factions"])
+
+
+@router.get("")
+async def get_factions(
+    novel_id: str,
+    chapter_start: int | None = Query(None),
+    chapter_end: int | None = Query(None),
+):
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise NotFound("小说不存在")
+
+    first, last = await get_analyzed_range(novel_id)
+    start = chapter_start if chapter_start is not None else first
+    end = chapter_end if chapter_end is not None else last
+
+    if first == 0:
+        return {"orgs": [], "relations": [], "members": {}, "analyzed_range": [0, 0]}
+
+    data = await get_factions_data(novel_id, start, end)
+    data["analyzed_range"] = [first, last]
+    return data

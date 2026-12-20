@@ -1,0 +1,222 @@
+/* ============================================================
+   原稿房 · Write Hub v2（写作页）
+   隐喻：进行中的稿子。作品 = 插着书签的案卷；
+   新建入口 = 三种稿纸；字数章节 = 油墨小字。
+   使用全局 --c-*；旧版共用的 hv2 样式由本文件持有，避免首页改版或刷新时丢失。
+   ============================================================ */
+
+/* 写作页仍在使用的基础样式，不再依赖首页样式。 */
+:root {
+  --hv2-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --hv2-amber: #b45309;
+  --hv2-amber-faint: #fdf3e3;
+  --hv2-shadow-2: 0 2px 4px rgb(35 33 29 / 0.05), 0 10px 24px -12px rgb(35 33 29 / 0.18);
+  --hv2-shadow-3: 0 4px 8px rgb(35 33 29 / 0.06), 0 24px 48px -16px rgb(35 33 29 / 0.28);
+}
+
+.hv2-shell { position: relative; background: linear-gradient(180deg, var(--c-bg) 0%, var(--c-surface-soft) 100%); }
+.hv2-noise {
+  position: absolute; inset: 0; pointer-events: none; z-index: 5; opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.hv2-orb { position: absolute; border-radius: 50%; filter: blur(90px); pointer-events: none; z-index: 0; }
+.hv2-orb-a { width: 480px; height: 480px; background: rgb(217 167 110 / 0.14); top: -140px; right: 4%; animation: hv2-drift1 22s ease-in-out infinite alternate; }
+.hv2-orb-b { width: 400px; height: 400px; background: rgb(253 230 190 / 0.4); bottom: -120px; left: 16%; animation: hv2-drift2 28s ease-in-out infinite alternate; }
+@keyframes hv2-drift1 { to { transform: translate(-70px, 60px) scale(1.12); } }
+@keyframes hv2-drift2 { to { transform: translate(90px, -50px) scale(0.92); } }
+
+.hv2-cta {
+  display: inline-flex; align-items: center; gap: 9px; border: none; cursor: pointer;
+  background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand));
+  color: var(--c-brand-on, #fdfcf7); font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 12px;
+  box-shadow: 0 8px 20px -8px rgb(138 90 50 / 0.4); position: relative; overflow: hidden;
+  transition: transform 0.22s var(--hv2-ease), box-shadow 0.22s var(--hv2-ease);
+}
+.hv2-cta:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -8px rgb(138 90 50 / 0.45); }
+.hv2-cta::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 44%; left: -60%;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.38), transparent);
+  transform: skewX(-18deg); transition: left 0.7s var(--hv2-ease);
+}
+.hv2-cta:hover::after { left: 130%; }
+.hv2-ghost {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  background: var(--c-surface); color: var(--c-text-soft); border: 1px solid var(--c-border);
+  font-size: 13px; font-weight: 500; padding: 11px 20px; border-radius: 12px;
+  transition: all 0.2s var(--hv2-ease);
+}
+.hv2-ghost:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: translateY(-1px); }
+.hv2-c0 { background: linear-gradient(160deg, #4b3621, #754a28); }
+.hv2-c1 { background: linear-gradient(160deg, #3f2d1d, #7c5330); }
+.hv2-c2 { background: linear-gradient(160deg, #1e2a44, #3d537e); }
+.hv2-c3 { background: linear-gradient(160deg, #4c1d24, #8a3a44); }
+.hv2-c4 { background: linear-gradient(160deg, #2b2340, #5a4a80); }
+.hv2-c5 { background: linear-gradient(160deg, #0f3a3a, #20706c); }
+
+.wr2-inner { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.wr2-scroll { flex: 1; overflow-y: auto; padding: 26px 40px 60px; }
+
+/* ── 刊头 ── */
+.wr2-mast { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 26px 40px 18px; }
+.wr2-mast-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.3em; color: var(--hv2-amber); }
+.wr2-mast-title { margin-top: 6px; font-family: var(--font-display); font-size: 30px; font-weight: 900; letter-spacing: 0.06em; color: var(--c-text); }
+.wr2-mast-sub { margin-top: 5px; font-size: 12px; color: var(--c-text-mute); }
+.wr2-mast-r { display: flex; align-items: center; gap: 16px; padding-bottom: 4px; }
+.wr2-tally { text-align: right; }
+.wr2-tally .v { font-family: var(--font-display); font-size: 22px; font-weight: 900; color: var(--c-text); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.wr2-tally .k { font-size: 11px; letter-spacing: 0.14em; color: var(--c-text-mute); }
+.wr2-rule { margin: 0 40px; border-top: 4px double rgb(35 33 29 / 0.5); }
+
+/* ── 节标题（第X节 · 名称 · 细线收尾） ── */
+.wr2-cap { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 14px; }
+.wr2-cap .no { font-family: var(--font-display); font-size: 11px; font-weight: 900; letter-spacing: 0.22em; color: var(--hv2-amber); }
+.wr2-cap .t { font-family: var(--font-display); font-size: 16px; font-weight: 900; color: var(--c-text); }
+.wr2-cap .meta { font-size: 11px; color: var(--c-text-mute); }
+.wr2-cap .ln { flex: 1; border-top: 1px solid var(--c-border); transform: translateY(-4px); }
+
+/* ── 三张稿纸（新建入口） ── */
+.wr2-sheets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .wr2-sheets { grid-template-columns: 1fr; } }
+.wr2-sheet {
+  position: relative; overflow: hidden; text-align: left; cursor: pointer;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px;
+  padding: 0 20px 16px;
+  transition: transform 0.3s var(--hv2-ease), box-shadow 0.3s var(--hv2-ease), border-color 0.3s;
+}
+.wr2-sheet:hover { transform: translateY(-3px); box-shadow: var(--hv2-shadow-3); border-color: var(--c-border-strong); }
+/* 稿纸横线纹 */
+.wr2-sheet-lines {
+  margin: 0 -20px 14px; height: 30px; border-bottom: 1px solid var(--c-border);
+  background: repeating-linear-gradient(180deg, transparent 0 9px, rgb(35 33 29 / 0.05) 9px 10px);
+}
+/* 巨型字水印：长 / 短 / 剧 */
+.wr2-sheet-glyph {
+  position: absolute; right: 2px; top: -18px; pointer-events: none;
+  font-family: var(--font-display); font-size: 92px; font-weight: 900; line-height: 1;
+  color: rgb(35 33 29 / 0.05);
+}
+.wr2-sheet-t { font-family: var(--font-display); font-size: 17px; font-weight: 900; color: var(--c-text); }
+.wr2-sheet-d { margin-top: 6px; font-size: 12px; line-height: 1.75; color: var(--c-text-soft); min-height: 3.5em; }
+.wr2-sheet-go { margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--hv2-amber); }
+/* hover 时朱线从左画出（transform，不动布局） */
+.wr2-sheet::after {
+  content: ''; position: absolute; left: 20px; right: 20px; bottom: 0; height: 2px;
+  background: var(--hv2-amber); transform: scaleX(0); transform-origin: left;
+  transition: transform 0.35s var(--hv2-ease);
+}
+.wr2-sheet:hover::after { transform: scaleX(1); }
+
+/* ── 案卷（作品卡） ── */
+.wr2-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.wr2-file {
+  position: relative; display: block; width: 100%; text-align: left; cursor: pointer;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px; padding: 14px;
+  transition: transform 0.3s var(--hv2-ease), box-shadow 0.3s var(--hv2-ease), border-color 0.3s;
+  animation: wr2-in 0.5s var(--hv2-ease) both;
+}
+.wr2-file:hover { transform: translateY(-3px); box-shadow: var(--hv2-shadow-3); border-color: var(--c-border-strong); }
+@keyframes wr2-in { from { opacity: 0; transform: translateY(10px); } }
+
+.wr2-file-row { display: flex; gap: 14px; }
+.wr2-cover {
+  position: relative; width: 84px; height: 112px; flex-shrink: 0; overflow: hidden;
+  border-radius: 4px 7px 7px 4px;
+  box-shadow: inset -3px 0 6px rgb(0 0 0 / 0.2), inset 1px 0 2px rgb(255 255 255 / 0.12), var(--hv2-shadow-2);
+}
+.wr2-cover::before { content: ''; position: absolute; left: 6px; top: 0; bottom: 0; width: 1px; background: rgb(255 255 255 / 0.22); }
+.wr2-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.wr2-cover-ch {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-display); font-size: 34px; font-weight: 900; color: #fdfcf7;
+}
+/* 书签带：红绸，搭在稿子顶端 */
+.wr2-bookmark {
+  position: absolute; top: -6px; right: 11px; width: 9px; height: 30px; z-index: 2;
+  background: linear-gradient(180deg, #c2410c, #9a3412);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+.wr2-file-info { flex: 1; min-width: 0; padding-right: 26px; }
+.wr2-file-t {
+  font-family: var(--font-display); font-size: 15px; font-weight: 900; color: var(--c-text);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.wr2-file-d {
+  margin-top: 5px; font-size: 12px; line-height: 1.65; color: var(--c-text-soft);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.wr2-tags { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+.wr2-tag { font-size: 11px; padding: 2px 7px; border: 1px solid var(--c-border); border-radius: 4px; color: var(--c-text-mute); background: var(--c-surface-soft); }
+.wr2-inkrow { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+.wr2-inkrow b { font-weight: 700; color: var(--c-text-soft); }
+.wr2-inkrow .dot { color: var(--c-border-strong); }
+
+/* 案卷工具条（hover 浮现）：白底 pill，语义色 hover，微上浮 */
+.wr2-tools {
+  position: absolute; right: 12px; top: 12px; z-index: 6;
+  display: flex; gap: 2px; padding: 4px;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(35, 33, 29, .05), 0 12px 26px -14px rgba(35, 33, 29, .28);
+  opacity: 0; transform: translateY(3px); pointer-events: none;
+  transition: opacity 0.15s var(--hv2-ease), transform 0.15s var(--hv2-ease);
+}
+.wr2-file:hover .wr2-tools, .wr2-file:focus-within .wr2-tools { opacity: 1; transform: none; pointer-events: auto; }
+@media (hover: none) { .wr2-tools { opacity: 1; transform: none; pointer-events: auto; } }
+.wr2-tool {
+  display: flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  border: none; border-radius: 8px; background: transparent; cursor: pointer;
+  color: var(--c-text-mute);
+  transition: background-color 0.12s var(--hv2-ease), color 0.12s var(--hv2-ease), transform 0.12s var(--hv2-ease);
+}
+.wr2-tool:hover { background: var(--c-surface-soft); color: var(--c-text); }
+/* 语义色：封面/重命名=纸墨棕，导出=功能绿，删除=朱红 */
+.wr2-tool.edit:hover { background: var(--c-brand-brown-soft); color: var(--c-brand-brown); }
+.wr2-tool.export:hover { background: var(--c-brand-faint); color: var(--c-brand-hover); }
+.wr2-tool.danger:hover { background: color-mix(in srgb, var(--c-danger) 12%, var(--c-surface)); color: var(--c-danger); }
+.wr2-tool:active { transform: scale(0.94); }
+.wr2-tool:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 1px; }
+.wr2-tool:disabled { opacity: 0.4; cursor: default; }
+.wr2-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 158px; padding: 4px;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 8px; box-shadow: var(--hv2-shadow-3);
+  animation: wr2-pop 0.16s var(--hv2-ease);
+}
+@keyframes wr2-pop { from { opacity: 0; transform: translateY(-4px); } }
+.wr2-menu-item {
+  display: flex; width: 100%; align-items: center; gap: 8px; padding: 7px 10px;
+  font-size: 12px; color: var(--c-text-soft); text-align: left;
+  border: none; border-radius: 6px; background: none; cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.wr2-menu-item:hover { background: var(--c-surface-soft); color: var(--c-text); }
+.wr2-menu-item svg { color: var(--c-text-mute); flex-shrink: 0; }
+
+/* 新案卷（虚线空卷） */
+.wr2-new {
+  display: flex; min-height: 140px; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  border: 1.5px dashed var(--c-border-strong); border-radius: 10px; background: transparent; cursor: pointer;
+  color: var(--c-text-mute); font-size: 12px; font-weight: 600;
+  transition: border-color 0.25s, color 0.25s, background-color 0.25s;
+}
+.wr2-new:hover { border-color: var(--c-brand); color: var(--c-brand); background: var(--c-brand-faint); }
+.wr2-new .ic {
+  width: 34px; height: 34px; border-radius: 50%; border: 1.5px dashed currentColor;
+  display: flex; align-items: center; justify-content: center;
+}
+
+.wr2-loading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 56px 0; font-size: 12px; color: var(--c-text-mute); }
+
+/* ── 编辑作品信息弹窗（复用 hwz 骨架） ── */
+.wr2-fields { display: flex; flex-direction: column; gap: 14px; }
+.wr2-input {
+  width: 100%; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-surface);
+  padding: 9px 12px; font-size: 13px; color: var(--c-text); outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.wr2-input:focus { border-color: var(--c-brand); box-shadow: 0 0 0 3px var(--c-brand-faint); }
+textarea.wr2-input { resize: none; line-height: 1.7; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hv2-orb, .wr2-file, .wr2-menu { animation: none; }
+  .wr2-file, .wr2-sheet, .hv2-ghost, .hv2-cta { transition: none; }
+}

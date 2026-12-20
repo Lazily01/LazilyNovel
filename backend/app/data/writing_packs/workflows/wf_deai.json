@@ -1,0 +1,38 @@
+{
+  "id": "wf.deai",
+  "name": "消痕·去AI味精修",
+  "source_title": "消痕·去AI味精修",
+  "forms": [
+    "novel",
+    "short"
+  ],
+  "platform": null,
+  "desc": "篇幅通用｜类型消痕",
+  "steps": [
+    {
+      "key": "flatten",
+      "name": "打散句段",
+      "produces": "拆整齐句式/打散段落",
+      "impl": "existing:deai"
+    },
+    {
+      "key": "strip",
+      "name": "删解释",
+      "produces": "心理/因果/总结句",
+      "impl": "existing:deai"
+    },
+    {
+      "key": "verify",
+      "name": "自检",
+      "produces": "±10%字数/无解释段/无排比",
+      "impl": "existing:quality"
+    }
+  ],
+  "instructions": [
+    "不改动情节、人物、对话的信息内容",
+    "不新增设定",
+    "保留原文的叙事视角",
+    "处理后的字数变化控制在 ±10% 内"
+  ],
+  "source": "白梦写作官方模板（竞品研究/白梦_百书熔炉_资料包/04_白梦官方34个风格与流程模板.md）"
+}

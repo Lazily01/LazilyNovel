@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地点 / 物品档案 · 目标态预览（接上真实关系数据）</title>
+<style>
+  :root{
+    --surface:#fdfcf7; --surface-soft:#f4efe4; --border:#e6dfcf; --border-strong:#d5ccb6;
+    --text:#23211d; --text-soft:#6b6557; --text-mute:#a49d8c;
+    --brown:#8a5a32; --brown-soft:#f3e9dc; --mark:#a8563a;
+    --display:'Source Han Serif SC','Noto Serif SC','Songti SC','STSong',serif;
+    --sans:'PingFang SC','HarmonyOS Sans',system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;padding:30px 20px 44px;background:#eeeae1;color:var(--text);font-family:var(--sans);-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1200px;margin:0 auto;}
+  h1{font-family:var(--display);font-size:20px;font-weight:900;margin:0 0 6px;}
+  .lede{font-size:12.5px;color:var(--text-soft);margin:0 0 24px;line-height:1.8;}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start;}
+  @media(max-width:920px){.cols{grid-template-columns:1fr;}}
+  .colhead{display:flex;align-items:center;gap:8px;margin-bottom:10px;}
+  .tag{font-size:10.5px;font-weight:700;padding:3px 10px;border-radius:999px;}
+  .tag.next{background:var(--brown-soft);color:var(--brown);border:1px solid #e3d3bd;}
+  .colhead small{font-size:11px;color:var(--text-mute);}
+
+  .pm-modal{border-radius:18px;background:var(--surface);border:1px solid var(--border);
+    box-shadow:0 4px 8px rgb(35 33 29/.08),0 32px 64px -20px rgb(35 33 29/.28);overflow:hidden;}
+  .pm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:16px 20px;border-bottom:1px solid var(--border);
+    background:linear-gradient(90deg,var(--surface),var(--surface-soft));}
+  .pm-id{display:flex;min-width:0;align-items:center;gap:12px;}
+  .ava{width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;border-radius:999px;
+    font-family:var(--display);font-size:18px;font-weight:700;color:#fff;box-shadow:inset 0 0 0 1px rgb(255 255 255/.18);}
+  .pm-title{font-family:var(--display);font-size:18px;font-weight:900;line-height:1.2;}
+  .pm-sub{display:block;font-size:10.5px;color:var(--text-mute);margin-top:3px;}
+  .pm-x{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--text-mute);border:none;background:transparent;}
+  .pm-body{padding:16px 20px 18px;display:flex;flex-direction:column;gap:12px;}
+  .sec{border:1px solid var(--border);border-radius:14px;padding:11px 15px 13px;
+    background:linear-gradient(170deg,var(--surface) 40%,var(--surface-soft));}
+  .sec-t{font-family:var(--display);font-size:12.5px;font-weight:700;color:#9a6a2f;margin-bottom:9px;
+    padding-bottom:5px;border-bottom:1px dashed #e8dcc4;display:flex;justify-content:space-between;align-items:baseline;}
+  .sec-t small{font-size:10px;color:var(--text-mute);font-weight:400;font-family:var(--sans);}
+  .chips{display:flex;flex-wrap:wrap;gap:4px;}
+  .chip{font-size:11px;color:var(--text-soft);background:var(--surface);border:1px solid var(--border);
+    border-radius:6px;padding:1px 8px;line-height:1.6;cursor:default;}
+  .chip.more{border-style:dashed;color:var(--text-mute);}
+  .row{display:flex;gap:8px;font-size:12.5px;color:#33302a;line-height:1.7;padding:4px 0;align-items:baseline;}
+  .row + .row{border-top:1px dashed #eee4d2;}
+  .who{flex:0 0 auto;font-weight:600;color:var(--text);display:flex;align-items:center;gap:5px;}
+  .badge{font-size:9.5px;font-weight:600;padding:0 5px;border-radius:4px;height:16px;display:inline-flex;align-items:center;}
+  .b-res{background:var(--brown-soft);color:var(--brown);}
+  .b-vis{background:#eef1ec;color:#5c7a52;}
+  .n{flex:0 0 auto;font-size:10.5px;color:var(--text-mute);font-variant-numeric:tabular-nums;}
+  .ev-ch{flex:0 0 auto;font-size:10.5px;color:#8a5a32;background:#f6eee1;border:1px solid #e8dcc4;
+    border-radius:6px;height:20px;padding:0 6px;display:inline-flex;align-items:center;}
+  .ev-type{flex:0 0 auto;font-size:10px;color:var(--text-mute);}
+  .flow-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;}
+  .arrow{color:var(--text-mute);}
+  .empty-note{font-size:11px;color:var(--text-mute);line-height:1.7;margin-top:2px;}
+  .loadmore{text-align:center;padding-top:6px;}
+  .loadmore button{font-size:11px;color:var(--brown);background:var(--surface);border:1px solid var(--border);
+    border-radius:999px;padding:3px 12px;cursor:default;}
+  .explain{margin-top:30px;border-top:1px solid #ded7c8;padding-top:18px;
+    display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+  @media(max-width:920px){.explain{grid-template-columns:1fr;}}
+  .explain h3{font-family:var(--display);font-size:13px;margin:0 0 8px;font-weight:900;}
+  .explain ul{margin:0;padding:0;list-style:none;}
+  .explain li{font-size:11.5px;color:#4a463d;line-height:1.8;margin:5px 0;padding-left:14px;position:relative;}
+  .explain li::before{content:"";position:absolute;left:0;top:9px;width:5px;height:5px;border-radius:999px;background:var(--border-strong);}
+  .explain b{font-weight:600;color:var(--text);}
+  .why h3{color:#a8563a;} .scope h3{color:#5c7a52;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>地点 / 物品档案 · 目标态</h1>
+  <p class="lede">你问的「关系没做」就是这里：人物弹窗的关系 Tab 是完整的，但地点 / 物品档案是半成品——后端把关系数据全备好了（到访者 / 层级 / 事件 / 流转），前端一个都没接，只放了永远为空的「描述」和装错的「关联人物」。下面全部用《许三观卖血记》真实接口数据。</p>
+
+  <div class="cols">
+    <div>
+      <div class="colhead"><span class="tag next">地点档案 · 城里</span><small>visitors 9 · children 26 · events 26（接口实测）</small></div>
+      <div class="pm-modal">
+        <div class="pm-head">
+          <div class="pm-id">
+            <span class="ava" style="background:#a8563a">城</span>
+            <div style="min-width:0">
+              <span class="pm-title">城里</span>
+              <span class="pm-sub">地点档案 · 出场 26 章 · 首现第 3 章</span>
+            </div>
+          </div>
+          <div class="pm-actions"><span class="pm-x">✕</span></div>
+        </div>
+        <div class="pm-body">
+          <div class="sec">
+            <div class="sec-t">层级 <small>上级：无（根）</small></div>
+            <div class="chips">
+              <span class="chip">丝厂</span><span class="chip">何小勇家</span><span class="chip">医院</span><span class="chip">南塘街</span><span class="chip">天宁寺</span><span class="chip">市政府</span><span class="chip">戏院</span><span class="chip">胜利饭店</span><span class="chip">许三观家</span><span class="chip more">+17</span>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sec-t">到过这里的人 <small>居民 6 · 到访 3</small></div>
+            <div class="row"><span class="who">许三观 <span class="badge b-res">居民</span></span><span class="n">9 章</span><span class="chips"><span class="chip">3</span><span class="chip">5</span><span class="chip">7</span><span class="chip">8</span><span class="chip">15</span><span class="chip">18</span><span class="chip">22</span><span class="chip">25</span><span class="chip">27</span></span></div>
+            <div class="row"><span class="who">许玉兰 <span class="badge b-res">居民</span></span><span class="n">7 章</span></div>
+            <div class="row"><span class="who">许一乐 <span class="badge b-res">居民</span></span><span class="n">5 章</span></div>
+            <div class="row"><span class="who">何小勇 <span class="badge b-vis">到访</span></span><span class="n">1 章</span></div>
+            <div class="row"><span class="who">根龙 <span class="badge b-vis">到访</span></span><span class="n">1 章</span></div>
+          </div>
+          <div class="sec">
+            <div class="sec-t">发生过的事 <small>26 条 · 按章</small></div>
+            <div class="row"><span class="ev-ch">第3章</span><span class="ev-type">社交</span><span>一个月后许玉兰嫁给许三观，许三观为她置办结婚衣物和用品。</span></div>
+            <div class="row"><span class="ev-ch">第3章</span><span class="ev-type">社交</span><span>许玉兰婚后提出月经期间不干活，许三观不解其意。</span></div>
+            <div class="row"><span class="ev-ch">第5章</span><span class="ev-type">社交</span><span>许三观听到一乐身世的传言，拿镜子比较自己和一乐的长相。</span></div>
+            <div class="loadmore"><button>展开全部（26）▾</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="colhead"><span class="tag next">物品档案 · 三十元钱</span><small>flow 1 · related 4（接口实测）</small></div>
+      <div class="pm-modal">
+        <div class="pm-head">
+          <div class="pm-id">
+            <span class="ava" style="background:#8a6526">钱</span>
+            <div style="min-width:0">
+              <span class="pm-title">三十元钱</span>
+              <span class="pm-sub">物品档案 · 出场 1 章 · 首现第 16 章</span>
+            </div>
+          </div>
+          <div class="pm-actions"><span class="pm-x">✕</span></div>
+        </div>
+        <div class="pm-body">
+          <div class="sec">
+            <div class="sec-t">流转 <small>谁 → 谁 · 哪一章</small></div>
+            <div class="row">
+              <span class="flow-line"><span class="who">许三观</span><span class="arrow">→</span><span class="who">许玉兰</span><span class="ev-ch">第16章</span><span class="ev-type">出现</span></span>
+              <span style="display:block;width:100%">三张十元的钱，许三观卖血挣来的钱，交给许玉兰。</span>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sec-t">关联物品 <small>同一场景出现</small></div>
+            <div class="chips"><span class="chip">绿豆</span><span class="chip">肉骨头</span><span class="chip">菊花</span><span class="chip">黄豆</span></div>
+          </div>
+          <p class="empty-note">描述暂缺时不渲染空板块。物品的「关系」就是流转——钱从谁手里到谁手里，正是作者查「这笔钱后来去哪了」的路径。</p>
+        </div>
+      </div>
+      <p class="empty-note" style="margin-top:12px">「关联人物」板块删除：它装的是百科条目堆料（修完自我包含后也只是提及关系），被上面「到过这里的人 / 发生过的事」替代——那才是作者问的「这里发生过什么、谁跟这里有关」。</p>
+    </div>
+  </div>
+
+  <div class="explain">
+    <div class="why">
+      <h3>为什么这么设计</h3>
+      <ul>
+        <li><b>数据零新增</b>：visitors / children / events / flow 都是现有接口字段，纯前端接线，不动后端。</li>
+        <li><b>语义与世界工作台一致</b>：工作台右栏已经是「层级 + 情况 + 发生过的事」，弹窗补齐后两处内容质量一致，不再一个入口一个样。</li>
+        <li><b>到访章 chips 可点</b>：点章号 = 跳时间线只看此章；点人名 = 切人物档案——和人物关系 Tab 的「点击节点切档案」同一心智。</li>
+        <li><b>居民 / 到访徽章</b>：is_resident 接口现成，一句话区分「住在这的人」和「来过一次的人」，许三观家和胜利饭店这类场景特别有用。</li>
+      </ul>
+    </div>
+    <div class="scope">
+      <h3>范围（这轮做什么）</h3>
+      <ul>
+        <li>EntityModal 非人物分支重写：地点 = 层级 + 到访者 + 事件；物品 = 流转 + 关联物品；组织沿用关联条目（数据有限，诚实呈现）。</li>
+        <li>「关联人物」板块删除；自我包含 bug 已单独修复提交（0bdfac4）。</li>
+        <li>人物弹窗不动（关系 Tab 已完整）；头像 / 别名 / 副标题按上一份预览的定案一起落地。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>

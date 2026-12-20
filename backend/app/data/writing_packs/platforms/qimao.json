@@ -1,0 +1,28 @@
+{
+  "id": "qimao",
+  "name": "七猫",
+  "forms": [
+    "novel"
+  ],
+  "paywall": "free",
+  "params": {
+    "chapter_words": [
+      2000,
+      2500
+    ],
+    "hook_within_ratio": 0.15,
+    "conflict_in_first_chars": 300,
+    "payoff_every_chapters": [
+      1,
+      2
+    ],
+    "chapter_end": "hook",
+    "pacing": "fast",
+    "opening": "开门先立现场环境光影、人物外貌姿态与具体冲突动作，语言直白有力、长短句结合，少用艰深典故",
+    "notes": [
+      "免费阅读，读者耐心低于起点",
+      "每一章都要有明确进展"
+    ]
+  },
+  "source": "白梦写作官方模板（竞品研究/白梦_百书熔炉_资料包/04_白梦官方34个风格与流程模板.md）"
+}

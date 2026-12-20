@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>本章角色 · 整页覆盖交互预览</title>
+  <style>
+    :root {
+      --paper: #f5f1e8;
+      --surface: #fdfcf8;
+      --surface-soft: #f4eee3;
+      --surface-deep: #ece3d3;
+      --ink: #28251f;
+      --ink-soft: #665f52;
+      --ink-mute: #938a79;
+      --line: #e2dacb;
+      --line-strong: #cec2ae;
+      --brand: #85542f;
+      --brand-deep: #6b4024;
+      --brand-faint: #f3eadd;
+      --green: #356a59;
+      --green-soft: #e9f0e9;
+      --shadow: 0 20px 58px rgba(63, 47, 28, .12);
+      --shadow-soft: 0 7px 22px rgba(63, 47, 28, .08);
+      --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "HarmonyOS Sans", sans-serif;
+      --ease: cubic-bezier(.22, .72, .2, 1);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { min-width: 320px; min-height: 100%; margin: 0; }
+
+    body {
+      color: var(--ink);
+      font-family: var(--sans);
+      background:
+        radial-gradient(circle at 11% 0%, rgba(255, 255, 255, .88), transparent 27%),
+        radial-gradient(circle at 96% 100%, rgba(177, 149, 103, .2), transparent 31%),
+        repeating-linear-gradient(0deg, rgba(77, 60, 37, .018) 0 1px, transparent 1px 4px),
+        var(--paper);
+    }
+
+    body.cast-open { overflow: hidden; }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    button:focus-visible, input:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+
+    .icon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .app {
+      display: flex;
+      width: min(1540px, calc(100% - 28px));
+      height: min(940px, calc(100vh - 28px));
+      min-height: 650px;
+      margin: 14px auto;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 20px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .app-shell { display: flex; width: 100%; min-width: 0; flex-direction: column; }
+
+    .topbar {
+      display: flex;
+      height: 66px;
+      flex: 0 0 66px;
+      align-items: center;
+      gap: 20px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(180deg, rgba(255, 255, 255, .58), transparent), var(--surface);
+    }
+
+    .brand { display: flex; min-width: 0; align-items: center; gap: 11px; }
+
+    .brand-seal {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      place-items: center;
+      border-radius: 10px 10px 10px 4px;
+      background: var(--brand);
+      color: #fffaf2;
+      font-family: var(--serif);
+      font-size: 17px;
+      font-weight: 800;
+      box-shadow: 0 7px 18px rgba(133, 84, 47, .22);
+    }
+
+    .brand-copy strong { display: block; font-family: var(--serif); font-size: 15px; letter-spacing: .04em; }
+    .brand-copy span { display: block; margin-top: 2px; color: var(--ink-mute); font-size: 10px; }
+
+    .chapter-context {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding-left: 20px;
+      border-left: 1px solid var(--line);
+      color: var(--ink-soft);
+      font-size: 12px;
+    }
+
+    .chapter-context strong { color: var(--ink); font-family: var(--serif); font-size: 14px; }
+    .chapter-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--line-strong); }
+
+    .demo-note {
+      display: inline-flex;
+      margin-left: auto;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid #ddcfb9;
+      border-radius: 999px;
+      padding: 7px 12px;
+      background: #faf4e8;
+      color: #71583a;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--brand);
+      box-shadow: 0 0 0 0 rgba(133, 84, 47, .35);
+      animation: pulse 1.9s ease-out infinite;
+    }
+
+    @keyframes pulse {
+      70% { box-shadow: 0 0 0 7px rgba(133, 84, 47, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(133, 84, 47, 0); }
+    }
+
+    .workspace {
+      display: flex;
+      min-height: 0;
+      flex: 1;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px;
+    }
+
+    .workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+    .tabs {
+      display: inline-flex;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-soft);
+    }
+
+    .tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 0;
+      border-radius: 7px;
+      padding: 7px 11px;
+      background: transparent;
+      color: var(--ink-mute);
+      font-size: 12px;
+    }
+
+    .tab.is-active { background: var(--surface); color: var(--brand); box-shadow: var(--shadow-soft); }
+
+    .range {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 7px 11px;
+      background: var(--surface);
+      color: var(--ink-mute);
+      font-size: 11px;
+    }
+
+    .search {
+      display: flex;
+      width: 208px;
+      margin-left: auto;
+      align-items: center;
+      gap: 7px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 7px 10px;
+      background: var(--surface);
+      color: var(--ink-mute);
+    }
+
+    .search input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 11px; }
+    .search input::placeholder { color: #a59d8e; }
+
+    .workspace-grid {
+      display: grid;
+      min-height: 0;
+      flex: 1;
+      grid-template-columns: 236px minmax(0, 1fr) 410px;
+      gap: 12px;
+    }
+
+    .card {
+      min-height: 0;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      background: var(--surface);
+      box-shadow: 0 1px 0 rgba(255, 255, 255, .8) inset;
+    }
+
+    .roster { display: flex; flex-direction: column; }
+    .panel-label { display: flex; align-items: center; justify-content: space-between; padding: 15px 14px 7px; color: var(--ink-soft); font-size: 11px; letter-spacing: .08em; }
+    .panel-label span:last-child { color: var(--ink-mute); font-weight: 400; }
+
+    .role-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
+
+    .role-chip {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 3px 9px;
+      background: transparent;
+      color: var(--ink-mute);
+      font-size: 10px;
+    }
+
+    .role-chip.is-active { border-color: #b9cfc3; background: var(--green-soft); color: var(--green); }
+
+    .roster-list { min-height: 0; flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+
+    .person-row {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 10px;
+      border: 1px solid transparent;
+      border-radius: 11px;
+      padding: 9px 8px;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 160ms var(--ease), background 160ms ease, border-color 160ms ease;
+    }
+
+    .person-row:hover { border-color: var(--line); background: #fff; transform: translateY(-1px); }
+    .person-row.is-active { border-color: #d9c9b4; background: var(--brand-faint); }
+
+    .avatar {
+      display: grid;
+      width: 31px;
+      height: 34px;
+      flex: 0 0 31px;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 15px 15px 7px 7px;
+      background: var(--surface-soft);
+      color: var(--ink-soft);
+      font-family: var(--serif);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .person-row.is-active .avatar { border-color: var(--brand); background: var(--brand); color: #fff; }
+    .person-copy { min-width: 0; flex: 1; }
+    .person-copy strong, .person-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .person-copy strong { font-size: 12px; line-height: 1.45; }
+    .person-copy small { margin-top: 1px; color: var(--ink-mute); font-size: 10px; }
+
+    .enter-arrow {
+      display: grid;
+      width: 23px;
+      height: 23px;
+      flex: 0 0 23px;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--surface-soft);
+      color: var(--ink-mute);
+      transition: transform 160ms var(--ease), color 160ms ease, background 160ms ease;
+    }
+
+    .person-row:hover .enter-arrow { background: var(--brand); color: #fff; transform: translateX(2px); }
+
+    .graph-card { position: relative; min-width: 0; }
+    .graph-canvas { position: absolute; inset: 0; overflow: hidden; }
+
+    .graph-canvas::before {
+      position: absolute;
+      inset: 0;
+      content: "";
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 48% 46%, rgba(255, 255, 255, .86), transparent 35%),
+        radial-gradient(circle at 50% 50%, rgba(207, 192, 166, .12) 1px, transparent 1.5px);
+      background-size: auto, 20px 20px;
+    }
+
+    .graph-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .graph-links path { fill: none; stroke: #c8b99f; stroke-width: 1.8; stroke-dasharray: 4 6; animation: dash 18s linear infinite; }
+    .graph-links path:nth-child(2) { stroke: #b6c3b5; }
+
+    @keyframes dash { to { stroke-dashoffset: -160; } }
+
+    .graph-chip {
+      position: absolute;
+      z-index: 2;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 5px 9px;
+      background: rgba(253, 252, 248, .9);
+      color: var(--ink-mute);
+      font-size: 10px;
+      backdrop-filter: blur(8px);
+    }
+
+    .graph-chip::before { width: 6px; height: 6px; border-radius: 50%; content: ""; background: #aa8b67; }
+    .graph-chip.green::before { background: #6f8f79; }
+    .chip-one { left: 12px; top: 12px; }
+    .chip-two { left: 77px; top: 12px; }
+
+    .node {
+      position: absolute;
+      z-index: 3;
+      display: flex;
+      width: 94px;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .node-orb {
+      display: grid;
+      width: 72px;
+      height: 72px;
+      place-items: center;
+      border: 1px solid #cdbb9f;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 28%, #fff, #f1e5d3 70%);
+      color: #715236;
+      font-family: var(--serif);
+      font-size: 17px;
+      font-weight: 800;
+      box-shadow: 0 8px 22px rgba(102, 75, 44, .12);
+      transition: transform 180ms var(--ease), box-shadow 180ms ease, border-color 180ms ease;
+    }
+
+    .node:hover .node-orb { border-color: var(--brand); transform: scale(1.07); box-shadow: 0 12px 30px rgba(102, 75, 44, .2); }
+    .node-label { border-radius: 7px; padding: 4px 8px; background: rgba(253, 252, 248, .9); font-size: 11px; box-shadow: var(--shadow-soft); white-space: nowrap; }
+    .node:nth-of-type(2) .node-orb { width: 58px; height: 58px; border-color: #b7c5b7; background: radial-gradient(circle at 35% 28%, #fff, #e4ece3 70%); color: #45685a; font-size: 14px; }
+    .node:nth-of-type(3) .node-orb { width: 54px; height: 54px; background: radial-gradient(circle at 35% 28%, #fff, #e8eef2 70%); color: #45616e; font-size: 13px; }
+
+    .node-main { left: 50%; top: 46%; transform: translate(-50%, -50%); }
+    .node-zhang { left: 27%; top: 25%; }
+    .node-chen { left: 23%; bottom: 19%; }
+
+    .graph-instruction {
+      position: absolute;
+      z-index: 2;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      border: 1px solid #dacbb7;
+      border-radius: 999px;
+      padding: 7px 13px;
+      background: rgba(250, 245, 235, .94);
+      color: #715b40;
+      font-size: 10px;
+      white-space: nowrap;
+      box-shadow: var(--shadow-soft);
+    }
+
+    .detail { display: flex; flex-direction: column; }
+
+    .detail-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 16px 16px 13px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .detail-avatar {
+      display: grid;
+      width: 43px;
+      height: 50px;
+      flex: 0 0 43px;
+      place-items: center;
+      border: 1px solid #c9b79d;
+      border-radius: 21px 21px 9px 9px;
+      background: var(--brand-faint);
+      color: var(--brand);
+      font-family: var(--serif);
+      font-size: 19px;
+      font-weight: 800;
+    }
+
+    .detail-title { min-width: 0; flex: 1; }
+    .detail-title h2 { margin: 0; font-family: var(--serif); font-size: 20px; line-height: 1.25; }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+
+    .badge {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 2px 7px;
+      color: var(--ink-mute);
+      font-size: 9px;
+    }
+
+    .badge.main { border-color: #d7c4aa; background: var(--brand-faint); color: var(--brand); }
+
+    .open-button {
+      display: inline-flex;
+      width: 100%;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      margin: 0 16px 14px;
+      border: 1px solid var(--brand);
+      border-radius: 9px;
+      padding: 9px 12px;
+      background: var(--brand);
+      color: #fff;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .open-button:hover { background: var(--brand-deep); }
+
+    .detail-section { padding: 13px 16px; border-top: 1px solid var(--line); }
+    .detail-kicker { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--ink-soft); font-size: 11px; font-weight: 700; }
+    .detail-section p { margin: 0; color: var(--ink-soft); font-size: 11px; line-height: 1.75; }
+
+    .relation-mini {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      border: 0;
+      border-radius: 7px;
+      padding: 7px 0;
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .relation-mini:hover { color: var(--brand); }
+    .relation-mini span:last-child { color: var(--ink-mute); font-size: 10px; }
+
+    .cast-overlay {
+      position: fixed;
+      z-index: 100;
+      inset: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(255, 255, 255, .82), transparent 28%),
+        var(--paper);
+      opacity: 0;
+      transform: translateY(10px) scale(.995);
+      transition: opacity 230ms var(--ease), transform 230ms var(--ease);
+    }
+
+    .cast-overlay[hidden] { display: none; }
+    .cast-overlay.is-open { opacity: 1; transform: translateY(0) scale(1); }
+    .cast-overlay iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+
+    @media (max-width: 1100px) {
+      .workspace-grid { grid-template-columns: 210px minmax(0, 1fr) 340px; }
+      .detail-section:nth-of-type(2) { display: none; }
+    }
+
+    @media (max-width: 860px) {
+      .app { width: calc(100% - 16px); height: calc(100vh - 16px); min-height: 600px; margin: 8px; border-radius: 14px; }
+      .chapter-context { display: none; }
+      .workspace-grid { grid-template-columns: 190px minmax(0, 1fr); }
+      .detail { display: none; }
+      .search { width: 160px; }
+    }
+
+    @media (max-width: 620px) {
+      .topbar { gap: 10px; padding: 0 12px; }
+      .brand-copy span, .demo-note span { display: none; }
+      .demo-note { margin-left: auto; padding: 7px; }
+      .workspace { padding: 9px; }
+      .workspace-grid { grid-template-columns: 1fr; }
+      .roster { display: none; }
+      .search { width: 100%; margin-left: 0; }
+      .node-main { left: 52%; }
+      .node-zhang { left: 19%; }
+      .node-chen { left: 17%; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="i-network" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.4 8.2l2.6 7.1m4.6-7.1l-2.6 7.1M8.5 7h7"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".8" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r=".8" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r=".8" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3L21 21"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5l5 5-5 5"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M8 21H3v-5m13 5h5v-5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M9.5 14.5l5-5"/><path d="M7 16.5l-1 1a3.5 3.5 0 01-5-5l3-3a3.5 3.5 0 015 0"/><path d="M17 7.5l1-1a3.5 3.5 0 015 5l-3 3a3.5 3.5 0 01-5 0"/></symbol>
+  </svg>
+
+  <div class="app">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-seal">懒</div>
+          <div class="brand-copy">
+            <strong>懒人写作</strong>
+            <span>归墟上行 · 人物工作台</span>
+          </div>
+        </div>
+        <div class="chapter-context">
+          <span>第 36 章</span><span class="chapter-dot"></span><strong>旧宅夜雨</strong><span class="chapter-dot"></span><span>本章角色</span>
+        </div>
+        <div class="demo-note"><span class="pulse-dot"></span><span>点击任意人物，整页进入角色工作台</span></div>
+      </header>
+
+      <section class="workspace" aria-label="关系图页面">
+        <div class="workspace-toolbar">
+          <div class="tabs" role="tablist" aria-label="人物视图">
+            <button class="tab is-active" type="button"><svg class="icon"><use href="#i-network"/></svg>关系图</button>
+            <button class="tab" type="button"><svg class="icon"><use href="#i-list"/></svg>名册</button>
+          </div>
+          <div class="range"><span>章节</span><strong>1</strong><span>到</span><strong>36</strong></div>
+          <label class="search">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input type="search" placeholder="搜索人物、别名…" aria-label="搜索人物">
+          </label>
+        </div>
+
+        <div class="workspace-grid">
+          <aside class="card roster" aria-label="人物名册">
+            <div class="panel-label"><span>名册</span><span>4 人</span></div>
+            <div class="role-chips">
+              <button class="role-chip is-active" type="button">全部</button>
+              <button class="role-chip" type="button">主角</button>
+              <button class="role-chip" type="button">重要</button>
+              <button class="role-chip" type="button">配角</button>
+            </div>
+            <div class="roster-list">
+              <button class="person-row is-active" type="button" data-person="林晚">
+                <span class="avatar">林</span>
+                <span class="person-copy"><strong>林晚</strong><small>主角 · 35 章</small></span>
+                <span class="enter-arrow"><svg class="icon" width="13" height="13"><use href="#i-arrow"/></svg></span>
+              </button>
+              <button class="person-row" type="button" data-person="张总">
+                <span class="avatar">张</span>
+                <span class="person-copy"><strong>张总</strong><small>重要 · 31 章</small></span>
+                <span class="enter-arrow"><svg class="icon" width="13" height="13"><use href="#i-arrow"/></svg></span>
+              </button>
+              <button class="person-row" type="button" data-person="陈航">
+                <span class="avatar">陈</span>
+                <span class="person-copy"><strong>陈航</strong><small>配角 · 12 章</small></span>
+                <span class="enter-arrow"><svg class="icon" width="13" height="13"><use href="#i-arrow"/></svg></span>
+              </button>
+            </div>
+          </aside>
+
+          <main class="card graph-card" aria-label="人物关系图">
+            <div class="graph-canvas">
+              <svg class="graph-links" viewBox="0 0 800 600" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M400 276 C330 205 280 170 228 154"/>
+                <path d="M400 276 C325 330 260 405 214 470"/>
+              </svg>
+              <span class="graph-chip chip-one">职场关系</span>
+              <span class="graph-chip green chip-two">家庭关系</span>
+
+              <button class="node node-main" type="button" data-person="林晚" aria-label="打开林晚的本章角色工作台">
+                <span class="node-orb">林晚</span>
+                <span class="node-label">主角 · 35 章</span>
+              </button>
+              <button class="node node-zhang" type="button" data-person="张总" aria-label="打开张总的本章角色工作台">
+                <span class="node-orb">张总</span>
+                <span class="node-label">重要 · 31 章</span>
+              </button>
+              <button class="node node-chen" type="button" data-person="陈航" aria-label="打开陈航的本章角色工作台">
+                <span class="node-orb">陈航</span>
+                <span class="node-label">12 章</span>
+              </button>
+              <div class="graph-instruction">点人物 → 当前区域整页覆盖，不是侧栏、不是弹窗</div>
+            </div>
+          </main>
+
+          <aside class="card detail" aria-label="人物档案">
+            <div class="detail-head">
+              <div class="detail-avatar">林</div>
+              <div class="detail-title">
+                <h2>林晚</h2>
+                <div class="detail-meta"><span class="badge main">主角</span><span class="badge">已登场</span><span class="badge">关系 2 人</span></div>
+              </div>
+            </div>
+            <button class="open-button" type="button" data-person="林晚">
+              <svg class="icon"><use href="#i-expand"/></svg>
+              打开整页角色工作台
+            </button>
+            <section class="detail-section">
+              <div class="detail-kicker"><svg class="icon"><use href="#i-link"/></svg>当前处境</div>
+              <p>雨夜回到旧宅，在父亲书房外听见不该出现的谈话。她必须在不暴露自己已经知情的情况下，确认录音的来源。</p>
+            </section>
+            <section class="detail-section">
+              <div class="detail-kicker">关键关系</div>
+              <button class="relation-mini" type="button" data-person="张总"><span>张总 · 父女</span><span>第 36 章</span></button>
+              <button class="relation-mini" type="button" data-person="陈航"><span>陈航 · 同盟</span><span>第 34 章</span></button>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="cast-overlay" id="castOverlay" hidden aria-label="本章角色整页工作台" aria-modal="true" role="dialog">
+    <iframe id="castFrame" title="本章角色整页工作台" src="./chapter-cast-fullpage-inner-20261030.html"></iframe>
+  </section>
+
+  <script>
+    const overlay = document.getElementById("castOverlay");
+    const frame = document.getElementById("castFrame");
+    let returnFocus = null;
+    let closeTimer = null;
+
+    function openCast(trigger) {
+      returnFocus = trigger || document.activeElement;
+      if (closeTimer) window.clearTimeout(closeTimer);
+      overlay.hidden = false;
+      document.body.classList.add("cast-open");
+      requestAnimationFrame(() => overlay.classList.add("is-open"));
+    }
+
+    function closeCast() {
+      overlay.classList.remove("is-open");
+      document.body.classList.remove("cast-open");
+      closeTimer = window.setTimeout(() => {
+        overlay.hidden = true;
+        if (returnFocus && typeof returnFocus.focus === "function") returnFocus.focus();
+      }, 230);
+    }
+
+    document.querySelectorAll("[data-person]").forEach((trigger) => {
+      trigger.addEventListener("click", () => openCast(trigger));
+    });
+
+    window.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "close-chapter-cast") closeCast();
+    });
+
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !overlay.hidden) closeCast();
+    });
+
+    frame.addEventListener("load", () => {
+      const doc = frame.contentDocument;
+      if (!doc) return;
+      doc.querySelectorAll("button, a").forEach((control) => {
+        if (!control.textContent.includes("回到稿纸")) return;
+        control.addEventListener("click", (event) => {
+          event.preventDefault();
+          closeCast();
+        });
+      });
+    });
+  </script>
+</body>
+</html>

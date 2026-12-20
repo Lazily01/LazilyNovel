@@ -1,0 +1,1749 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>懒人写作 · 统一结构预览</title>
+  <style>
+    :root {
+      --paper: #f3eee4;
+      --paper-deep: #e9e0d1;
+      --surface: #fbf9f3;
+      --surface-soft: #f6f1e7;
+      --ink: #302a23;
+      --ink-soft: #6d6458;
+      --ink-faint: #9a9081;
+      --line: #ded4c3;
+      --line-strong: #cabda7;
+      --green: #176b54;
+      --green-deep: #10533f;
+      --green-soft: #e4f1eb;
+      --brown: #8a5b38;
+      --brown-soft: #f1e4d5;
+      --gold: #b1874f;
+      --danger: #a7463f;
+      --shadow: 0 18px 55px rgba(74, 59, 38, 0.11);
+      --shadow-soft: 0 7px 22px rgba(74, 59, 38, 0.07);
+      --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--paper);
+    }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+      color: var(--ink);
+      font-family: var(--sans);
+      background:
+        radial-gradient(circle at 18% 10%, rgba(255, 255, 255, 0.72), transparent 30%),
+        radial-gradient(circle at 90% 90%, rgba(196, 173, 136, 0.18), transparent 30%),
+        var(--paper);
+    }
+
+    button,
+    input {
+      font: inherit;
+    }
+
+    button {
+      color: inherit;
+    }
+
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--green);
+      outline-offset: 3px;
+    }
+
+    .preview-wrap {
+      width: min(1500px, calc(100% - 28px));
+      margin: 0 auto;
+      padding: 18px 0 26px;
+    }
+
+    .preview-note {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      margin-bottom: 12px;
+      color: var(--ink-soft);
+      font-size: 12px;
+      letter-spacing: 0.02em;
+    }
+
+    .preview-note strong {
+      color: var(--ink);
+      font-weight: 650;
+    }
+
+    .preview-switcher {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(251, 249, 243, 0.8);
+      box-shadow: var(--shadow-soft);
+    }
+
+    .preview-switcher button {
+      border: 0;
+      border-radius: 999px;
+      padding: 7px 13px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 12px;
+      transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+    }
+
+    .preview-switcher button:hover {
+      color: var(--ink);
+      transform: translateY(-1px);
+    }
+
+    .preview-switcher button[aria-selected="true"] {
+      background: var(--ink);
+      color: #fffdf7;
+    }
+
+    .app-shell {
+      display: flex;
+      height: min(860px, calc(100vh - 112px));
+      min-height: 620px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .rail {
+      display: flex;
+      flex: 0 0 224px;
+      flex-direction: column;
+      padding: 24px 16px 16px;
+      border-right: 1px solid var(--line);
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.42), transparent 26%),
+        var(--surface-soft);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 8px 24px;
+    }
+
+    .brand-mark {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border-radius: 11px 11px 11px 4px;
+      background: var(--green);
+      color: #fffdf7;
+      box-shadow: 0 5px 14px rgba(23, 107, 84, 0.22);
+    }
+
+    .brand-mark svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .brand-name {
+      font-family: var(--serif);
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .rail-label {
+      margin: 0 10px 8px;
+      color: var(--ink-faint);
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+    }
+
+    .rail-nav {
+      display: grid;
+      gap: 4px;
+    }
+
+    .rail-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 11px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      text-align: left;
+      font-size: 13px;
+      transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+    }
+
+    .rail-link:hover {
+      background: rgba(222, 212, 195, 0.38);
+      color: var(--ink);
+      transform: translateX(1px);
+    }
+
+    .rail-link.is-active {
+      background: var(--green-soft);
+      color: var(--green-deep);
+      font-weight: 650;
+    }
+
+    .rail-link svg {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+    }
+
+    .rail-current {
+      margin: 28px 0 0;
+      padding: 14px 11px;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .rail-current-kicker {
+      margin-bottom: 7px;
+      color: var(--ink-faint);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+    }
+
+    .rail-current-title {
+      margin: 0 0 4px;
+      font-family: var(--serif);
+      font-size: 17px;
+      line-height: 1.3;
+    }
+
+    .rail-current-meta {
+      color: var(--ink-soft);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
+    .rail-bottom {
+      display: grid;
+      gap: 4px;
+      margin-top: auto;
+      padding-top: 18px;
+    }
+
+    .rail-note {
+      margin: 14px 10px 0;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      color: var(--ink-faint);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .main {
+      min-width: 0;
+      flex: 1;
+      background:
+        linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.16)),
+        radial-gradient(circle, rgba(115, 97, 71, 0.1) 0.7px, transparent 0.8px);
+      background-size: auto, 12px 12px;
+    }
+
+    .screen {
+      display: none;
+      height: 100%;
+      overflow: auto;
+    }
+
+    .screen.is-active {
+      display: block;
+      animation: screen-in 320ms ease both;
+    }
+
+    @keyframes screen-in {
+      from {
+        opacity: 0;
+        transform: translateY(7px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .topbar {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 22px;
+      padding: 28px 34px 20px;
+    }
+
+    .topbar h1,
+    .topbar h2,
+    .section-heading h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .topbar h1 {
+      font-size: clamp(28px, 3vw, 42px);
+      line-height: 1.12;
+    }
+
+    .topbar h2 {
+      font-size: 25px;
+      line-height: 1.2;
+    }
+
+    .eyebrow {
+      margin: 0 0 8px;
+      color: var(--brown);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+
+    .subtle {
+      margin: 8px 0 0;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    .top-actions,
+    .button-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 36px;
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      padding: 8px 13px;
+      background: rgba(251, 249, 243, 0.72);
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 12px;
+      transition: border-color 160ms ease, background 160ms ease, color 160ms ease, transform 160ms ease;
+    }
+
+    .button:hover {
+      border-color: var(--ink-faint);
+      background: var(--surface);
+      color: var(--ink);
+      transform: translateY(-1px);
+    }
+
+    .button.primary {
+      border-color: var(--green);
+      background: var(--green);
+      color: #fffdf7;
+      box-shadow: 0 7px 16px rgba(23, 107, 84, 0.18);
+    }
+
+    .button.primary:hover {
+      border-color: var(--green-deep);
+      background: var(--green-deep);
+      color: #fffdf7;
+    }
+
+    .button svg {
+      width: 14px;
+      height: 14px;
+    }
+
+    .screen-content {
+      padding: 0 34px 38px;
+    }
+
+    .shelf-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.75fr);
+      gap: 18px;
+    }
+
+    .current-card,
+    .create-card,
+    .panel,
+    .metric,
+    .memory-card,
+    .timeline-card {
+      border: 1px solid var(--line);
+      background: rgba(251, 249, 243, 0.88);
+      box-shadow: var(--shadow-soft);
+    }
+
+    .current-card {
+      position: relative;
+      overflow: hidden;
+      padding: 24px;
+      border-radius: 18px;
+    }
+
+    .current-card::after {
+      position: absolute;
+      right: -55px;
+      bottom: -88px;
+      width: 230px;
+      height: 230px;
+      border: 1px solid rgba(138, 91, 56, 0.14);
+      border-radius: 50%;
+      content: "";
+      box-shadow: 0 0 0 22px rgba(138, 91, 56, 0.035), 0 0 0 44px rgba(138, 91, 56, 0.025);
+      pointer-events: none;
+    }
+
+    .card-kicker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--ink-faint);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+    }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border-radius: 999px;
+      padding: 4px 8px;
+      font-size: 10px;
+      letter-spacing: 0;
+    }
+
+    .status::before {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+      content: "";
+    }
+
+    .status.green {
+      background: var(--green-soft);
+      color: var(--green-deep);
+    }
+
+    .status.warm {
+      background: var(--brown-soft);
+      color: var(--brown);
+    }
+
+    .current-title {
+      position: relative;
+      z-index: 1;
+      margin: 18px 0 4px;
+      font-family: var(--serif);
+      font-size: clamp(30px, 3vw, 46px);
+      line-height: 1.08;
+    }
+
+    .current-genre {
+      color: var(--ink-soft);
+      font-size: 12px;
+    }
+
+    .excerpt {
+      position: relative;
+      z-index: 1;
+      max-width: 620px;
+      margin: 26px 0 20px;
+      padding: 18px 0 18px 18px;
+      border-left: 2px solid var(--green);
+      color: var(--ink-soft);
+      font-family: var(--serif);
+      font-size: 16px;
+      line-height: 1.9;
+    }
+
+    .excerpt strong {
+      display: block;
+      margin-bottom: 7px;
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+
+    .book-meta {
+      display: flex;
+      gap: 14px;
+      color: var(--ink-faint);
+      font-size: 11px;
+    }
+
+    .create-card {
+      display: flex;
+      flex-direction: column;
+      padding: 22px;
+      border-radius: 18px;
+      background:
+        linear-gradient(145deg, rgba(255, 255, 255, 0.42), transparent 60%),
+        var(--brown-soft);
+    }
+
+    .create-card h2 {
+      margin: 10px 0 6px;
+      font-family: var(--serif);
+      font-size: 24px;
+    }
+
+    .create-card p {
+      margin: 0;
+      color: var(--ink-soft);
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    .create-options {
+      display: grid;
+      gap: 8px;
+      margin-top: 20px;
+    }
+
+    .create-option {
+      display: grid;
+      grid-template-columns: 30px 1fr auto;
+      align-items: center;
+      gap: 10px;
+      border: 1px solid rgba(138, 91, 56, 0.2);
+      border-radius: 11px;
+      padding: 11px 12px;
+      background: rgba(251, 249, 243, 0.6);
+      cursor: pointer;
+      text-align: left;
+      transition: background 160ms ease, transform 160ms ease;
+    }
+
+    .create-option:hover {
+      background: rgba(251, 249, 243, 0.92);
+      transform: translateX(2px);
+    }
+
+    .create-option-icon {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--brown);
+    }
+
+    .create-option-icon svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    .create-option strong {
+      display: block;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .create-option small {
+      display: block;
+      margin-top: 3px;
+      color: var(--ink-faint);
+      font-size: 10px;
+    }
+
+    .create-option > svg {
+      width: 13px;
+      height: 13px;
+      color: var(--ink-faint);
+    }
+
+    .section-heading {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 28px 0 12px;
+    }
+
+    .section-heading h2 {
+      font-size: 20px;
+    }
+
+    .section-heading span {
+      color: var(--ink-faint);
+      font-size: 11px;
+    }
+
+    .book-list {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .book-row {
+      display: grid;
+      grid-template-columns: 42px 1fr auto;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      padding: 13px;
+      background: rgba(251, 249, 243, 0.7);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+    }
+
+    .book-row:hover {
+      border-color: var(--line-strong);
+      background: var(--surface);
+      transform: translateY(-2px);
+    }
+
+    .book-cover {
+      display: grid;
+      width: 42px;
+      height: 52px;
+      place-items: center;
+      border-radius: 5px 8px 8px 5px;
+      background: var(--ink);
+      color: #fffdf7;
+      font-family: var(--serif);
+      font-size: 18px;
+      box-shadow: 3px 3px 0 rgba(138, 91, 56, 0.13);
+    }
+
+    .book-row:nth-child(2) .book-cover {
+      background: var(--green);
+    }
+
+    .book-row:nth-child(3) .book-cover {
+      background: var(--brown);
+    }
+
+    .book-row h3 {
+      overflow: hidden;
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 15px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .book-row p {
+      margin: 4px 0 0;
+      color: var(--ink-faint);
+      font-size: 10px;
+    }
+
+    .book-row > span {
+      color: var(--green-deep);
+      font-size: 10px;
+      font-weight: 650;
+    }
+
+    .workspace-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 20px 28px 14px;
+    }
+
+    .breadcrumb {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-faint);
+      font-size: 11px;
+    }
+
+    .breadcrumb strong {
+      color: var(--ink);
+      font-weight: 650;
+    }
+
+    .workspace-title {
+      margin: 9px 0 0;
+      font-family: var(--serif);
+      font-size: 28px;
+    }
+
+    .workspace-tabs {
+      display: flex;
+      gap: 5px;
+      padding: 0 28px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .workspace-tab {
+      position: relative;
+      border: 0;
+      padding: 10px 12px 12px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .workspace-tab:hover {
+      color: var(--ink);
+    }
+
+    .workspace-tab.is-active {
+      color: var(--green-deep);
+      font-weight: 650;
+    }
+
+    .workspace-tab.is-active::after {
+      position: absolute;
+      right: 12px;
+      bottom: -1px;
+      left: 12px;
+      height: 2px;
+      background: var(--green);
+      content: "";
+    }
+
+    .workspace-body {
+      display: grid;
+      grid-template-columns: 196px minmax(420px, 1fr) 282px;
+      min-height: 0;
+      height: calc(100% - 142px);
+    }
+
+    .chapter-pane {
+      overflow: auto;
+      border-right: 1px solid var(--line);
+      padding: 18px 12px;
+      background: rgba(246, 241, 231, 0.7);
+    }
+
+    .pane-label {
+      margin: 0 7px 12px;
+      color: var(--ink-faint);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+    }
+
+    .volume-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 4px 7px 8px;
+      color: var(--ink-soft);
+      font-size: 11px;
+    }
+
+    .chapter-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 9px 9px 12px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+      text-align: left;
+      font-size: 11px;
+    }
+
+    .chapter-link:hover {
+      background: rgba(222, 212, 195, 0.35);
+    }
+
+    .chapter-link.is-active {
+      background: var(--green-soft);
+      color: var(--green-deep);
+      font-weight: 650;
+    }
+
+    .chapter-link small {
+      color: var(--ink-faint);
+      font-size: 9px;
+    }
+
+    .editor-pane {
+      overflow: auto;
+      padding: 28px 30px 40px;
+      background: rgba(255, 253, 247, 0.62);
+    }
+
+    .editor-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      max-width: 680px;
+      margin: 0 auto 22px;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .toolbar-chip {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 6px 8px;
+      background: rgba(251, 249, 243, 0.7);
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 10px;
+    }
+
+    .toolbar-chip:hover {
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .save-state {
+      color: var(--green-deep);
+      font-size: 10px;
+    }
+
+    .manuscript {
+      max-width: 680px;
+      min-height: 100%;
+      margin: 0 auto;
+      padding: 34px 48px 56px;
+      border: 1px solid rgba(222, 212, 195, 0.74);
+      background: rgba(255, 253, 247, 0.92);
+      box-shadow: 0 12px 32px rgba(74, 59, 38, 0.06);
+    }
+
+    .manuscript-title {
+      margin: 0 0 30px;
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: clamp(25px, 3vw, 34px);
+      line-height: 1.4;
+      text-align: center;
+    }
+
+    .manuscript p {
+      margin: 0 0 1.2em;
+      color: #494138;
+      font-family: var(--serif);
+      font-size: 16px;
+      line-height: 2;
+      text-indent: 2em;
+    }
+
+    .assistant-pane {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-left: 1px solid var(--line);
+      background: var(--surface-soft);
+    }
+
+    .assistant-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 16px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .assistant-identity {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .assistant-avatar {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      place-items: center;
+      border-radius: 10px 10px 10px 4px;
+      background: var(--green);
+      color: #fffdf7;
+    }
+
+    .assistant-avatar svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    .assistant-head strong {
+      display: block;
+      font-family: var(--serif);
+      font-size: 14px;
+    }
+
+    .assistant-head small {
+      display: block;
+      margin-top: 2px;
+      color: var(--ink-faint);
+      font-size: 9px;
+    }
+
+    .assistant-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 10px 14px 0;
+    }
+
+    .assistant-tabs button {
+      border: 0;
+      border-radius: 7px 7px 0 0;
+      padding: 7px 10px;
+      background: transparent;
+      color: var(--ink-faint);
+      cursor: pointer;
+      font-size: 10px;
+    }
+
+    .assistant-tabs button.is-active {
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .assistant-feed {
+      flex: 1;
+      overflow: auto;
+      padding: 14px;
+    }
+
+    .assistant-message {
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      padding: 11px 12px;
+      background: rgba(251, 249, 243, 0.88);
+      color: var(--ink-soft);
+      font-size: 11px;
+      line-height: 1.75;
+    }
+
+    .assistant-message strong {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--ink);
+      font-size: 10px;
+    }
+
+    .assistant-suggestion {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+
+    .assistant-suggestion button {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 5px 8px;
+      background: var(--surface);
+      color: var(--ink-soft);
+      cursor: pointer;
+      font-size: 9px;
+    }
+
+    .assistant-compose {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0 14px 14px;
+      padding: 8px 9px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface);
+    }
+
+    .assistant-compose input {
+      min-width: 0;
+      flex: 1;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--ink);
+      font-size: 10px;
+    }
+
+    .assistant-compose button {
+      display: grid;
+      width: 26px;
+      height: 26px;
+      place-items: center;
+      border: 0;
+      border-radius: 7px;
+      background: var(--green);
+      color: #fffdf7;
+      cursor: pointer;
+    }
+
+    .assistant-compose svg {
+      width: 13px;
+      height: 13px;
+    }
+
+    .memory-top {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      padding: 0 28px 18px;
+    }
+
+    .metric {
+      padding: 15px 16px;
+      border-radius: 12px;
+      box-shadow: none;
+    }
+
+    .metric span {
+      color: var(--ink-faint);
+      font-size: 10px;
+    }
+
+    .metric strong {
+      display: block;
+      margin-top: 5px;
+      font-family: var(--serif);
+      font-size: 26px;
+      font-weight: 700;
+    }
+
+    .memory-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
+      gap: 16px;
+      padding: 0 28px 30px;
+    }
+
+    .memory-main,
+    .memory-side {
+      display: grid;
+      align-content: start;
+      gap: 14px;
+    }
+
+    .panel,
+    .memory-card,
+    .timeline-card {
+      padding: 18px;
+      border-radius: 14px;
+      box-shadow: none;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 13px;
+    }
+
+    .panel-head h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 17px;
+    }
+
+    .panel-head span {
+      color: var(--ink-faint);
+      font-size: 10px;
+    }
+
+    .person-row {
+      display: grid;
+      grid-template-columns: 34px 1fr auto;
+      align-items: center;
+      gap: 11px;
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .person-row:first-of-type {
+      border-top: 0;
+      padding-top: 0;
+    }
+
+    .person-avatar {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--brown-soft);
+      color: var(--brown);
+      font-family: var(--serif);
+      font-size: 14px;
+    }
+
+    .person-row:nth-of-type(2) .person-avatar {
+      background: var(--green-soft);
+      color: var(--green-deep);
+    }
+
+    .person-row:nth-of-type(3) .person-avatar {
+      background: #ede6f1;
+      color: #70537d;
+    }
+
+    .person-row strong {
+      display: block;
+      font-size: 12px;
+    }
+
+    .person-row small {
+      display: block;
+      margin-top: 3px;
+      color: var(--ink-faint);
+      font-size: 10px;
+    }
+
+    .person-row button {
+      border: 0;
+      background: transparent;
+      color: var(--green-deep);
+      cursor: pointer;
+      font-size: 10px;
+    }
+
+    .unnamed {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      border-radius: 9px;
+      padding: 10px 11px;
+      background: var(--surface-soft);
+      color: var(--ink-soft);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .unnamed button {
+      border: 0;
+      background: transparent;
+      color: var(--brown);
+      cursor: pointer;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .clue {
+      padding: 11px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .clue:first-of-type {
+      padding-top: 0;
+      border-top: 0;
+    }
+
+    .clue strong {
+      display: block;
+      font-size: 12px;
+    }
+
+    .clue p {
+      margin: 4px 0 0;
+      color: var(--ink-faint);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    .timeline {
+      position: relative;
+      padding-left: 16px;
+    }
+
+    .timeline::before {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 4px;
+      width: 1px;
+      background: var(--line-strong);
+      content: "";
+    }
+
+    .timeline-item {
+      position: relative;
+      padding-bottom: 14px;
+    }
+
+    .timeline-item:last-child {
+      padding-bottom: 0;
+    }
+
+    .timeline-item::before {
+      position: absolute;
+      top: 3px;
+      left: -16px;
+      width: 7px;
+      height: 7px;
+      border: 2px solid var(--surface);
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 1px var(--green);
+      content: "";
+    }
+
+    .timeline-item strong {
+      display: block;
+      font-size: 11px;
+    }
+
+    .timeline-item small {
+      display: block;
+      margin-top: 3px;
+      color: var(--ink-faint);
+      font-size: 10px;
+      line-height: 1.55;
+    }
+
+    .soft-divider {
+      height: 1px;
+      margin: 14px 0;
+      background: var(--line);
+    }
+
+    .empty-note {
+      color: var(--ink-faint);
+      font-size: 10px;
+      line-height: 1.6;
+    }
+
+    @media (max-width: 1120px) {
+      .rail {
+        flex-basis: 190px;
+      }
+
+      .workspace-body {
+        grid-template-columns: 170px minmax(360px, 1fr);
+      }
+
+      .assistant-pane {
+        display: none;
+      }
+    }
+
+    @media (max-width: 820px) {
+      .preview-wrap {
+        width: min(100% - 16px, 680px);
+        padding-top: 8px;
+      }
+
+      .preview-note {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .app-shell {
+        height: auto;
+        min-height: calc(100vh - 100px);
+        flex-direction: column;
+      }
+
+      .rail {
+        flex: 0 0 auto;
+        padding: 14px;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .brand {
+        padding-bottom: 12px;
+      }
+
+      .rail-label,
+      .rail-current,
+      .rail-bottom {
+        display: none;
+      }
+
+      .rail-nav {
+        display: flex;
+        overflow-x: auto;
+        gap: 4px;
+      }
+
+      .rail-link {
+        width: auto;
+        flex: 0 0 auto;
+        padding: 8px 10px;
+        font-size: 11px;
+      }
+
+      .topbar,
+      .workspace-top {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 20px 18px 16px;
+      }
+
+      .screen-content {
+        padding: 0 18px 24px;
+      }
+
+      .shelf-grid,
+      .book-list,
+      .memory-body {
+        grid-template-columns: 1fr;
+      }
+
+      .memory-top {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        padding: 0 18px 16px;
+      }
+
+      .workspace-tabs {
+        padding: 0 18px;
+        overflow-x: auto;
+      }
+
+      .workspace-body {
+        grid-template-columns: 1fr;
+        height: auto;
+      }
+
+      .chapter-pane {
+        display: none;
+      }
+
+      .editor-pane {
+        padding: 18px;
+      }
+
+      .manuscript {
+        padding: 26px 22px 40px;
+      }
+
+      .manuscript p {
+        font-size: 15px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="preview-wrap">
+    <div class="preview-note">
+      <div><strong>统一结构预览</strong> · 以作品为中心 · 本文件只用于确认方向，不连接真实数据</div>
+      <div class="preview-switcher" role="tablist" aria-label="预览页面">
+        <button type="button" role="tab" data-view="shelf" aria-selected="true">01 作品书架</button>
+        <button type="button" role="tab" data-view="story" aria-selected="false">02 作品工作区</button>
+        <button type="button" role="tab" data-view="memory" aria-selected="false">03 记忆</button>
+      </div>
+    </div>
+
+    <div class="app-shell">
+      <aside class="rail" aria-label="主导航">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Z"/>
+              <path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/>
+              <path d="M8 7h8M8 10h6"/>
+            </svg>
+          </div>
+          <div class="brand-name">懒人写作</div>
+        </div>
+
+        <div class="rail-label">创作空间</div>
+        <nav class="rail-nav">
+          <button class="rail-link is-active" type="button" data-view="shelf">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+              <path d="M6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13A2.5 2.5 0 0 1 6.5 3Z"/>
+            </svg>
+            作品书架
+          </button>
+          <button class="rail-link" type="button" data-view="story">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"/>
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+            </svg>
+            当前作品
+          </button>
+          <button class="rail-link" type="button" data-view="tools">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14.7 6.3a4 4 0 0 0-5-5l2.1 2.1-2.1 2.1-2.1-2.1a4 4 0 0 0 5 5l7.8 7.8a2 2 0 0 1-2.8 2.8l-7.8-7.8"/>
+            </svg>
+            创作工具
+          </button>
+        </nav>
+
+        <div class="rail-current">
+          <div class="rail-current-kicker">正在写</div>
+          <div class="rail-current-title">遗书迷局</div>
+          <div class="rail-current-meta">第 1 章 · 遗书余温<br>正文已保存 · 记忆已同步</div>
+        </div>
+
+        <div class="rail-bottom">
+          <button class="rail-link" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/>
+              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-2.6V20a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H7v-2.6h.2a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V7h2.6v.2a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2V15h-.2a1.7 1.7 0 0 0-1.6 0Z"/>
+            </svg>
+            模型与设置
+          </button>
+          <div class="rail-note">你管故事，细节我来记。<br>所有内容只保存在本机。</div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <section class="screen is-active" id="screen-shelf" aria-labelledby="shelf-title">
+          <div class="topbar">
+            <div>
+              <p class="eyebrow">MY MANUSCRIPTS</p>
+              <h1 id="shelf-title">书桌上有 3 部作品</h1>
+              <p class="subtle">从一本书开始，继续写、查记忆或整理设定，都在同一个地方。</p>
+            </div>
+            <div class="top-actions">
+              <button class="button" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12"/>
+                  <path d="m7 10 5 5 5-5"/>
+                  <path d="M5 21h14"/>
+                </svg>
+                导入稿件
+              </button>
+              <button class="button primary" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14"/>
+                </svg>
+                新作品
+              </button>
+            </div>
+          </div>
+
+          <div class="screen-content">
+            <div class="shelf-grid">
+              <article class="current-card">
+                <div class="card-kicker">
+                  <span>上次写到</span>
+                  <span class="status green">正文已保存</span>
+                </div>
+                <h2 class="current-title">遗书迷局</h2>
+                <div class="current-genre">现实情感 · 长篇小说 · 第 1 章</div>
+                <div class="excerpt">
+                  <strong>第 1 章 · 遗书余温</strong>
+                  遗书牛皮纸袋躺在抽屉里，那行小字压在最下面。林微看着窗外，对面大厦的玻璃幕墙把下午的光反回来。
+                </div>
+                <div class="button-row">
+                  <button class="button primary" type="button" data-view="story">
+                    继续写第 1 章
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M5 12h14M13 6l6 6-6 6"/>
+                    </svg>
+                  </button>
+                  <button class="button" type="button" data-view="memory">查看作品记忆</button>
+                </div>
+                <div class="soft-divider"></div>
+                <div class="book-meta">
+                  <span>1 章</span>
+                  <span>1,802 字</span>
+                  <span>5 条伏笔</span>
+                  <span>3 位人物</span>
+                </div>
+              </article>
+
+              <aside class="create-card">
+                <span class="eyebrow">NEW MANUSCRIPT</span>
+                <h2>新作品，从这里开始</h2>
+                <p>只有一个入口。你可以直接开写，也可以让助手先帮你把世界搭起来。</p>
+                <div class="create-options">
+                  <button class="create-option" type="button">
+                    <span class="create-option-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 20h9"/>
+                        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                      </svg>
+                    </span>
+                    <span><strong>直接开写</strong><small>从空白章稿开始</small></span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m9 18 6-6-6-6"/>
+                    </svg>
+                  </button>
+                  <button class="create-option" type="button">
+                    <span class="create-option-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/>
+                        <path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"/>
+                      </svg>
+                    </span>
+                    <span><strong>让助手帮我规划</strong><small>一句话生成书名、大纲与设定</small></span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m9 18 6-6-6-6"/>
+                    </svg>
+                  </button>
+                  <button class="create-option" type="button">
+                    <span class="create-option-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3v12"/>
+                        <path d="m7 10 5 5 5-5"/>
+                        <path d="M5 21h14"/>
+                      </svg>
+                    </span>
+                    <span><strong>导入已有稿件</strong><small>从 TXT 或备份继续</small></span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m9 18 6-6-6-6"/>
+                    </svg>
+                  </button>
+                </div>
+              </aside>
+            </div>
+
+            <div class="section-heading">
+              <h2>其他作品</h2>
+              <span>3 部作品 · 共 2.2 万字</span>
+            </div>
+            <div class="book-list">
+              <button class="book-row" type="button" data-view="story">
+                <span class="book-cover">遗</span>
+                <span><h3>遗书迷局</h3><p>现实情感 · 1 章 · 刚刚编辑</p></span>
+                <span>继续 →</span>
+              </button>
+              <button class="book-row" type="button" data-view="story">
+                <span class="book-cover">雨</span>
+                <span><h3>雨夜代驾</h3><p>都市悬疑 · 10 章 · 2.0 万字</p></span>
+                <span>继续 →</span>
+              </button>
+              <button class="book-row" type="button" data-view="story">
+                <span class="book-cover">记</span>
+                <span><h3>记忆快递员</h3><p>玄幻 · 1 章 · 0 字</p></span>
+                <span>打开 →</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="screen" id="screen-story" aria-labelledby="story-title">
+          <div class="workspace-top">
+            <div>
+              <div class="breadcrumb">作品书架 <span>/</span> <strong>遗书迷局</strong></div>
+              <h2 class="workspace-title" id="story-title">遗书迷局</h2>
+            </div>
+            <div class="top-actions">
+              <span class="status green">记忆已同步</span>
+              <button class="button" type="button" data-view="shelf">回到书架</button>
+            </div>
+          </div>
+          <nav class="workspace-tabs" aria-label="作品工作区">
+            <button class="workspace-tab is-active" type="button">写作</button>
+            <button class="workspace-tab" type="button">大纲</button>
+            <button class="workspace-tab" type="button">设定</button>
+            <button class="workspace-tab" type="button" data-view="memory">记忆</button>
+          </nav>
+
+          <div class="workspace-body">
+            <aside class="chapter-pane" aria-label="章节目录">
+              <p class="pane-label">MANUSCRIPT</p>
+              <div class="volume-label"><span>第一卷 · 风暴前夜</span><span>1</span></div>
+              <button class="chapter-link is-active" type="button"><span>第 1 章 · 遗书余温</span><small>已同步</small></button>
+              <button class="chapter-link" type="button"><span>第 2 章 · 未命名</span><small>待写</small></button>
+              <div class="volume-label" style="margin-top: 18px;"><span>第二卷 · 暗账</span><span>0</span></div>
+              <button class="chapter-link" type="button"><span>新建章节</span><small>+</small></button>
+            </aside>
+
+            <section class="editor-pane" aria-label="正文编辑区">
+              <div class="editor-toolbar">
+                <div class="toolbar-group">
+                  <button class="toolbar-chip" type="button">续写正文</button>
+                  <button class="toolbar-chip" type="button">查找替换</button>
+                  <button class="toolbar-chip" type="button">历史版本</button>
+                </div>
+                <span class="save-state">已保存 · 1,802 字</span>
+              </div>
+              <article class="manuscript" contenteditable="true" spellcheck="false" aria-label="章节正文">
+                <h1 class="manuscript-title">第 1 章　遗书余温</h1>
+                <p>遗书宣读完毕，会议室里没人说话。</p>
+                <p>然后陈泰把手里的钢笔搁在桌面上，发出很轻的一声响。“小林，节哀。”他说，声音不高，尾音压着，“顾远走得太急，我们都没想到。但现在公司上下几千号人，供应链那边还压着两个季度的回款，研发部下个月要过审计，这些事不等人。”</p>
+                <p>他停了停，视线从左边几个人脸上过去，最后落回林微脸上。“遗书是好东西，有法律效力，这点我们不否认。但顾远在的时候，重大决策都要过董事会投票。你作为继承者，我们认。可你现在要接这个摊子，总得给我们一个依据，不能凭一封遗书就当交接仪式办了。”</p>
+                <p>林微看了一眼苏青的位置。财务主管的椅子半推开，桌上一杯水没动过，杯壁留着一圈浅指纹。往常这种会议，苏青总坐在陈泰左手边。</p>
+                <p>“苏青呢？”坐在长桌末尾的一个人问。</p>
+                <p>“她说身体不舒服。”陈泰没回头。</p>
+                <p>林微没有接话，只把手里的遗书折好，放回牛皮纸袋里。纸袋边缘有点翘，像一封已经送出去很久、却始终没有人拆开的信。</p>
+              </article>
+            </section>
+
+            <aside class="assistant-pane" aria-label="写作助手">
+              <div class="assistant-head">
+                <div class="assistant-identity">
+                  <div class="assistant-avatar">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Z"/>
+                      <path d="M8.5 11.5h7M8.5 14.5h4.5"/>
+                    </svg>
+                  </div>
+                  <div><strong>写作助手</strong><small>看着这一章，随时搭把手</small></div>
+                </div>
+                <span class="status green">在线</span>
+              </div>
+              <div class="assistant-tabs">
+                <button class="is-active" type="button">对话</button>
+                <button type="button">本章提示</button>
+              </div>
+              <div class="assistant-feed">
+                <div class="assistant-message">
+                  <strong>写作助手</strong>
+                  这一章已经保存，记忆也同步了。你可以让我检查前文衔接，或者继续写第 2 章。
+                  <div class="assistant-suggestion">
+                    <button type="button">检查前文衔接</button>
+                    <button type="button">看本章伏笔</button>
+                  </div>
+                </div>
+              </div>
+              <form class="assistant-compose" onsubmit="event.preventDefault()">
+                <input aria-label="给写作助手的消息" placeholder="问剧情，或直接说：继续写下一章">
+                <button type="submit" aria-label="发送">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m22 2-7 20-4-9-9-4Z"/>
+                    <path d="M22 2 11 13"/>
+                  </svg>
+                </button>
+              </form>
+            </aside>
+          </div>
+        </section>
+
+        <section class="screen" id="screen-memory" aria-labelledby="memory-title">
+          <div class="workspace-top">
+            <div>
+              <div class="breadcrumb">作品书架 <span>/</span> <strong>遗书迷局</strong></div>
+              <h2 class="workspace-title" id="memory-title">作品记忆</h2>
+            </div>
+            <div class="top-actions">
+              <span class="status green">第 1 章已同步</span>
+              <button class="button" type="button" data-view="story">回到写作</button>
+            </div>
+          </div>
+          <nav class="workspace-tabs" aria-label="作品工作区">
+            <button class="workspace-tab" type="button" data-view="story">写作</button>
+            <button class="workspace-tab" type="button">大纲</button>
+            <button class="workspace-tab" type="button">设定</button>
+            <button class="workspace-tab is-active" type="button">记忆</button>
+          </nav>
+
+          <div class="memory-top">
+            <div class="metric"><span>已同步章节</span><strong>1 / 1</strong></div>
+            <div class="metric"><span>已记录人物</span><strong>3</strong></div>
+            <div class="metric"><span>活跃伏笔</span><strong>5</strong></div>
+            <div class="metric"><span>未实名参与者</span><strong>3</strong></div>
+          </div>
+
+          <div class="memory-body">
+            <div class="memory-main">
+              <section class="panel">
+                <div class="panel-head"><h3>本章人物</h3><span>第 1 章 · 已核对</span></div>
+                <div class="person-row">
+                  <div class="person-avatar">林</div>
+                  <div><strong>林微</strong><small>平静 · 对陈泰戒备</small></div>
+                  <button type="button">查看原句</button>
+                </div>
+                <div class="person-row">
+                  <div class="person-avatar">陈</div>
+                  <div><strong>陈泰</strong><small>公司元老 · 董事会核心</small></div>
+                  <button type="button">查看原句</button>
+                </div>
+                <div class="person-row">
+                  <div class="person-avatar">周</div>
+                  <div><strong>周深</strong><small>关心林微 · 行动仍有犹豫</small></div>
+                  <button type="button">查看原句</button>
+                </div>
+                <div class="unnamed">
+                  <span>还有 3 位未实名参与者，单独收纳，不混进人物档案。</span>
+                  <button type="button">查看</button>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head"><h3>时间与场景</h3><span>4 个场景片段</span></div>
+                <div class="timeline">
+                  <div class="timeline-item"><strong>下午 · 会议室</strong><small>遗书宣读，董事会第一次正面试探。</small></div>
+                  <div class="timeline-item"><strong>下午 · 会议室门口</strong><small>周深递来一张与遗书日期对不上的票据复印件。</small></div>
+                  <div class="timeline-item"><strong>下午 · 办公室</strong><small>林微把票据锁进抽屉，决定去查沈氏旧账。</small></div>
+                </div>
+              </section>
+            </div>
+
+            <aside class="memory-side">
+              <section class="memory-card">
+                <div class="panel-head"><h3>当前伏笔</h3><span>5 条活跃</span></div>
+                <div class="clue"><strong>遗书末尾的小字</strong><p>“去查沈氏的旧账”暗示顾远留下未解线索。</p></div>
+                <div class="clue"><strong>票据与遗书日期不符</strong><p>相隔两个月的日期，指向顾远死前的隐情。</p></div>
+                <div class="clue"><strong>陈泰的试探</strong><p>他暂时松线，但林微不确定他在等什么。</p></div>
+              </section>
+
+              <section class="timeline-card">
+                <div class="panel-head"><h3>记忆状态</h3><span>可追溯</span></div>
+                <div class="empty-note">每条人物状态、场景和伏笔都保留本章原句。纠正后，只会影响后续写作，不会改写正文。</div>
+                <div class="soft-divider"></div>
+                <button class="button" type="button">查看历史与恢复</button>
+              </section>
+            </aside>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const views = new Set(["shelf", "story", "memory"]);
+    const screens = [...document.querySelectorAll(".screen")];
+    const tabs = [...document.querySelectorAll(".preview-switcher [data-view]")];
+    const railLinks = [...document.querySelectorAll(".rail-link[data-view]")];
+
+    function setView(next) {
+      const target = views.has(next) ? next : "shelf";
+      screens.forEach((screen) => {
+        screen.classList.toggle("is-active", screen.id === `screen-${target}`);
+      });
+      tabs.forEach((tab) => {
+        tab.setAttribute("aria-selected", String(tab.dataset.view === target));
+      });
+      railLinks.forEach((link) => {
+        const active = target === "memory" ? link.dataset.view === "story" : link.dataset.view === target;
+        link.classList.toggle("is-active", active);
+      });
+      document.querySelector(".main").scrollTop = 0;
+    }
+
+    document.querySelectorAll("[data-view]").forEach((button) => {
+      button.addEventListener("click", () => setView(button.dataset.view));
+    });
+  </script>
+</body>
+</html>

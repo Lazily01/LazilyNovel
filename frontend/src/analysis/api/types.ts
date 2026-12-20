@@ -1,0 +1,750 @@
+/**
+ * analysis 域类型（引擎 /api/analysis 视图）。
+ *
+ * ⚠️ AnalysisChapter / AnalysisChatMessage 与 lib/api/chapters.ts 的
+ * Chapter / ChatMessage 是**同名异义的两个 DTO**：同一后端表，但
+ * 写作侧（/api/stories/...）与分析侧（/api/analysis/...）返回的
+ * 字段完全不同，**不可互相 re-export 或合并**。
+ * AnalysisTask 则为同义不同精度（lib 侧宽松版），保留双份。
+ */
+export interface Novel {
+  id: string
+  title: string
+  author: string | null
+  total_chapters: number
+  total_words: number
+  created_at: string
+  updated_at: string
+  is_sample: boolean
+  analysis_progress: number
+  failed_count: number
+  reading_progress: number
+  last_opened: string | null
+}
+
+export interface AnalysisChapter {
+  id: number
+  novel_id: string
+  chapter_num: number
+  volume_num: number | null
+  volume_title: string | null
+  title: string
+  word_count: number
+  analysis_status: string
+  analyzed_at: string | null
+  is_excluded?: number
+}
+
+export interface ChapterContent extends AnalysisChapter {
+  content: string
+}
+
+export interface ChapterEntity {
+  name: string
+  type: "person" | "location" | "item" | "org" | "concept"
+  canonical?: string // Full disambiguated name (e.g., "傲来国·樵夫" for base "樵夫")
+}
+
+export interface UserState {
+  novel_id: string
+  last_chapter: number | null
+  scroll_position: number
+  chapter_range?: string | null
+  updated_at?: string
+}
+
+export interface Bookmark {
+  id: number
+  novel_id: string
+  chapter_num: number
+  scroll_position: number
+  note: string
+  created_at: string
+}
+
+export interface EntitySummary {
+  name: string
+  type: string
+  chapter_count: number
+  first_chapter: number
+}
+
+export interface NovelsListResponse {
+  novels: Novel[]
+}
+
+export interface HealthResponse {
+  status: string
+}
+
+export interface OllamaModel {
+  name: string
+  size: number
+  modified_at?: string
+}
+
+export interface HardwareInfo {
+  total_ram_gb: number
+  platform: string
+  arch: string
+}
+
+export interface ModelRecommendation {
+  name: string
+  display_name: string
+  size_gb: number
+  min_ram_gb: number
+  description: string
+  recommended: boolean
+  installed: boolean
+}
+
+export interface EnvironmentCheck {
+  llm_provider: string
+  llm_model: string | null
+  endpoint_configured?: boolean
+  llm_base_url?: string
+  api_available?: boolean
+  cloud_error?: string
+  // Ollama mode fields（仅本地环境状态，不再作为模型选择）
+  ollama_running?: boolean
+  ollama_status?: "not_installed" | "installed_not_running" | "running"
+  ollama_url?: string
+  recommended_model?: string  // v0.71.3+: the suggested default (e.g. "qwen3:8b")
+  model_available?: boolean  // v0.71.3+: true if ANY Ollama model is installed
+  recommended_model_installed?: boolean  // v0.71.3+: true if the specific recommended model is installed
+  available_models?: (OllamaModel | string)[]
+  error?: string
+}
+
+export interface BenchmarkResult {
+  model: string
+  provider: string
+  context_window: number
+  benchmark: {
+    elapsed_ms: number
+    input_tokens: number
+    output_tokens: number
+    tokens_per_second: number
+    estimated_chapter_time_s: number
+    estimated_chapter_chars: number
+  }
+  quality: {
+    overall_score: number
+    entity_recall: number
+    relation_recall: number
+    notes: string[]
+  }
+}
+
+export interface BenchmarkRecord {
+  id: number
+  model: string
+  provider: string
+  context_window: number
+  elapsed_ms: number
+  tokens_per_second: number
+  estimated_chapter_time_s: number
+  quality_score: number | null
+  created_at: string
+}
+
+// ── Analysis ──────────────────────────────────
+
+export interface AnalyzeRequest {
+  chapter_start?: number | null
+  chapter_end?: number | null
+  force?: boolean
+}
+
+export interface AnalysisTimingStats {
+  last_chapter_ms: number
+  avg_chapter_ms: number
+  elapsed_total_ms: number
+  eta_ms: number
+}
+
+export interface AnalysisTimingSummary {
+  total_ms: number
+  avg_chapter_ms: number
+  min_chapter_ms: number
+  max_chapter_ms: number
+  chapters_processed: number
+}
+
+export interface AnalysisQualitySummary {
+  truncated_chapters: number
+  segmented_chapters: number
+  total_segments: number
+}
+
+export interface FailedChapter {
+  chapter_num: number
+  title: string
+  analysis_error: string | null
+  error_type:
+    | "timeout"
+    | "content_policy"
+    | "http_error"
+    | "parse_error"
+    /** 本地 embedding 端点维度与库中向量不一致。配置级错误，重试必然再失败。 */
+    | "embedding_dimension"
+    /** 章节正文为空，无可分析内容。重试无意义。 */
+    | "empty_content"
+    | "unknown"
+    | null
+}
+
+export interface AnalysisTask {
+  id: string
+  novel_id: string
+  status: "pending" | "running" | "paused" | "completed" | "completed_with_errors" | "cancelled"
+  chapter_start: number
+  chapter_end: number
+  current_chapter: number
+  timing_summary?: AnalysisTimingSummary | null
+  created_at: string
+  updated_at: string
+}
+
+export interface AnalysisStats {
+  entities: number
+  relations: number
+  events: number
+}
+
+export interface AnalysisCostStats {
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cost_usd: number
+  total_cost_cny: number
+  estimated_remaining_usd: number
+  estimated_remaining_cny: number
+  is_cloud: boolean
+  monthly_used_cny: number
+  monthly_budget_cny: number
+}
+
+export interface BudgetInfo {
+  monthly_budget_cny: number
+  monthly_used_cny: number
+  monthly_used_usd: number
+  monthly_input_tokens: number
+  monthly_output_tokens: number
+}
+
+/** All WS messages carry novel_id for cross-novel filtering */
+interface WsBase {
+  novel_id?: string
+}
+
+export interface WsProgress extends WsBase {
+  type: "progress"
+  chapter: number
+  total: number
+  done: number
+  stats: AnalysisStats
+  cost?: AnalysisCostStats
+  timing?: AnalysisTimingStats
+}
+
+export interface WsChapterDone extends WsBase {
+  type: "chapter_done"
+  chapter: number
+  status: "completed" | "failed" | "retry_success"
+  error?: string
+  /** failed 时后端会带（analysis_service/support.py 与 retry.py 的广播）。 */
+  error_type?: FailedChapter["error_type"]
+}
+
+export interface WsTaskStatus extends WsBase {
+  type: "task_status"
+  status: string
+  stats?: AnalysisStats
+  cost?: AnalysisCostStats
+}
+
+export interface WsProcessing extends WsBase {
+  type: "processing"
+  chapter: number
+  total: number
+  timing?: AnalysisTimingStats
+}
+
+export interface WsStage extends WsBase {
+  type: "stage"
+  chapter: number
+  stage_label: string
+  llm_model?: string
+  llm_provider?: string // "ollama" | "openai"
+}
+
+export interface WsRetryStart extends WsBase {
+  type: "retry_start"
+  total: number
+}
+
+export interface WsRetryProgress extends WsBase {
+  type: "retry_progress"
+  chapter: number
+  done: number
+  total: number
+}
+
+export interface WsRetryDone extends WsBase {
+  type: "retry_done"
+  total: number
+  succeeded: number
+  failed: number
+}
+
+export type AnalysisWsMessage = WsProgress | WsProcessing | WsChapterDone | WsTaskStatus | WsStage | WsRetryStart | WsRetryProgress | WsRetryDone
+
+// ── Entity Profiles ──────────────────────────────
+
+export type EntityType = "person" | "location" | "item" | "org" | "concept"
+
+export interface PersonProfile {
+  name: string
+  type: "person"
+  aliases: { name: string; first_chapter: number; edited?: boolean }[]
+  edit_status?: string
+  conflict?: boolean
+  appearances: { chapters: number[]; description: string }[]
+  abilities: { chapter: number; dimension: string; name: string; description: string }[]
+  relations: {
+    other_person: string
+    stages: {
+      chapters: number[]
+      relation_type: string
+      evidences: string[]
+      evidence: string
+    }[]
+    category: string
+  }[]
+  items: { chapter: number; item_name: string; item_type: string; action: string; description: string }[]
+  experiences: { chapter: number; summary: string; type: string; location: string | null }[]
+  stats: Record<string, number>
+}
+
+export interface LocationProfile {
+  name: string
+  type: "location"
+  location_type: string
+  parent: string | null
+  children: string[]
+  siblings?: string[]
+  descriptions: { chapter: number; description: string }[]
+  visitors: { name: string; chapters: number[]; is_resident: boolean }[]
+  events: { chapter: number; summary: string; type: string }[]
+  stats: Record<string, number>
+  edit_status?: string
+  conflict?: boolean
+}
+
+export interface ItemProfile {
+  name: string
+  type: "item"
+  item_type: string
+  flow: { chapter: number; action: string; actor: string; recipient: string | null; description: string }[]
+  related_items: string[]
+  stats: Record<string, number>
+  edit_status?: string
+  conflict?: boolean
+}
+
+export interface OrgProfile {
+  name: string
+  type: "org"
+  org_type: string
+  member_events: { chapter: number; member: string; role: string | null; action: string; description: string }[]
+  org_relations: { chapter: number; other_org: string; relation_type: string }[]
+  stats: Record<string, number>
+  edit_status?: string
+  conflict?: boolean
+}
+
+export type EntityProfile = PersonProfile | LocationProfile | ItemProfile | OrgProfile
+
+/** A user alias override record (manual merge/split) — backs the "我的修正" list. */
+export interface EntityOverride {
+  id: number
+  override_type:
+    | "alias_merge"
+    | "alias_split"
+    | "entity_rename"
+    | "concept_rename"
+    | "concept_recategory"
+    | "concept_delete"
+  override_key: string
+  override_json: {
+    members?: string[]
+    canonical?: string
+    source?: string
+    aliases?: string[]
+    to?: string | null
+  }
+  created_at: string
+}
+
+// ── Map ──────────────────────────────────────
+
+export type LayerType = "overworld" | "underground" | "sky" | "sea" | "pocket" | "spirit"
+
+export interface MapLayerInfo {
+  layer_id: string
+  name: string
+  layer_type: LayerType
+  location_count: number
+  region_count: number
+  merged?: boolean
+}
+
+export interface PortalInfo {
+  name: string
+  source_layer: string
+  source_location: string
+  target_layer: string
+  target_layer_name: string
+  target_location: string
+  is_bidirectional: boolean
+}
+
+export interface RegionBoundary {
+  region_name: string
+  color: string
+  polygon: [number, number][]
+  center: [number, number]
+}
+
+export interface QualityBaseline {
+  previous_satisfaction: number
+  previous_constraints: number
+  satisfaction_delta: number
+  constraints_delta: number
+}
+
+export interface QualityMetrics {
+  total_satisfaction: number
+  by_type: Record<string, { total: number; satisfied: number; satisfaction: number }>
+  constrained_locations: number
+  unconstrained_locations: number
+  total_constraints: number
+  satisfied_constraints: number
+  quality_baseline?: QualityBaseline
+}
+
+export interface MapLocation {
+  id: string
+  name: string
+  type: string
+  parent: string | null
+  level: number
+  mention_count: number
+  tier?: string    // "world" | "continent" | "kingdom" | "region" | "city" | "site" | "building"
+  icon?: string    // "city" | "mountain" | "cave" | "temple" | "generic" | ...
+  role?: string | null  // "setting" | "referenced" | "boundary"
+  locked?: boolean
+  placement_confidence?: "constrained" | "unconstrained"
+}
+
+export interface MapLayoutItem {
+  name: string
+  x: number
+  y: number
+  radius?: number
+  is_portal?: boolean
+  source_layer?: string
+  target_layer?: string
+}
+
+export interface SpatialConstraint {
+  source: string
+  target: string
+  relation_type: string
+  value: string
+  confidence: string
+  narrative_evidence: string
+}
+
+export interface TrajectoryPoint {
+  location: string
+  chapter: number
+  waypoint?: boolean  // true for travel_path intermediate stops
+}
+
+export interface LocationConflict {
+  type: string
+  severity: string
+  description: string
+  chapters: number[]
+  entity: string
+  details: Record<string, unknown>
+}
+
+export interface Landmass {
+  id: string
+  coastline: [number, number][]
+  holes: [number, number][][]
+  area: number
+  location_count: number
+  is_main: boolean
+}
+
+export interface MapData {
+  locations: MapLocation[]
+  trajectories: Record<string, TrajectoryPoint[]>
+  spatial_constraints: SpatialConstraint[]
+  layout: MapLayoutItem[]
+  layout_mode: "constraint" | "hierarchy" | "layered" | "geographic"
+  terrain_url: string | null
+  rivers?: { points: number[][]; width: number }[]
+  roads?: { from: string; to: string; points: number[][] }[]
+  landmasses?: Landmass[]
+  shelves?: [number, number][][]
+  analyzed_range: [number, number]
+  region_boundaries?: RegionBoundary[]
+  portals?: PortalInfo[]
+  revealed_location_names?: string[]
+  world_structure?: { layers: MapLayerInfo[]; geo_type?: string | null; novel_genre_hint?: string | null; spatial_scale?: string | null }
+  layer_layouts?: Record<string, MapLayoutItem[]>
+  spatial_scale?: string
+  canvas_size?: { width: number; height: number }
+  geography_context?: GeographyChapter[]
+  geo_coords?: Record<string, { lat: number; lng: number }>
+  location_conflicts?: LocationConflict[]
+  max_mention_count?: number
+  suggested_min_mentions?: number
+  quality_metrics?: QualityMetrics | null
+  space_theme?: boolean
+}
+
+export interface GeographyEntry {
+  type: "location" | "spatial"
+  name: string
+  text: string
+}
+
+export interface GeographyChapter {
+  chapter: number
+  entries: GeographyEntry[]
+}
+
+// ── World Structure Overrides ─────────────────
+
+export type OverrideType = "location_region" | "location_layer" | "location_parent" | "location_tier" | "add_portal" | "delete_portal"
+
+export interface WorldStructureOverride {
+  id: number
+  override_type: OverrideType
+  override_key: string
+  override_json: Record<string, unknown>
+  created_at: string
+}
+
+export interface HierarchyChange {
+  location: string
+  old_parent: string | null
+  new_parent: string | null
+  change_type: "added" | "changed" | "removed"
+  auto_select: boolean
+  reason: string
+}
+
+export interface HierarchyRebuildResult {
+  changes: HierarchyChange[]
+  location_tiers: Record<string, string>
+  summary: {
+    added: number
+    changed: number
+    removed: number
+    total: number
+    old_root_count: number
+    new_root_count: number
+    scene_analysis_used: boolean
+    llm_review_used: boolean
+  }
+}
+
+export interface WorldStructureRegion {
+  name: string
+  cardinal_direction: string | null
+  region_type: string | null
+  parent_region: string | null
+  description: string
+}
+
+export interface WorldStructureLayer {
+  layer_id: string
+  name: string
+  layer_type: LayerType
+  description: string
+  regions: WorldStructureRegion[]
+}
+
+export interface WorldStructurePortal {
+  name: string
+  source_layer: string
+  source_location: string
+  target_layer: string
+  target_location: string
+  is_bidirectional: boolean
+  first_chapter: number | null
+}
+
+export interface WorldStructureData {
+  novel_id: string
+  layers: WorldStructureLayer[]
+  portals: WorldStructurePortal[]
+  location_region_map: Record<string, string>
+  location_layer_map: Record<string, string>
+  location_parents: Record<string, string>
+  location_tiers: Record<string, string>
+  location_icons: Record<string, string>
+  novel_genre_hint: string | null
+  spatial_scale: string | null
+}
+
+// ── Chat ──────────────────────────────────────
+
+export interface Conversation {
+  id: string
+  novel_id: string
+  title: string
+  created_at: string
+  updated_at: string
+  message_count?: number
+}
+
+export interface AnalysisChatMessage {
+  id: number
+  conversation_id: string
+  role: "user" | "assistant"
+  content: string
+  sources: number[]
+  created_at: string
+}
+
+export interface ChatWsOutgoing {
+  novel_id: string
+  question: string
+  conversation_id: string | null
+}
+
+export type ChatWsIncoming =
+  | { type: "token"; content: string }
+  | { type: "sources"; chapters: number[] }
+  | { type: "done" }
+  | { type: "error"; message: string }
+
+// ── Prescan Dictionary ──────────────────────────
+export type PrescanStatus = "pending" | "running" | "completed" | "failed"
+
+export interface PrescanStatusResponse {
+  status: PrescanStatus
+  entity_count: number
+  created_at: string | null
+}
+
+export interface EntityDictItem {
+  name: string
+  entity_type: string
+  frequency: number
+  confidence: string
+  aliases: string[]
+  source: string
+  sample_context: string | null
+}
+
+export interface EntityDictionaryResponse {
+  data: EntityDictItem[]
+  total: number
+}
+
+// ── Cost Detail ──────────────────────────────
+
+export interface ChapterCostDetail {
+  chapter_id: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+  cost_cny: number
+  entity_count: number
+  extraction_ms: number
+  extracted_at: string | null
+  llm_model: string
+}
+
+export interface CostDetailSummary {
+  total_chapters: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cost_usd: number
+  total_cost_cny: number
+  total_entities: number
+}
+
+export interface CostDetailResponse {
+  novel_id: string
+  novel_title: string
+  chapters: ChapterCostDetail[]
+  summary: CostDetailSummary
+  model: string
+  started_at: string | null
+  completed_at: string | null
+}
+
+export interface AnalysisRecord {
+  task_id: string
+  novel_id: string
+  novel_title: string
+  status: string
+  chapter_range: [number, number]
+  chapter_count: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cost_usd: number
+  total_cost_cny: number
+  started_at: string
+  completed_at: string
+}
+
+// ── Scenes (Screenplay Mode) ─────────────────────
+
+export interface SceneCharacterRole {
+  name: string
+  role: "主" | "配" | "提及"
+}
+
+export interface Scene {
+  index: number
+  chapter: number
+  title: string
+  location: string
+  characters: string[]
+  description: string
+  dialogue_count: number
+  paragraph_range?: [number, number]
+  events?: { summary: string; type: string }[]
+  // Rich metadata from multi-signal scene extractor
+  heading?: string
+  time_of_day?: string        // "早" | "午" | "晚" | "夜" | ""
+  emotional_tone?: string     // "战斗" | "紧张" | "悲伤" | "欢乐" | "平静" | ""
+  key_dialogue?: string[]     // 1-2 key dialogue lines
+  character_roles?: SceneCharacterRole[]
+  event_type?: string         // "对话" | "战斗" | "旅行" | "描写" | "回忆"
+  summary?: string            // LLM-generated 20-50 char scene summary
+}
+
+export interface ChapterScenesResponse {
+  chapter: number
+  scenes: Scene[]
+  scene_count: number
+  /**
+   * 数据来源。后端一直返回这个字段，此前前端类型漏了它：
+   * - "llm"：该章已用 LLM 精修过（结果存 chapter_facts.scenes_json）
+   * - "rule"：规则版分段（免费、即时）
+   * 2026-09-15 起分析主链路不再预抽场景，默认即为 "rule"。
+   */
+  source?: "llm" | "rule"
+}

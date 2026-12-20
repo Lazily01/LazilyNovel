@@ -1,0 +1,28 @@
+{
+  "captured_at": "2026-09-19T18:23:56",
+  "note": "①抽取优先 + ②step1(geo_tiering抽取) 之后、归档本体之前的状态。归档每步都应与它逐字一致。",
+  "data": {
+    "96": {
+      "map": {
+        "sha256": "3a7bb9ecfd6082f9",
+        "locations": 61,
+        "with_parent": 39
+      },
+      "encyclopedia": {
+        "sha256": "c1093b345d725817",
+        "total": 187
+      }
+    },
+    "69": {
+      "map": {
+        "sha256": "8c7a9ffb32a25d3a",
+        "locations": 81,
+        "with_parent": 80
+      },
+      "encyclopedia": {
+        "sha256": "bd388bfe0f5fb452",
+        "total": 224
+      }
+    }
+  }
+}

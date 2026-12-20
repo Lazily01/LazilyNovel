@@ -1,0 +1,281 @@
+/**
+ * 一句话写书向导的规划运行器 —— 脱离 GenWizardModal 组件生命周期。
+ *
+ * 与市场扫榜 marketPlanRun 同构：组件只订阅快照，关闭/切换页面不中止流，
+ * 重新打开向导或从首页「看进度」入口回来时能无缝接回字数与结果；
+ * 用户主动点「取消」或发起全新需求时才中止并重置。
+ */
+import { genMaterialsStream, genOutlineStream, type GenOutlinePayload } from '../../../lib/api/chapters';
+import { parseSseError } from '../../../lib/api/client';
+import { saveStoryDraft } from '../../../lib/api/storyDrafts';
+import { extractJsonLoose } from '../../../lib/jsonRepair';
+import { mergeInterviewBible } from '../../../lib/plan/bible';
+import { LS_KEYS, lsSetString } from '../../../lib/persist';
+import type { WizardOutline } from './types';
+
+export type WizardRunPhase = 'idle' | 'running' | 'done' | 'error';
+export type MaterialsStatus = 'idle' | 'running' | 'done' | 'failed';
+
+export interface WizardPlanSnapshot {
+  phase: WizardRunPhase;
+  chars: number;
+  progress: number;
+  jobId: number | null;
+  outline: WizardOutline | null;
+  error: string | null;
+  mats: { dna: string; beats: string } | null;
+  matsStatus: MaterialsStatus;
+  matsLabel: string;
+  matsStyle: { style: string; stylePackId: string } | null;
+}
+
+const IDLE: WizardPlanSnapshot = {
+  phase: 'idle',
+  chars: 0,
+  progress: 0,
+  jobId: null,
+  outline: null,
+  error: null,
+  mats: null,
+  matsStatus: 'idle',
+  matsLabel: '',
+  matsStyle: null,
+};
+
+let snapshot: WizardPlanSnapshot = IDLE;
+let controller: AbortController | null = null;
+let matsController: AbortController | null = null;
+let matsRunSeq = 0;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function patch(next: Partial<WizardPlanSnapshot>) {
+  snapshot = { ...snapshot, ...next };
+  emit();
+}
+
+export function subscribeWizardPlanRun(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getWizardPlanRun(): WizardPlanSnapshot {
+  return snapshot;
+}
+
+export function resetWizardPlanRun(): void {
+  controller?.abort();
+  controller = null;
+  matsController?.abort();
+  matsController = null;
+  matsRunSeq += 1;
+  if (snapshot.phase === 'idle' && !snapshot.outline && !snapshot.error) return;
+  snapshot = IDLE;
+  emit();
+}
+
+export function patchWizardOutline(nextOutline: WizardOutline): void {
+  if (!snapshot.outline && snapshot.phase === 'idle') return;
+  patch({ outline: nextOutline });
+}
+
+export function hydrateWizardPlanRun(outline: WizardOutline): void {
+  patch({
+    phase: 'done',
+    progress: 100,
+    outline,
+    error: null,
+  });
+}
+
+export interface StartWizardMaterialsArgs {
+  outline: WizardOutline;
+  style: string;
+  stylePackId: string;
+  platform: string;
+  platformPackId: string;
+}
+
+export function startWizardMaterials({
+  outline,
+  style,
+  stylePackId,
+  platform,
+  platformPackId,
+}: StartWizardMaterialsArgs): void {
+  const runId = ++matsRunSeq;
+  matsController?.abort();
+  const mCtrl = new AbortController();
+  matsController = mCtrl;
+  patch({
+    mats: null,
+    matsStatus: 'running',
+    matsLabel: '开始生成创作材料',
+    matsStyle: { style, stylePackId },
+  });
+  void (async () => {
+    try {
+      let dna = '';
+      let beats = '';
+      for await (const ev of genMaterialsStream({
+        title: outline.title || '',
+        bible: (outline.bible ?? {}) as object,
+        style,
+        platform,
+        style_pack_id: stylePackId || undefined,
+        platform_pack_id: platformPackId || undefined,
+        outline: outline.outline,
+        signal: mCtrl.signal,
+      })) {
+        if (matsRunSeq !== runId || mCtrl.signal.aborted) return null;
+        if (ev.event === 'progress' && ev.data) {
+          try {
+            const p = JSON.parse(ev.data) as { label?: string };
+            if (p.label) patch({ matsLabel: p.label });
+          } catch {
+            /* 进度文本解析失败不影响材料流 */
+          }
+        } else if (ev.event === 'done' && ev.data) {
+          try {
+            const d = JSON.parse(ev.data) as { dna?: string; beats?: string };
+            dna = d.dna || '';
+            beats = d.beats || '';
+          } catch {
+            /* done 载荷解析失败按无有效材料处理 */
+          }
+        } else if (ev.event === 'error') {
+          throw new Error(parseSseError(ev.data, '材料生成失败'));
+        }
+      }
+      if (matsRunSeq !== runId) return null;
+      const next = dna.length > 100 && beats.length > 100 ? { dna, beats } : null;
+      patch({ mats: next, matsStatus: next ? 'done' : 'failed' });
+      return next;
+    } catch {
+      if (matsRunSeq === runId) {
+        patch({ mats: null, matsStatus: 'failed' });
+      }
+      return null;
+    }
+  })();
+}
+
+export interface StartWizardPlanArgs {
+  payload: Omit<GenOutlinePayload, 'signal'>;
+  interview?: Record<string, string>;
+  draftMeta: Record<string, unknown>;
+  materialsArgs: Omit<StartWizardMaterialsArgs, 'outline'>;
+  isModalMounted: () => boolean;
+  onSuccessToast?: (outline: WizardOutline) => void;
+  onErrorToast?: (msg: string) => void;
+  onDraftReady?: () => void;
+}
+
+export async function startWizardPlanRun({
+  payload,
+  interview,
+  draftMeta,
+  materialsArgs,
+  isModalMounted,
+  onSuccessToast,
+  onErrorToast,
+  onDraftReady,
+}: StartWizardPlanArgs): Promise<void> {
+  controller?.abort();
+  const ctrl = new AbortController();
+  controller = ctrl;
+  matsController?.abort();
+  matsController = null;
+  matsRunSeq += 1;
+
+  let currentJobId: number | null = null;
+  let lastLiveWrite = 0;
+
+  patch({
+    phase: 'running',
+    chars: 0,
+    progress: 0,
+    jobId: null,
+    error: null,
+    mats: null,
+    matsStatus: 'idle',
+    matsLabel: '',
+  });
+
+  const persistDraft = (extra: Record<string, unknown>) => {
+    try {
+      localStorage.setItem(LS_KEYS.genWizardDraft, JSON.stringify({ ...draftMeta, ...extra }));
+    } catch {
+      /* 本地存储空间受限不阻塞主流程 */
+    }
+  };
+
+  try {
+    let acc = '';
+    for await (const ev of genOutlineStream({ ...payload, signal: ctrl.signal })) {
+      if (ctrl.signal.aborted) return;
+      if (ev.event === 'job') {
+        const id = Number(ev.data);
+        if (Number.isSafeInteger(id) && id > 0) {
+          currentJobId = id;
+          patch({ jobId: id });
+          persistDraft({ generating: true, chars: acc.length, jobId: id });
+        }
+      } else if (ev.event === 'delta' && ev.data) {
+        acc += ev.data;
+        const nextProgress = Math.max(snapshot.progress, 10);
+        patch({ chars: acc.length, progress: nextProgress });
+        const now = Date.now();
+        if (now - lastLiveWrite > 800) {
+          lastLiveWrite = now;
+          persistDraft({ generating: true, chars: acc.length, jobId: currentJobId });
+        }
+      } else if (ev.event === 'error') {
+        throw new Error(parseSseError(ev.data));
+      }
+    }
+    if (ctrl.signal.aborted) return;
+
+    const data = mergeInterviewBible(
+      extractJsonLoose(acc) as WizardOutline,
+      interview,
+    );
+    patch({ progress: 95 });
+    persistDraft({ outline: data, generating: false });
+    patch({ outline: data, progress: 100, phase: 'done' });
+    onDraftReady?.();
+
+    try {
+      const saved = await saveStoryDraft({
+        kind: 'gen_wizard',
+        title: data.title || payload.prompt.slice(0, 12),
+        payload: { ...draftMeta, outline: data },
+      });
+      lsSetString(LS_KEYS.genWizardDraftId, String(saved.id));
+    } catch {
+      /* 云存档失败不阻塞建书 */
+    }
+
+    if (!isModalMounted()) {
+      onSuccessToast?.(data);
+    } else {
+      startWizardMaterials({ outline: data, ...materialsArgs });
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError' || ctrl.signal.aborted) return;
+    const msg = (err as Error)?.message || '生成失败，请稍后重试';
+    patch({
+      phase: snapshot.outline ? 'done' : 'error',
+      error: msg,
+    });
+    onErrorToast?.(msg);
+    if (!isModalMounted()) {
+      persistDraft({ generating: false });
+    }
+  }
+}

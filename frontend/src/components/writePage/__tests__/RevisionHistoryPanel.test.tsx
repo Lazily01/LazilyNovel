@@ -1,0 +1,45 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { listChapterRevisions, getChapterRevision, restoreChapterRevision, type RevisionDetail } from '../../../lib/api/chapters';
+import { observeVersion } from '../contentVersions';
+import RevisionHistoryPanel from '../RevisionHistoryPanel';
+vi.mock('../../../lib/api/chapters', () => ({ listChapterRevisions: vi.fn(), getChapterRevision: vi.fn(), restoreChapterRevision: vi.fn() }));
+vi.mock('../contentVersions', () => ({ observeVersion: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const zero = { id: 1, word_count: 0, created_at: '2026-09-30T04:00:00Z' };
+const written = { id: 2, word_count: 20, created_at: '2026-09-30T05:00:00Z' };
+beforeEach(() => vi.resetAllMocks());
+describe('RevisionHistoryPanel', () => {
+  it('requires explicit confirmation to restore an empty revision and updates editor and version ledger', async () => {
+    vi.mocked(listChapterRevisions).mockResolvedValue([zero]);
+    vi.mocked(getChapterRevision).mockResolvedValue({ ...zero, novel_content: '' });
+    vi.mocked(restoreChapterRevision).mockResolvedValue({ ok: true, restored_from: 1, content_version: 8 });
+    const onRestore = vi.fn(); const onClose = vi.fn();
+    render(<RevisionHistoryPanel chapterId={11} chapterTitle="第一章" onRestore={onRestore} onClose={onClose} />);
+    await userEvent.click(await screen.findByRole('button', { name: /0 字 · 空白版本/ }));
+    await screen.findByText('这个版本的正文为空。恢复前请确认。');
+    await userEvent.click(screen.getByRole('button', { name: '恢复到此版本' }));
+    expect(screen.getByRole('button', { name: '取消' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(restoreChapterRevision).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: '恢复到此版本' }));
+    await userEvent.click(screen.getByRole('button', { name: '确认恢复' }));
+    await waitFor(() => expect(onRestore).toHaveBeenCalledWith(''));
+    expect(restoreChapterRevision).toHaveBeenCalledWith(11, 1);
+    expect(observeVersion).toHaveBeenCalledWith(11, 8);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+  it('does not let an earlier preview overwrite a later selection', async () => {
+    let firstResolve!: (value: RevisionDetail) => void;
+    vi.mocked(listChapterRevisions).mockResolvedValue([zero, written]);
+    vi.mocked(getChapterRevision).mockReturnValueOnce(new Promise((r) => { firstResolve = r; })).mockResolvedValueOnce({ ...written, novel_content: '<p>新的预览内容</p>' });
+    render(<RevisionHistoryPanel chapterId={11} chapterTitle="第一章" onRestore={vi.fn()} onClose={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: /0 字 · 空白版本/ }));
+    await userEvent.click(screen.getByRole('button', { name: /20 字/ }));
+    await screen.findByText('新的预览内容');
+    await act(async () => firstResolve({ ...zero, novel_content: '<p>过期的预览</p>' }));
+    expect(screen.getByText('新的预览内容')).toBeInTheDocument();
+    expect(screen.queryByText('过期的预览')).not.toBeInTheDocument();
+  });
+});

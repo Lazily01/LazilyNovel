@@ -1,0 +1,2792 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>设计方向预览 — 关系与势力 · 人物档案详情</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%238a5a32'/></svg>" />
+<style>
+/* =====================================================================
+   预览壳（中性克制，不与 4 套方向样机竞争；严格避免全局 button/card 污染）
+   ===================================================================== */
+:root {
+  --shell-bg: #f1f0ec;
+  --shell-bar: rgba(252, 251, 248, 0.94);
+  --shell-card: #ffffff;
+  --shell-ink: #1c1a17;
+  --shell-muted: #5c574e;
+  --shell-subtle: #827b70;
+  --shell-border: #dddbd4;
+  --shell-border-strong: #c2beb3;
+  --shell-accent: #8a5a32;
+  --shell-accent-soft: #f5ede2;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-serif-zh: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--shell-bg);
+  color: var(--shell-ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 硬规则 P-1：全页严格禁止斜体 */
+em, i, cite, var, dfn {
+  font-style: normal;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 顶部固定状态栏（用 header.qmdp-frame 提高优先级，避免被预览桥 88px 固定高度规则在窄屏裁切） */
+header.qmdp-frame {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: auto;
+  min-height: 54px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  padding: 10px 24px;
+  background: var(--shell-bar);
+  border-bottom: 1px solid var(--shell-border);
+  backdrop-filter: blur(12px);
+}
+
+header.qmdp-frame .qmdp-frame-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.qmdp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--shell-accent);
+  flex-shrink: 0;
+}
+
+.qmdp-frame-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--shell-ink);
+}
+
+.qmdp-prototype-note {
+  font-size: 12px;
+  color: var(--shell-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e7e5de;
+}
+
+header.qmdp-frame .qmdp-frame-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.qmdp-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--shell-muted);
+}
+
+.qmdp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--shell-border-strong);
+  background: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--shell-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-status-pill {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--shell-border);
+  background: #ffffff;
+  color: var(--shell-muted);
+}
+
+.shell-status-pill[data-state="saved"] {
+  border-color: #2f6b48;
+  background: #eaf4ee;
+  color: #1f5134;
+  font-weight: 500;
+}
+
+/* 三拨盘控制条 */
+.dials-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+  gap: 16px;
+  padding: 14px 24px;
+  background: #f8f7f3;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.dial-item {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.dial-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.dial-title {
+  font-weight: 600;
+  color: var(--shell-ink);
+}
+
+.dial-sub {
+  font-size: 11.5px;
+  color: var(--shell-subtle);
+  margin-left: 4px;
+  font-weight: 400;
+}
+
+.dial-item output {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--shell-accent);
+  font-variant-numeric: tabular-nums;
+  min-width: 2ch;
+  text-align: right;
+}
+
+.dial-item input[type="range"] {
+  width: 100%;
+  accent-color: var(--shell-accent);
+  cursor: pointer;
+}
+
+/* 主网格区：桌面严格 2x2 */
+.preview-wrap {
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+}
+
+.preview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+
+.option-card {
+  background: var(--shell-card);
+  border: 2px solid var(--shell-border);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+}
+
+.option-card.qmdp-selected {
+  border-color: var(--shell-ink);
+  box-shadow: 0 12px 30px -12px rgb(28 26 23 / 0.22);
+}
+
+.option-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #f5f4ef;
+  border-bottom: 1px solid var(--shell-border);
+  font-size: 11.5px;
+  color: var(--shell-muted);
+}
+
+.stage-watermark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--shell-ink);
+}
+
+.stage-hint {
+  font-size: 11px;
+  color: var(--shell-subtle);
+}
+
+.option-stage-wrap {
+  position: relative;
+  width: 100%;
+  background: #e9e7e0;
+  border-bottom: 1px solid var(--shell-border);
+  overflow: hidden;
+}
+
+.option-stage-scaler {
+  width: 920px;
+  height: 580px;
+  transform-origin: top left;
+}
+
+.option-meta {
+  padding: 14px 18px 16px;
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.option-meta-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.option-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.option-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--shell-ink);
+  color: #fcfbf7;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.option-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--shell-ink);
+  text-wrap: balance;
+}
+
+.rec-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--shell-accent-soft);
+  border: 1px solid #d5b48e;
+  color: #6e4422;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.option-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.option-tag {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f3f2ed;
+  color: var(--shell-muted);
+}
+
+.option-blurb {
+  margin: 0;
+  width: 100%;
+  min-width: 240px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--shell-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.qmdp-pick-button {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 16px;
+  border: 1px solid var(--shell-ink);
+  border-radius: 9px;
+  background: var(--shell-ink);
+  color: #fcfbf7;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.qmdp-pick-button:active {
+  transform: scale(0.985);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .qmdp-pick-button:hover {
+    background: #332f29;
+  }
+}
+
+.option-card.qmdp-selected .qmdp-pick-button {
+  background: #2f6b48;
+  border-color: #2f6b48;
+}
+
+/* =====================================================================
+   独立说明区（严格分离在 2x2 样机区下方）
+   ===================================================================== */
+.notes-section {
+  margin-top: 32px;
+  display: grid;
+  gap: 20px;
+}
+
+.notes-panel {
+  background: #ffffff;
+  border: 1px solid var(--shell-border);
+  border-radius: 14px;
+  padding: 22px 24px;
+}
+
+.notes-panel h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--shell-ink);
+  text-wrap: balance;
+}
+
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.diag-box {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #faf9f5;
+  border: 1px solid #e6e3db;
+  min-width: 0;
+}
+
+.diag-box h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--shell-ink);
+}
+
+.diag-box p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--shell-muted);
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.compare-box {
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid #e5e2d9;
+  background: #fcfbf8;
+  display: grid;
+  gap: 8px;
+}
+
+.compare-box[data-rec="true"] {
+  border-color: #c8a27a;
+  background: #fbf7f0;
+}
+
+.compare-box h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compare-kv {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--shell-muted);
+}
+
+.compare-kv b {
+  color: var(--shell-ink);
+  font-weight: 600;
+}
+
+.mix-banner {
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #f5f3ec;
+  border: 1px dashed var(--shell-border-strong);
+  font-size: 13px;
+  color: var(--shell-ink);
+}
+
+/* =====================================================================
+   原生 <dialog> 确认弹层（遵循 Modern Web Guidance）
+   ===================================================================== */
+dialog.confirm-dialog {
+  margin: auto;
+  width: min(500px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--shell-border-strong);
+  border-radius: 14px;
+  background: #ffffff;
+  color: var(--shell-ink);
+  box-shadow: 0 24px 48px -12px rgb(28 26 23 / 0.28);
+}
+
+dialog.confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.confirm-dialog::backdrop {
+  background: rgb(22 20 15 / 0.44);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.confirm-dialog[open] {
+  animation: dlg-in 200ms var(--ease-out);
+}
+
+@keyframes dlg-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.dlg-body {
+  padding: 20px 22px;
+  display: grid;
+  gap: 12px;
+}
+
+.dlg-body h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.dlg-meta {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f6f4ee;
+  font-size: 13px;
+  color: var(--shell-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dlg-label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--shell-muted);
+}
+
+.dlg-textarea {
+  width: 100%;
+  min-height: 86px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--shell-border-strong);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--shell-ink);
+  resize: vertical;
+}
+
+.dlg-textarea:focus-visible {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 1px;
+}
+
+.dlg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.dlg-btn {
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dlg-btn-cancel {
+  border: 1px solid var(--shell-border-strong);
+  background: #ffffff;
+  color: var(--shell-ink);
+}
+
+.dlg-btn-confirm {
+  border: 1px solid var(--shell-ink);
+  background: var(--shell-ink);
+  color: #fcfbf7;
+  font-weight: 600;
+}
+
+.toast-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  z-index: 60;
+  max-width: min(92vw, 600px);
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: #1c1a17;
+  color: #fcfbf7;
+  font-size: 13px;
+  box-shadow: 0 12px 30px rgb(28 26 23 / 0.3);
+  transform: translate(-50%, 120%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 220ms var(--ease-out), opacity 180ms var(--ease-out);
+}
+
+.toast-bar.show {
+  transform: translate(-50%, 0);
+  opacity: 1;
+}
+
+/* =====================================================================
+   公共交互状态（各方向内部复用，限定在各自前缀下，防泄漏）
+   ===================================================================== */
+.demo-tablist [role="tab"] {
+  position: relative;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.demo-tablist [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  border-block-end: 2px solid currentColor;
+}
+
+/* =====================================================================
+   方向 A：舆图聚簇与案卷（暖纸张 + 木棕 + 凸包阵营域 + 侧滑案卷抽屉）
+   ===================================================================== */
+.dir-a {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #f6f2e9;
+  color: #23211d;
+  font-family: var(--font-ui);
+}
+
+.dir-a .a-top {
+  height: 44px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #fdfcf7;
+  border-bottom: 1px solid #e6dfcf;
+  flex-shrink: 0;
+}
+
+.dir-a .a-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dir-a .a-book {
+  font-family: var(--font-serif-zh);
+  font-size: 14px;
+  font-weight: 600;
+  color: #23211d;
+}
+
+.dir-a .a-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: #f0e9da;
+  border: 1px solid #dfd5c0;
+}
+
+.dir-a .a-seg button {
+  border: none;
+  background: transparent;
+  color: #6b6557;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.dir-a .a-seg button[aria-pressed="true"] {
+  background: #fdfcf7;
+  color: #8a5a32;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(35 33 29 / 0.08);
+}
+
+.dir-a .a-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #7a7165;
+}
+
+.dir-a .a-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 338px;
+}
+
+.dir-a .a-canvas {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dir-a .a-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dir-a .a-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #dfd5c0;
+  background: #fdfcf7;
+  color: #524d3f;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dir-a .a-pill.on {
+  border-color: #8a5a32;
+  background: #f6efe4;
+  color: #6f4726;
+  font-weight: 600;
+}
+
+.dir-a .a-svg-box {
+  flex: 1;
+  min-height: 0;
+  border-radius: 14px;
+  border: 1px solid #e6dfcf;
+  background: radial-gradient(circle at 48% 45%, #fdfcf7 0%, #f5efe2 100%);
+  position: relative;
+  overflow: hidden;
+}
+
+.dir-a .a-tray {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: #fdfcf7;
+  border: 1px solid #e6dfcf;
+  font-size: 11px;
+  color: #7a7165;
+}
+
+.dir-a .a-tray-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.dir-a .a-tray-btn {
+  border: 1px solid #dfd5c0;
+  background: #f6f2e9;
+  color: #524d3f;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dir-a .a-tray-btn.active {
+  background: #8a5a32;
+  border-color: #8a5a32;
+  color: #fdfcf7;
+}
+
+.dir-a .a-inspector {
+  background: #fdfcf7;
+  border-left: 1px solid #e6dfcf;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dir-a .a-folio-head {
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid #ece5d6;
+}
+
+.dir-a .a-folio-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dir-a .a-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #8a5a32;
+  color: #fdfcf7;
+  font-family: var(--font-serif-zh);
+  font-size: 17px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.dir-a .a-name-col {
+  min-width: 0;
+  flex: 1;
+}
+
+.dir-a .a-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dir-a .a-name {
+  margin: 0;
+  font-family: var(--font-serif-zh);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.dir-a .a-role-tag {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f6efe4;
+  color: #8a5a32;
+  font-weight: 600;
+}
+
+.dir-a .a-kpis {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: #7a7165;
+  display: flex;
+  gap: 8px;
+}
+
+.dir-a .a-tabs {
+  display: flex;
+  border-bottom: 1px solid #ece5d6;
+  padding: 0 10px;
+  gap: 4px;
+  background: #faf7ef;
+}
+
+.dir-a .a-tabs button {
+  border: none;
+  background: transparent;
+  padding: 7px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #6b6557;
+  font-weight: 500;
+}
+
+.dir-a .a-tabs button[aria-selected="true"] {
+  color: #8a5a32;
+  font-weight: 600;
+}
+
+.dir-a .a-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.dir-a .a-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid #e6dfcf;
+  background: #faf7ef;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #453f35;
+}
+
+.dir-a .a-rel-card {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #e6dfcf;
+  background: #ffffff;
+  display: grid;
+  gap: 4px;
+}
+
+.dir-a .a-rel-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dir-a .a-rel-stage {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #f5ede2;
+  color: #754a28;
+}
+
+.dir-a .a-item-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.dir-a .a-item-tile {
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid #e6dfcf;
+  background: #ffffff;
+  display: grid;
+  gap: 3px;
+}
+
+.dir-a .a-item-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dir-a .a-cnt-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f6efe4;
+  color: #8a5a32;
+}
+
+/* =====================================================================
+   方向 B：同心靶环与矩阵双轨（麻布白 + 石墨灰 + 矿石青绿 + 确定性布局）
+   ===================================================================== */
+.dir-b {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #f5f6f8;
+  color: #1c2024;
+  font-family: var(--font-ui);
+}
+
+.dir-b .b-top {
+  height: 44px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #ffffff;
+  border-bottom: 1px solid #e1e4ea;
+  flex-shrink: 0;
+}
+
+.dir-b .b-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dir-b .b-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #edf1f0;
+  color: #2c5f4b;
+}
+
+.dir-b .b-modes {
+  display: inline-flex;
+  border: 1px solid #d7dbe2;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.dir-b .b-modes button {
+  border: none;
+  background: #ffffff;
+  color: #545b66;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dir-b .b-modes button[aria-pressed="true"] {
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.dir-b .b-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 52% 48%;
+}
+
+.dir-b .b-left {
+  background: #ffffff;
+  border-right: 1px solid #e1e4ea;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dir-b .b-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #5d6470;
+}
+
+.dir-b .b-stage {
+  flex: 1;
+  min-height: 0;
+  border-radius: 8px;
+  border: 1px solid #e5e8ee;
+  background: #fafbfc;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 6px;
+}
+
+.dir-b .b-right {
+  background: #f8f9fb;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dir-b .b-person-bar {
+  padding: 10px 14px;
+  background: #ffffff;
+  border-bottom: 1px solid #e1e4ea;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dir-b .b-person-bar h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.dir-b .b-sub-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 14px;
+  background: #ffffff;
+  border-bottom: 1px solid #e1e4ea;
+}
+
+.dir-b .b-sub-tabs button {
+  border: none;
+  background: transparent;
+  padding: 7px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #5d6470;
+  font-weight: 500;
+}
+
+.dir-b .b-sub-tabs button[aria-selected="true"] {
+  color: #2c5f4b;
+  font-weight: 600;
+}
+
+.dir-b .b-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.dir-b .b-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #ffffff;
+  border: 1px solid #e1e4ea;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.dir-b .b-table th, .dir-b .b-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #eef0f4;
+  text-align: left;
+}
+
+.dir-b .b-table th {
+  background: #f5f6f8;
+  color: #545b66;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dir-b .b-matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+}
+
+.dir-b .b-matrix th, .dir-b .b-matrix td {
+  border: 1px solid #e3e6ec;
+  padding: 4px;
+  text-align: center;
+}
+
+.dir-b .b-matrix th {
+  background: #f1f3f6;
+  color: #3b424d;
+  font-weight: 600;
+}
+
+/* =====================================================================
+   方向 C：书院谱牒 · 势力架构泳道图（宣纸竹青 + 深松墨 + 朱砂印 + 细框表格感）
+   ===================================================================== */
+.dir-c {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #f2ecde;
+  color: #1f2421;
+  font-family: var(--font-ui);
+}
+
+.dir-c .c-top {
+  height: 44px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #faf6eb;
+  border-bottom: 1.5px solid #1e3a34;
+  flex-shrink: 0;
+}
+
+.dir-c .c-mast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dir-c .c-seal {
+  padding: 2px 6px;
+  background: #b3422b;
+  color: #faf6eb;
+  font-family: var(--font-serif-zh);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 2px;
+}
+
+.dir-c .c-title {
+  font-family: var(--font-serif-zh);
+  font-size: 15px;
+  font-weight: 600;
+  color: #1e3a34;
+}
+
+.dir-c .c-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.dir-c .c-tabs button {
+  border: 1px solid #b8c2ba;
+  background: #f2ecde;
+  color: #36453f;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.dir-c .c-tabs button[aria-pressed="true"] {
+  background: #1e3a34;
+  border-color: #1e3a34;
+  color: #faf6eb;
+  font-weight: 600;
+}
+
+.dir-c .c-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+}
+
+.dir-c .c-lanes {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.dir-c .c-faction-strip {
+  background: #faf6eb;
+  border: 1px solid #c7bea9;
+  padding: 8px 10px;
+  display: grid;
+  gap: 6px;
+}
+
+.dir-c .c-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1e3a34;
+  border-bottom: 1px solid #dfd7c4;
+  padding-bottom: 4px;
+}
+
+.dir-c .c-roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dir-c .c-member-btn {
+  border: 1px solid #c7bea9;
+  background: #f4efe2;
+  color: #1f2421;
+  padding: 3px 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dir-c .c-member-btn.active {
+  background: #1e3a34;
+  border-color: #1e3a34;
+  color: #faf6eb;
+}
+
+.dir-c .c-bridge-note {
+  font-size: 11px;
+  color: #b3422b;
+  padding: 4px 8px;
+  background: #f6e7e2;
+  border: 1px solid #dfb7ae;
+}
+
+.dir-c .c-side {
+  background: #faf6eb;
+  border-left: 1.5px solid #1e3a34;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dir-c .c-side-head {
+  padding: 10px 12px;
+  border-bottom: 1px solid #d5ccb7;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.dir-c .c-side-head h3 {
+  margin: 0;
+  font-family: var(--font-serif-zh);
+  font-size: 16px;
+  color: #1e3a34;
+}
+
+.dir-c .c-side-tabs {
+  display: flex;
+  border-bottom: 1px solid #d5ccb7;
+}
+
+.dir-c .c-side-tabs button {
+  flex: 1;
+  border: none;
+  border-right: 1px solid #d5ccb7;
+  background: #f2ecde;
+  color: #4c5752;
+  padding: 6px 4px;
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+.dir-c .c-side-tabs button:last-child {
+  border-right: none;
+}
+
+.dir-c .c-side-tabs button[aria-selected="true"] {
+  background: #faf6eb;
+  color: #b3422b;
+  font-weight: 600;
+}
+
+.dir-c .c-side-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.dir-c .c-ledger-row {
+  padding: 6px 0;
+  border-bottom: 1px dashed #d5ccb7;
+  font-size: 12px;
+  display: grid;
+  gap: 2px;
+}
+
+/* =====================================================================
+   方向 D：暗室制片板 · 高密分栏台（夜读黑皮肤 #1a1712 + 琥珀金 #cfa46f）
+   ===================================================================== */
+.dir-d {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #161410;
+  color: rgba(244, 239, 229, 0.90);
+  font-family: var(--font-ui);
+}
+
+.dir-d .d-top {
+  height: 42px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #1f1c17;
+  border-bottom: 1px solid #353027;
+  flex-shrink: 0;
+}
+
+.dir-d .d-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f3ede0;
+}
+
+.dir-d .d-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #30281d;
+  border: 1px solid #59462d;
+  color: #cfa46f;
+}
+
+.dir-d .d-workbench {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 158px minmax(0, 1fr) 316px;
+}
+
+.dir-d .d-rail {
+  background: #1b1813;
+  border-right: 1px solid #302b23;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.dir-d .d-rail-head {
+  font-size: 10.5px;
+  color: rgba(233, 228, 216, 0.56);
+  padding: 2px 4px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.dir-d .d-char-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(233, 228, 216, 0.85);
+  border-radius: 7px;
+  padding: 5px 7px;
+  font-family: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.dir-d .d-char-btn.active {
+  background: #31271c;
+  border-color: #cfa46f;
+  color: #f7eedb;
+  font-weight: 600;
+}
+
+.dir-d .d-center {
+  position: relative;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dir-d .d-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.dir-d .d-graph-box {
+  flex: 1;
+  min-height: 0;
+  border-radius: 10px;
+  border: 1px solid #302b23;
+  background: radial-gradient(circle at center, #231f18 0%, #171410 100%);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.dir-d .d-dock {
+  background: #1f1c17;
+  border-left: 1px solid #302b23;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dir-d .d-dock-top {
+  padding: 10px 12px;
+  border-bottom: 1px solid #302b23;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dir-d .d-dock-top h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #f6f0e4;
+}
+
+.dir-d .d-dock-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: grid;
+  gap: 9px;
+  align-content: start;
+}
+
+.dir-d .d-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #342f26;
+  background: #25211b;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: rgba(233, 228, 216, 0.85);
+}
+
+.dir-d .d-card-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: 11px;
+  color: #cfa46f;
+  font-weight: 600;
+}
+
+.dir-d .d-item-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #1a1712;
+  border: 1px solid #3a3328;
+  font-size: 11px;
+  color: rgba(233, 228, 216, 0.88);
+}
+
+/* =====================================================================
+   移动端自适应（P-25：拒绝极窄挤压与横向溢出，小屏切垂直栈）
+   ===================================================================== */
+@media (max-width: 760px) {
+  header.qmdp-frame {
+    position: static;
+    height: auto;
+    padding: 10px 14px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  header.qmdp-frame .qmdp-frame-right {
+    justify-content: flex-start;
+  }
+  header.qmdp-frame .qmdp-keys {
+    display: none;
+  }
+  .dials-bar {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  .preview-wrap {
+    padding: 14px 12px 36px;
+  }
+  .preview-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .option-stage-wrap {
+    height: auto !important;
+  }
+  .option-stage-scaler {
+    width: 100% !important;
+    height: auto !important;
+    transform: none !important;
+  }
+  .dir-a .a-top,
+  .dir-b .b-top,
+  .dir-c .c-top,
+  .dir-d .d-top {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .dir-a .a-main,
+  .dir-b .b-split,
+  .dir-c .c-grid,
+  .dir-d .d-workbench {
+    grid-template-columns: 1fr;
+  }
+  .dir-a .a-inspector,
+  .dir-b .b-right,
+  .dir-c .c-side,
+  .dir-d .d-dock {
+    border-left: none;
+    border-top: 1px solid rgba(128, 128, 128, 0.25);
+  }
+  .dir-d .d-rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: none;
+    border-bottom: 1px solid #302b23;
+  }
+  .diag-grid,
+  .compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<header class="qmdp-frame">
+  <div class="qmdp-frame-left">
+    <span class="qmdp-dot" aria-hidden="true"></span>
+    <span class="qmdp-frame-title">关系与势力 · 人物档案详情 重构预览</span>
+    <span class="qmdp-prototype-note">设计方向样机，非最终页面 · 选中并确认后进入正式改码</span>
+  </div>
+  <div class="qmdp-frame-right">
+    <div class="qmdp-keys" aria-label="键盘快捷键">
+      <span>快捷键</span>
+      <span class="qmdp-key">1 A</span>
+      <span class="qmdp-key">2 B</span>
+      <span class="qmdp-key">3 C</span>
+      <span class="qmdp-key">4 D</span>
+    </div>
+    <span class="shell-status-pill" id="bridgeStatusPill" data-state="ready">待选择方向</span>
+  </div>
+</header>
+
+<section class="dials-bar" data-qmdp-dials aria-label="设计拨盘控制">
+  <label class="dial-item" for="variance">
+    <span class="dial-head">
+      <span><span class="dial-title">视觉冒险度</span><span class="dial-sub">排版破格程度</span></span>
+      <output id="varianceOut" data-qmdp-output="variance" for="variance">5</output>
+    </span>
+    <input id="variance" data-qmdp-dial="variance" type="range" min="1" max="10" value="5" />
+  </label>
+  <label class="dial-item" for="motion">
+    <span class="dial-head">
+      <span><span class="dial-title">动效强度</span><span class="dial-sub">过渡与微交互</span></span>
+      <output id="motionOut" data-qmdp-output="motion" for="motion">4</output>
+    </span>
+    <input id="motion" data-qmdp-dial="motion" type="range" min="1" max="10" value="4" />
+  </label>
+  <label class="dial-item" for="density">
+    <span class="dial-head">
+      <span><span class="dial-title">信息密度</span><span class="dial-sub">单屏承载紧凑度</span></span>
+      <output id="densityOut" data-qmdp-output="density" for="density">6</output>
+    </span>
+    <input id="density" data-qmdp-dial="density" type="range" min="1" max="10" value="6" />
+  </label>
+</section>
+
+<main class="preview-wrap">
+  <section class="preview-grid" aria-label="四方向设计样机对比">
+
+    <!-- ==================== 方向 A（推荐） ==================== -->
+    <article class="option-card" data-design-option="A" data-name="舆图聚簇与案卷">
+      <div class="option-eyebrow">
+        <span class="stage-watermark">方向样机 A</span>
+        <span class="stage-hint">可点击画布节点、切换势力或物品标签</span>
+      </div>
+      <div class="option-stage-wrap">
+        <div class="option-stage-scaler">
+          <div class="dir-a" id="stageA"></div>
+        </div>
+      </div>
+      <div class="option-meta">
+        <div class="option-meta-head">
+          <div class="option-name-row">
+            <span class="option-code">A</span>
+            <h2 class="option-title" data-direction-name>舆图聚簇与案卷</h2>
+            <span class="rec-badge">推荐</span>
+          </div>
+          <div class="option-tags">
+            <span class="option-tag">暖纸延续</span>
+            <span class="option-tag">凸包聚簇</span>
+            <span class="option-tag">侧滑案卷融合</span>
+          </div>
+        </div>
+        <p class="option-blurb">沿用全站暖纸与木棕规范；主画布按家庭/丝厂/医院形成清晰聚簇，右栏直通档案、关系演变、居中一跳图与 43 件去重物品卡片。</p>
+        <button type="button" class="qmdp-pick-button" data-qmdp-native-handler="true" data-pick-index="0">
+          选择 A · 舆图聚簇与案卷
+        </button>
+      </div>
+    </article>
+
+    <!-- ==================== 方向 B ==================== -->
+    <article class="option-card" data-design-option="B" data-name="同心靶环与矩阵对照">
+      <div class="option-eyebrow">
+        <span class="stage-watermark">方向样机 B</span>
+        <span class="stage-hint">可切换「同心靶环 / 对照矩阵」与右侧页签</span>
+      </div>
+      <div class="option-stage-wrap">
+        <div class="option-stage-scaler">
+          <div class="dir-b" id="stageB"></div>
+        </div>
+      </div>
+      <div class="option-meta">
+        <div class="option-meta-head">
+          <div class="option-name-row">
+            <span class="option-code">B</span>
+            <h2 class="option-title" data-direction-name>同心靶环与矩阵对照</h2>
+          </div>
+          <div class="option-tags">
+            <span class="option-tag">亚麻浅灰</span>
+            <span class="option-tag">零抖动靶环</span>
+            <span class="option-tag">关系矩阵</span>
+          </div>
+        </div>
+        <p class="option-blurb">取消力导向重算抖动，改用亲缘/工友/乡邻三圈确定性同心环与双向邻接矩阵；右栏表格式对齐关系阶段与物品明细。</p>
+        <button type="button" class="qmdp-pick-button" data-qmdp-native-handler="true" data-pick-index="1">
+          选择 B · 同心靶环与矩阵对照
+        </button>
+      </div>
+    </article>
+
+    <!-- ==================== 方向 C ==================== -->
+    <article class="option-card" data-design-option="C" data-name="谱牒架构与势力泳道">
+      <div class="option-eyebrow">
+        <span class="stage-watermark">方向样机 C</span>
+        <span class="stage-hint">可切换「势力架构泳道 / 组织桥接关系」</span>
+      </div>
+      <div class="option-stage-wrap">
+        <div class="option-stage-scaler">
+          <div class="dir-c" id="stageC"></div>
+        </div>
+      </div>
+      <div class="option-meta">
+        <div class="option-meta-head">
+          <div class="option-name-row">
+            <span class="option-code">C</span>
+            <h2 class="option-title" data-direction-name>谱牒架构与势力泳道</h2>
+          </div>
+          <div class="option-tags">
+            <span class="option-tag">宣纸松墨</span>
+            <span class="option-tag">跨组桥接</span>
+            <span class="option-tag">年鉴泳道</span>
+          </div>
+        </div>
+        <p class="option-blurb">将碎片化组织卡重塑为可读的势力架构泳道，剔除空地点噪点并高亮跨界枢纽人物，右栏按线装卷宗分册审阅人物全貌。</p>
+        <button type="button" class="qmdp-pick-button" data-qmdp-native-handler="true" data-pick-index="2">
+          选择 C · 谱牒架构与势力泳道
+        </button>
+      </div>
+    </article>
+
+    <!-- ==================== 方向 D ==================== -->
+    <article class="option-card" data-design-option="D" data-name="暗室制片三栏工作台">
+      <div class="option-eyebrow">
+        <span class="stage-watermark">方向样机 D</span>
+        <span class="stage-hint">可点击左侧人物列表或图中节点切换焦点</span>
+      </div>
+      <div class="option-stage-wrap">
+        <div class="option-stage-scaler">
+          <div class="dir-d" id="stageD"></div>
+        </div>
+      </div>
+      <div class="option-meta">
+        <div class="option-meta-head">
+          <div class="option-name-row">
+            <span class="option-code">D</span>
+            <h2 class="option-title" data-direction-name>暗室制片三栏工作台</h2>
+          </div>
+          <div class="option-tags">
+            <span class="option-tag">夜读黑底</span>
+            <span class="option-tag">三栏常驻</span>
+            <span class="option-tag">高频切换</span>
+          </div>
+        </div>
+        <p class="option-blurb">贴合系统夜读黑皮肤的暗室三栏驾驶舱：左栏人物速切带分组，中间关系弦图，右栏同屏呈现实况关系轨与归并物品。</p>
+        <button type="button" class="qmdp-pick-button" data-qmdp-native-handler="true" data-pick-index="3">
+          选择 D · 暗室制片三栏工作台
+        </button>
+      </div>
+    </article>
+
+  </section>
+
+  <!-- ==================== 独立方向说明与产品诊断区 ==================== -->
+  <section class="notes-section" aria-label="设计诊断与方向说明">
+    <div class="notes-panel">
+      <h2>现状诊断与本次必改底座（四个方向均已内置验证）</h2>
+      <div class="diag-grid">
+        <div class="diag-box">
+          <h3>1. 人物详情裁切与错态</h3>
+          <p>旧版详情图因初始宽度未绑定容器而偏向右侧裁切；关系胶囊取了早期阶段标签，导致许玉兰显示为“熟人”而非当前阶段“夫妻”。新版统一改为随容器自适应居中的一跳网，并固定展示最新关系与完整演变阶段。</p>
+        </div>
+        <div class="diag-box">
+          <h3>2. 物品 57 条散乱与复用</h3>
+          <p>旧版物品 tab 直接铺出 57 条重复事件流（如黄酒 7 条、炒猪肝 6 条）。新版复用人物连续性卡片的按物归并逻辑，把 57 条记录收拢成 43 张去重物品卡，标明累计频次与跨章范围。</p>
+        </div>
+        <div class="diag-box">
+          <h3>3. 势力噪点与毛线球叠字</h3>
+          <p>许三观书中共 28 条原始组织，其中 19 条为零成员的“家门口 / 食堂 / 卖血习俗”。新版默认归档空噪点，只聚焦真实家族与工作单位；中心图改为仅在悬停或选中时显示相邻标签，避免全图白框互挡。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="notes-panel">
+      <h2>四方向详尽对照与产品取舍</h2>
+      <div class="compare-grid">
+        <div class="compare-box" data-rec="true">
+          <h3>方向 A · 舆图聚簇与案卷 <span class="rec-badge">推荐</span></h3>
+          <p class="compare-kv">
+            <span><b>一句话气质：</b>像手工批注的文学舆图与装订案卷，温和耐看、毫无冷硬工具感。</span>
+            <span><b>字体策略：</b>标题采用宋体衬线体系，界面控件与正文使用系统无衬线字体栈（零外部字体负担）。</span>
+            <span><b>色彩策略：</b>沿用全站暖纸张 `#f6f2e9`、卡片白 `#fdfcf7` 与木棕 `#8a5a32` 单主色，保留朱砂纠葛与松花绿盟友语义。</span>
+            <span><b>推荐理由：</b>和现有「世界百科 / 剧情伏笔 / 藏书阁」视觉系统无缝一体，又能把侧边栏升级为真正带「一跳图 + 关系演变 + 物品归并」的工作抽屉，无需用户重新适应两套界面。</span>
+          </p>
+        </div>
+        <div class="compare-box">
+          <h3>方向 B · 同心靶环与矩阵对照</h3>
+          <p class="compare-kv">
+            <span><b>一句话气质：</b>像建筑或情报编目系统的精确靶图与对照索引表。</span>
+            <span><b>字体策略：</b>全系统无衬线 + 等宽数字 `tabular-nums` 强化章次与权重对齐。</span>
+            <span><b>色彩策略：</b>浅麻灰白 `#f5f6f8` 底 + 石墨 `#1f2937` + 矿石绿 `#2c5f4b`。</span>
+            <span><b>适用场景：</b>若作者最痛恨每次刷新连线位置都会乱飘，想一眼定量判断“谁在核心圈、哪两个人曾交汇过”，选 B 最稳。</span>
+          </p>
+        </div>
+        <div class="compare-box">
+          <h3>方向 C · 谱牒架构与势力泳道</h3>
+          <p class="compare-kv">
+            <span><b>一句话气质：</b>像地方志或门派编年年鉴，讲究阵营隶属与跨派系纽带。</span>
+            <span><b>字体策略：</b>宋体衬线主标题配方正细边框表格，正文保持系统无衬线可读性。</span>
+            <span><b>色彩策略：</b>宣纸竹青 `#f2ecde` 底 + 深松墨 `#1e3a34` 主控 + 朱砂印 `#b3422b` 标出跨派人物。</span>
+            <span><b>适用场景：</b>适合多门派、多家族、权谋与群像类长篇，核心诉求是“理清各单位人员构成和骑墙关键人”。</span>
+          </p>
+        </div>
+        <div class="compare-box">
+          <h3>方向 D · 暗室制片三栏工作台</h3>
+          <p class="compare-kv">
+            <span><b>一句话气质：</b>像专业剪辑室或夜读工作台，三栏并置一次看全。</span>
+            <span><b>字体策略：</b>高对比暗底暖白正文配琥珀数字角标，长时夜间码字不刺眼。</span>
+            <span><b>色彩策略：</b>夜读黑 `#161410` 底 + `#25211b` 卡片 + 琥珀金 `#cfa46f` 重音。</span>
+            <span><b>适用场景：</b>重度写手在百章以上频繁跳转核查人物关系与道具归属时，D 可减少一半切 Tab 与开合弹窗的点击次数。</span>
+          </p>
+        </div>
+      </div>
+      <div class="mix-banner" style="margin-top: 14px;">
+        <strong>可自由混搭：</strong>你也可以不完全局限于单一方案——点选最接近的方向后，在确认框中写下混搭要求，例如「要 A 的暖纸聚簇画布，加上 B 的同心靶环视图切换，侧边物品沿用 D 的紧凑归并卡片」。
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 确认弹窗（原生 dialog） -->
+<dialog id="confirmDialog" class="confirm-dialog" closedby="any" aria-labelledby="confirmTitle">
+  <form method="dialog" class="dlg-body" id="confirmForm">
+    <h1 id="confirmTitle">确认设计方向</h1>
+    <p class="dlg-meta" id="confirmMeta"></p>
+    <label class="dlg-label" for="adjustmentsInput">
+      补充调整或混搭建议（可选）
+      <textarea id="adjustmentsInput" class="dlg-textarea" placeholder="例如：保持暖纸张皮肤；关系图默认显示同心环，势力页改成 C 的泳道结构…"></textarea>
+    </label>
+    <div class="dlg-actions">
+      <button type="submit" value="cancel" class="dlg-btn dlg-btn-cancel" autofocus>取消</button>
+      <button type="button" id="confirmSubmitBtn" class="dlg-btn dlg-btn-confirm">确认并回传</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toastBar" class="toast-bar" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  /* =====================================================================
+     真实数据源：小说 192（许三观卖血记）结构化子集
+     ===================================================================== */
+  const NOVEL = {
+    title: "许三观卖血记",
+    chapterMax: 31,
+    nodeCount: 24,
+    edgeCount: 32,
+    unlinked: [
+      { id: "陈先生", ch: 25, desc: "城西老中医，占卦算命先生" },
+      { id: "王二胡子", ch: 23, desc: "镇上居民" },
+      { id: "沈血头", ch: 31, desc: "不满三十的新血头，态度傲慢刻薄" }
+    ],
+    factions: [
+      {
+        id: "fam_xu", name: "许三观一家", type: "家庭", color: "#8a5a32", bg: "rgba(138, 90, 50, 0.08)",
+        members: [
+          { name: "许三观", role: "当家人" }, { name: "许玉兰", role: "妻子" },
+          { name: "一乐", role: "长子" }, { name: "二乐", role: "次子" },
+          { name: "三乐", role: "幼子" }, { name: "许玉兰的父亲", role: "岳父" }
+        ]
+      },
+      {
+        id: "silk_mill", name: "丝厂", type: "工厂", color: "#3f6b54", bg: "rgba(63, 107, 84, 0.08)",
+        members: [
+          { name: "许三观", role: "送茧工" }, { name: "林芬芳", role: "女工" }
+        ]
+      },
+      {
+        id: "hospital", name: "医院与供血室", type: "医疗", color: "#a64d4d", bg: "rgba(166, 77, 77, 0.08)",
+        members: [
+          { name: "李血头", role: "供血室负责人" }, { name: "根龙", role: "卖血同乡" },
+          { name: "阿方", role: "卖血同乡" }, { name: "方铁匠", role: "铁匠/病患家属" }
+        ]
+      },
+      {
+        id: "fam_he", name: "何小勇家", type: "纠葛宗族", color: "#9c6f38", bg: "rgba(156, 111, 56, 0.09)",
+        members: [
+          { name: "何小勇", role: "纠葛中心" }, { name: "何小勇的妻子", role: "正室" },
+          { name: "何小英", role: "女儿" }, { name: "何小红", role: "女儿" }
+        ]
+      }
+    ],
+    characters: {
+      "许三观": {
+        name: "许三观", role: "主角", chapters: 29, firstCh: 3, relCount: 14, expCount: 153, itemRaw: 57, itemUnique: 43,
+        org: "丝厂 · 送茧工",
+        summary: "光着膀子，膀子上的肉看上去还不少；卖血后步履蹒跚，歪着嘴巴，觉得力气没有了，手脚发软，走路发飘。",
+        relations: [
+          { other: "许玉兰", current: "夫妻", prev: "熟人", span: "第5-31章", cat: "family", proof: "一个月以后，许玉兰嫁给了许三观；第31章仍相互扶持前往胜利饭店。" },
+          { other: "一乐", current: "父子", prev: "", span: "第7-31章", cat: "family", proof: "我养了你十一年，到头来我才是个后爹；你喊了以后，我就是你的亲爹了。" },
+          { other: "二乐", current: "父子", prev: "", span: "第7-31章", cat: "family", proof: "与三乐同为许三观亲生儿子，进城百货店工作。" },
+          { other: "三乐", current: "父子", prev: "", span: "第7-31章", cat: "family", proof: "第29章拿出四天前发的十二元工资全部交给许三观救兄。" },
+          { other: "李血头", current: "熟人", prev: "", span: "第3-29章", cat: "other", proof: "你常到我们厂里来买蚕蛹……求你看在根龙的面子上。" },
+          { other: "林芬芳", current: "熟人", prev: "爱慕", span: "第5-16章", cat: "social", proof: "早年曾看上林芬芳的辫子与酒窝；第16章仍把最好的蚕茧推给她。" },
+          { other: "根龙", current: "同乡熟人", prev: "", span: "第3-28章", cat: "other", proof: "第3章结伴头一次卖血，二十余年后重逢认出同乡。" },
+          { other: "方铁匠", current: "街坊熟人", prev: "", span: "第12-29章", cat: "other", proof: "站在家门口转述何小勇家门口闹事与变故。" }
+        ],
+        timeline: [
+          { ch: 3, text: "随同村阿方、根龙赴医院初次卖血，领略猪肝黄酒规矩。" },
+          { ch: 5, text: "与“油条西施”许玉兰相识并成婚。" },
+          { ch: 23, text: "一乐身份谜底与街坊议论爆发，全家经历反复撕裂。" },
+          { ch: 28, text: "一乐患肝炎赴上海急救，许三观一路跨城连续卖血。" }
+        ],
+        items: [
+          { name: "黄酒", type: "饮品", count: 7, span: "第3-31章", desc: "每次卖完血必温两碗黄酒，配猪肝压惊补血" },
+          { name: "炒猪肝", type: "食物", count: 6, span: "第3-31章", desc: "胜利饭店招牌菜，贯穿整部小说卖血仪式的意象" },
+          { name: "人民币/借款", type: "货币", count: 11, span: "第22-30章", desc: "含五元酬谢、六十三元借款、卖血所得三十七元四角" },
+          { name: "线织白手套", type: "服饰", count: 2, span: "第9章", desc: "许玉兰与儿子夜间拆洗的家计毛线手套" },
+          { name: "红烧肉与小铝锅", type: "食物", count: 2, span: "第27章", desc: "藏在米饭下偷偷送给遭批斗的许玉兰" },
+          { name: "木桶·竹竿·麻绳", type: "工具", count: 3, span: "第9章", desc: "水井捞桶救援组，一乐下井拴绳" }
+        ]
+      },
+      "许玉兰": {
+        name: "许玉兰", role: "核心", chapters: 21, firstCh: 3, relCount: 5, expCount: 84, itemRaw: 19, itemUnique: 14,
+        org: "许三观一家 · 主妇",
+        summary: "嫁给许三观后操持一乐、二乐、三乐三子家计；第27章挨批斗时收到许三观饭下藏的红烧肉。",
+        relations: [
+          { other: "许三观", current: "夫妻", prev: "熟人", span: "第5-31章", cat: "family", proof: "一个月以后，许玉兰嫁给了许三观，共同度过饥荒与病灾。" },
+          { other: "何小勇", current: "旧情/纠葛", prev: "恋人", span: "第5-25章", cat: "intimate", proof: "婚前旧事引发一乐身世长达十余年的家庭风波。" },
+          { other: "一乐", current: "母子", prev: "", span: "第7-31章", cat: "family", proof: "送一乐去上海治病，守在病床边十五天。" },
+          { other: "二乐", current: "母子", prev: "", span: "第7-31章", cat: "family", proof: "拆手套时母子投机。" },
+          { other: "许玉兰的父亲", current: "父女", prev: "", span: "第5-14章", cat: "family", proof: "收下许三观香烟与黄酒同意女儿婚事。" }
+        ],
+        timeline: [
+          { ch: 5, text: "被灯笼照着与许三观在街角相逢，月余后成婚。" },
+          { ch: 19, text: "拿出余钱贴两元为许三观制藏青卡其布中山服。" },
+          { ch: 27, text: "因早年经历被批斗，夜里吃到饭底藏的红烧肉。" }
+        ],
+        items: [
+          { name: "米饭下藏的红烧肉", type: "食物", count: 1, span: "第27章", desc: "丈夫藏在铝锅底的安慰" },
+          { name: "藏青中山服布料", type: "衣物", count: 1, span: "第19章", desc: "贴两元给许三观缝制新衣" },
+          { name: "粮票与米袋", type: "票证", count: 2, span: "第8章", desc: "饥荒前夕筹措口粮" },
+          { name: "银簪与嫁妆旧物", type: "饰物", count: 2, span: "第6章", desc: "家用周转典当物件" }
+        ]
+      },
+      "一乐": {
+        name: "一乐", role: "核心", chapters: 15, firstCh: 7, relCount: 4, expCount: 42, itemRaw: 9, itemUnique: 7,
+        org: "学校 → 生产队知青 → 食品公司",
+        summary: "许家名义上的长子，生父实为何小勇；历经下乡插队与突发肝炎，许三观一路卖血将其从鬼门关救回。",
+        relations: [
+          { other: "许三观", current: "养父子/胜似亲父", prev: "", span: "第7-31章", cat: "family", proof: "第28章奔走四百里一路卖血换来上海治病钱。" },
+          { other: "许玉兰", current: "母子", prev: "", span: "第7-31章", cat: "family", proof: "第28章赴上海陪护住院。" },
+          { other: "何小勇", current: "生父(未相认)", prev: "", span: "第24章", cat: "family", proof: "何家姐妹只回头看屋里，拒认门口站着的一乐。" },
+          { other: "二乐", current: "兄弟", prev: "", span: "第7-31章", cat: "family", proof: "同去生产队插队。" }
+        ],
+        timeline: [
+          { ch: 9, text: "腰系崭新麻绳下深井捞回落水木桶。" },
+          { ch: 24, text: "在何小勇家门口遭冷眼，确认“谁疼我谁才是我爹”。" },
+          { ch: 28, text: "突发重症肝炎赴上海医院，病愈返乡。" }
+        ],
+        items: [
+          { name: "烤红薯（五角钱）", type: "食物", count: 1, span: "第23章", desc: "许三观破例给五角钱让他独自去吃" },
+          { name: "上海船票", type: "票证", count: 1, span: "第28章", desc: "病危时与母亲登船前往上海求医" },
+          { name: "麻绳", type: "工具", count: 1, span: "第9章", desc: "下水井腰间系的保护绳" }
+        ]
+      },
+      "李血头": {
+        name: "李血头", role: "配角", chapters: 6, firstCh: 3, relCount: 3, expCount: 16, itemRaw: 4, itemUnique: 3,
+        org: "城里医院 · 供血室",
+        summary: "医院供血室负责人，秃头且行事世故，早年常到丝厂买蚕蛹，掌握谁能进门抽血的生杀大权。",
+        relations: [
+          { other: "许三观", current: "熟人", prev: "", span: "第3-29章", cat: "other", proof: "第3章起经手许三观多次卖血，第29章念旧情破格放行。" },
+          { other: "根龙", current: "熟人", prev: "", span: "第3-17章", cat: "other", proof: "根龙多次在其手下卖血。" },
+          { other: "阿方", current: "熟人", prev: "", span: "第3-17章", cat: "other", proof: "曾收阿方送来的乡下礼物。" }
+        ],
+        timeline: [
+          { ch: 3, text: "在医院供血室收下西瓜与好话，放许三观初次献血。" },
+          { ch: 13, text: "拒收许三观送的白糖，嫌分量不够。" },
+          { ch: 29, text: "破例让年老体弱的许三观再次抽血救子。" }
+        ],
+        items: [
+          { name: "一斤白糖", type: "食物", count: 1, span: "第13章", desc: "许三观用糖票买来疏通关系但未收下" },
+          { name: "五元谢礼", type: "货币", count: 1, span: "第22章", desc: "卖血事后私下塞给血头的情分钱" },
+          { name: "大前门香烟", type: "香烟", count: 1, span: "第3章", desc: "卖血队列中常见的交际礼品" }
+        ]
+      },
+      "何小勇": {
+        name: "何小勇", role: "核心", chapters: 5, firstCh: 5, relCount: 5, expCount: 21, itemRaw: 3, itemUnique: 3,
+        org: "何小勇家",
+        summary: "城里白衬衣青年，一乐生物学父亲；后期卧病垂危，由许三观与一乐出面在屋顶招魂化解宿怨。",
+        relations: [
+          { other: "许玉兰", current: "纠葛/旧情", prev: "恋人", span: "第5-25章", cat: "intimate", proof: "早期在街角拉住许玉兰手腕。" },
+          { other: "何小勇的妻子", current: "夫妻", prev: "", span: "第11-29章", cat: "family", proof: "第29章凑出十七元交给许三观。" },
+          { other: "一乐", current: "血缘生父", prev: "", span: "第24-25章", cat: "family", proof: "命悬一线时仍需一乐代为屋顶喊魂。" },
+          { other: "何小英", current: "父女", prev: "", span: "第24章", cat: "family", proof: "在门槛上回避一乐。" }
+        ],
+        timeline: [
+          { ch: 5, text: "身穿干净白衬衣在巷口纠缠许玉兰。" },
+          { ch: 24, text: "遭遇车祸濒危，陈先生断定须亲生子屋顶招魂。" },
+          { ch: 29, text: "其妻女凑出十七元转交许三观。" }
+        ],
+        items: [
+          { name: "十七元凑款", type: "货币", count: 1, span: "第29章", desc: "何小勇妻女共同拿出交给许家的钱" },
+          { name: "菜刀", type: "工具", count: 1, span: "第26章", desc: "许三观在其门口拿起自划一刀明志" }
+        ]
+      }
+    }
+  };
+
+  /* 公共小图标 SVG（Inline Lucide stroke 风格，绝不用 emoji） */
+  const ICON = {
+    net: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M10.8 7.2 6.2 16.8M13.2 7.2l4.6 9.6M7.5 19h9"/></svg>',
+    shield: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    target: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>',
+    grid: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
+    box: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>'
+  };
+
+  function getChar(name) {
+    return NOVEL.characters[name] || NOVEL.characters["许三观"];
+  }
+
+  /* 居中自适应一跳迷你图（展示彻底修复“右侧裁切”后的精确居中几何定位） */
+  function renderCenteredEgoSvg(charName, theme) {
+    const c = getChar(charName);
+    const rels = c.relations.slice(0, 6);
+    const W = 288, H = 148, cx = W / 2, cy = H / 2;
+    const catColors = theme === "dark"
+      ? { family: "#cfa46f", intimate: "#d48989", social: "#78b392", other: "#968c78" }
+      : { family: "#8a5a32", intimate: "#a64d4d", social: "#3f6b54", other: "#7a7165" };
+    const textFill = theme === "dark" ? "#efe9dc" : "#23211d";
+    const subBg = theme === "dark" ? "#2c2821" : "#fdfcf7";
+    const lines = rels.map((r, i) => {
+      const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / rels.length;
+      const rx = cx + Math.cos(angle) * 102;
+      const ry = cy + Math.sin(angle) * 44;
+      const col = catColors[r.cat] || catColors.other;
+      const mx = cx + (rx - cx) * 0.44, my = cy + (ry - cy) * 0.44;
+      const labelY = Math.sin(angle) < -0.5 ? ry - 15 : ry + 20;
+      return `
+        <line x1="${cx}" y1="${cy}" x2="${rx.toFixed(1)}" y2="${ry.toFixed(1)}" stroke="${col}" stroke-opacity="0.6" stroke-width="1.4" />
+        <rect x="${(mx - 17).toFixed(1)}" y="${(my - 7).toFixed(1)}" width="34" height="14" rx="4" fill="${subBg}" stroke="${col}" stroke-opacity="0.35" stroke-width="0.8"/>
+        <text x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" text-anchor="middle" font-size="8.5" fill="${col}" font-weight="600">${r.current}</text>
+        <g data-pick-person="${r.other}" style="cursor:pointer">
+          <circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="10.5" fill="${subBg}" stroke="${col}" stroke-width="1.6"/>
+          <text x="${rx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-size="9.5" fill="${textFill}" font-weight="600">${r.other}</text>
+        </g>`;
+    }).join("");
+    return `
+      <svg viewBox="0 0 ${W} ${H}" width="100%" height="140" style="display:block;border-radius:8px;border:1px solid ${theme === "dark" ? "#342f26" : "#e6dfcf"};background:${theme === "dark" ? "#191611" : "#f7f3e9"}" aria-label="${c.name} 一跳关系中心视图">
+        ${lines}
+        <circle cx="${cx}" cy="${cy}" r="16" fill="${catColors.family}" stroke="${subBg}" stroke-width="2"/>
+        <text x="${cx}" y="${cy + 3.5}" text-anchor="middle" font-size="9.5" fill="#fdfcf7" font-weight="700">${c.name.slice(0, 3)}</text>
+      </svg>`;
+  }
+
+  /* =====================================================================
+     方向 A 交互状态与渲染（舆图聚簇 + 侧滑案卷）
+     ===================================================================== */
+  const stateA = { mode: "map", person: "许三观", tab: "rel", catFilter: "all", hoverNode: null };
+
+  function renderA() {
+    const root = document.getElementById("stageA");
+    const c = getChar(stateA.person);
+    const nodes = [
+      { id: "许三观", x: 255, y: 185, r: 22, hull: "fam_xu", cat: "family" },
+      { id: "许玉兰", x: 182, y: 155, r: 16, hull: "fam_xu", cat: "family" },
+      { id: "一乐", x: 166, y: 235, r: 15, hull: "fam_xu", cat: "family" },
+      { id: "二乐", x: 238, y: 268, r: 12, hull: "fam_xu", cat: "family" },
+      { id: "三乐", x: 294, y: 258, r: 12, hull: "fam_xu", cat: "family" },
+      { id: "林芬芳", x: 320, y: 92, r: 11, hull: "silk_mill", cat: "social" },
+      { id: "李血头", x: 428, y: 128, r: 14, hull: "hospital", cat: "other" },
+      { id: "根龙", x: 468, y: 215, r: 11, hull: "hospital", cat: "other" },
+      { id: "阿方", x: 392, y: 232, r: 11, hull: "hospital", cat: "other" },
+      { id: "方铁匠", x: 368, y: 170, r: 11, hull: "hospital", cat: "other" },
+      { id: "何小勇", x: 96, y: 274, r: 14, hull: "fam_he", cat: "intimate" },
+      { id: "何小勇的妻子", x: 64, y: 344, r: 9.5, hull: "fam_he", cat: "family" }
+    ];
+    const edges = [
+      ["许三观", "许玉兰", "夫妻", "family"],
+      ["许三观", "一乐", "父子", "family"],
+      ["许三观", "二乐", "父子", "family"],
+      ["许三观", "三乐", "父子", "family"],
+      ["许三观", "林芬芳", "熟人(曾爱慕)", "social"],
+      ["许三观", "李血头", "熟人", "other"],
+      ["许三观", "根龙", "熟人", "other"],
+      ["许三观", "阿方", "熟人", "other"],
+      ["许三观", "方铁匠", "熟人", "other"],
+      ["许玉兰", "一乐", "母子", "family"],
+      ["许玉兰", "何小勇", "旧情纠葛", "intimate"],
+      ["一乐", "何小勇", "生父疑云", "intimate"],
+      ["李血头", "根龙", "熟人", "other"]
+    ];
+    const nodeMap = Object.fromEntries(nodes.map(n => [n.id, n]));
+    const catColor = { family: "#8a5a32", intimate: "#a64d4d", social: "#3f6b54", other: "#7a7165" };
+
+    const mapSvg = `
+      <svg viewBox="0 0 540 390" width="100%" height="100%" style="display:block">
+        <!-- 柔化势力凸包聚簇域：消除散乱无序感 -->
+        <g opacity="0.92">
+          <ellipse cx="230" cy="212" rx="108" ry="88" fill="rgba(138,90,50,0.08)" stroke="#d5c3a8" stroke-dasharray="4 3"/>
+          <text x="148" y="138" font-size="11" fill="#8a5a32" font-weight="600">许三观一家 · 6人</text>
+
+          <ellipse cx="294" cy="105" rx="76" ry="44" fill="rgba(63,107,84,0.08)" stroke="#9ab8a8" stroke-dasharray="4 3"/>
+          <text x="315" y="74" font-size="11" fill="#3f6b54" font-weight="600">丝厂 · 2人</text>
+
+          <ellipse cx="422" cy="180" rx="86" ry="84" fill="rgba(166,77,77,0.06)" stroke="#d9b2b2" stroke-dasharray="4 3"/>
+          <text x="415" y="106" font-size="11" fill="#a64d4d" font-weight="600">医院供血圈</text>
+
+          <ellipse cx="88" cy="312" rx="68" ry="62" fill="rgba(156,111,56,0.08)" stroke="#d7bfa0" stroke-dasharray="4 3"/>
+          <text x="42" y="262" font-size="11" fill="#9c6f38" font-weight="600">何小勇家</text>
+        </g>
+
+        <!-- 连线：只显示选中焦点相关连线文字，告别14个白框叠字 -->
+        ${edges.map(([s, t, lbl, cat]) => {
+          if (stateA.catFilter !== "all" && cat !== stateA.catFilter) return "";
+          const a = nodeMap[s], b = nodeMap[t];
+          const hot = s === stateA.person || t === stateA.person;
+          const col = catColor[cat] || "#7a7165";
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          return `
+            <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"
+              stroke="${col}" stroke-width="${hot ? 2.1 : 1}" stroke-opacity="${hot ? 0.85 : 0.25}"/>
+            ${hot && (s === stateA.person || t === stateA.person) ? `
+              <rect x="${mx - 20}" y="${my - 8}" width="40" height="15" rx="4" fill="#fdfcf7" stroke="${col}" stroke-opacity="0.45" stroke-width="0.9"/>
+              <text x="${mx}" y="${my + 3}" text-anchor="middle" font-size="9" fill="${col}" font-weight="600">${lbl.slice(0,4)}</text>
+            ` : ""}`;
+        }).join("")}
+
+        <!-- 节点 -->
+        ${nodes.map(n => {
+          const isSel = n.id === stateA.person;
+          const col = catColor[n.cat] || "#8a5a32";
+          return `
+            <g data-a-person="${n.id}" style="cursor:pointer">
+              ${isSel ? `<circle cx="${n.x}" cy="${n.y}" r="${n.r + 5}" fill="rgba(138,90,50,0.16)"/>` : ""}
+              <circle cx="${n.x}" cy="${n.y}" r="${n.r}" fill="${isSel ? "#8a5a32" : "#fdfcf7"}" stroke="${col}" stroke-width="${isSel ? 2.5 : 1.6}"/>
+              <text x="${n.x}" y="${n.y + n.r + 12}" text-anchor="middle" font-size="11" fill="#23211d" font-weight="${isSel ? 700 : 500}">${n.id}</text>
+              ${n.r >= 15 ? `<text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="11" fill="${isSel ? "#fdfcf7" : col}" font-weight="600">${n.id[0]}</text>` : ""}
+            </g>`;
+        }).join("")}
+      </svg>`;
+
+    const factionsView = `
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:4px;overflow-y:auto;height:100%">
+        ${NOVEL.factions.map(f => `
+          <div style="background:#fdfcf7;border:1px solid #e6dfcf;border-radius:10px;padding:10px;display:grid;gap:6px;align-content:start">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <strong style="font-size:13px;color:${f.color}">${f.name}</strong>
+              <span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:${f.bg};color:${f.color}">${f.type}</span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">
+              ${f.members.map(m => `
+                <button type="button" data-a-person="${m.name}" style="border:1px solid ${m.name === stateA.person ? "#8a5a32" : "#e2d9c5"};background:${m.name === stateA.person ? "#8a5a32" : "#f7f3ea"};color:${m.name === stateA.person ? "#fdfcf7" : "#35322a"};border-radius:6px;padding:2px 7px;font-size:11px;cursor:pointer">
+                  ${m.name} · ${m.role}
+                </button>`).join("")}
+            </div>
+          </div>`).join("")}
+        <div style="grid-column:span 2;padding:8px 10px;border-radius:8px;border:1px dashed #d5ccb6;font-size:11.5px;color:#7a7165">
+          已自动收拢 19 条零成员场所/习俗卡片（如「许三观家门口」「丝厂大食堂」「卖血规矩」），保留 4 个真实组织脉络。
+        </div>
+      </div>`;
+
+    let tabBody = "";
+    if (stateA.tab === "bio") {
+      tabBody = `
+        <div class="a-card"><b>所属单位：</b>${c.org}</div>
+        <div class="a-card"><b>体貌特征与状态：</b>${c.summary}</div>
+        <div class="a-card"><b>关键关系脉络：</b>共 ${c.relCount} 段连线，涵盖跨期关系转变 ${c.relations.filter(r=>r.prev).length} 段。</div>`;
+    } else if (stateA.tab === "rel") {
+      tabBody = `
+        ${renderCenteredEgoSvg(c.name, "light")}
+        ${c.relations.slice(0, 5).map(r => `
+          <div class="a-rel-card">
+            <div class="a-rel-card-top">
+              <button type="button" data-a-person="${r.other}" style="border:none;background:none;padding:0;font-family:var(--font-serif-zh);font-size:13.5px;font-weight:600;color:#23211d;cursor:pointer">${r.other}</button>
+              <span class="a-rel-stage">${r.prev ? r.prev + " → " : ""}${r.current} · ${r.span}</span>
+            </div>
+            <div style="font-size:11px;color:#6b6557;line-height:1.5">${r.proof}</div>
+          </div>`).join("")}`;
+    } else if (stateA.tab === "tl") {
+      tabBody = c.timeline.map(t => `
+        <div class="a-rel-card">
+          <div class="a-rel-card-top"><strong style="font-size:12px;color:#8a5a32">第 ${t.ch} 章</strong></div>
+          <div style="font-size:12px;color:#453f35">${t.text}</div>
+        </div>`).join("");
+    } else {
+      tabBody = `
+        <div style="font-size:11px;color:#7a7165">已从 ${c.itemRaw} 条出场记录归并出 ${c.itemUnique} 件独立物品</div>
+        <div class="a-item-grid">
+          ${c.items.map(it => `
+            <div class="a-item-tile">
+              <div class="a-item-tile-top"><span>${it.name}</span><span class="a-cnt-badge">×${it.count}</span></div>
+              <div style="font-size:10.5px;color:#8a5a32">${it.type} · ${it.span}</div>
+              <div style="font-size:11px;color:#6b6557;line-height:1.45">${it.desc}</div>
+            </div>`).join("")}
+        </div>`;
+    }
+
+    root.innerHTML = `
+      <div class="a-top">
+        <div class="a-brand">
+          <span class="a-book">${NOVEL.title}</span>
+          <div class="a-seg">
+            <button type="button" data-a-mode="map" aria-pressed="${stateA.mode === "map"}">${ICON.net} 人物聚簇图</button>
+            <button type="button" data-a-mode="factions" aria-pressed="${stateA.mode === "factions"}">${ICON.shield} 势力与单位</button>
+          </div>
+        </div>
+        <div class="a-stats tabular">${NOVEL.nodeCount} 位人物 · ${NOVEL.edgeCount} 段连线 · 截止第 ${NOVEL.chapterMax} 章</div>
+      </div>
+      <div class="a-main">
+        <div class="a-canvas">
+          <div class="a-filters">
+            ${[["all","全部 32"],["family","亲属 20"],["intimate","纠葛 1"],["social","工友/盟友 3"]].map(([k, lbl]) => `
+              <button type="button" class="a-pill ${stateA.catFilter === k ? "on" : ""}" data-a-cat="${k}">${lbl}</button>
+            `).join("")}
+          </div>
+          <div class="a-svg-box">${stateA.mode === "map" ? mapSvg : factionsView}</div>
+          <div class="a-tray">
+            <span>待连线人物 (3)：</span>
+            <div class="a-tray-chips">
+              ${NOVEL.unlinked.map(u => `<button type="button" class="a-tray-btn" data-a-person="${u.id}">${u.id} · 第${u.ch}章</button>`).join("")}
+            </div>
+          </div>
+        </div>
+        <aside class="a-inspector" aria-label="人物案卷抽屉">
+          <div class="a-folio-head">
+            <div class="a-folio-top">
+              <div class="a-avatar">${c.name[0]}</div>
+              <div class="a-name-col">
+                <div class="a-name-row">
+                  <h3 class="a-name">${c.name}</h3>
+                  <span class="a-role-tag">${c.role}</span>
+                </div>
+                <div class="a-kpis tabular"><span>${c.chapters} 章出场</span><span>${c.relCount} 关系</span><span>${c.itemUnique}/${c.itemRaw} 物品</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="a-tabs demo-tablist" role="tablist">
+            ${[["bio","档案"],["rel","关系 " + c.relCount],["tl","时间线 " + c.expCount],["items","物品 " + c.itemUnique]].map(([id, lbl]) => `
+              <button type="button" role="tab" aria-selected="${stateA.tab === id}" data-a-tab="${id}">${lbl}</button>
+            `).join("")}
+          </div>
+          <div class="a-body">${tabBody}</div>
+        </aside>
+      </div>`;
+  }
+
+  /* =====================================================================
+     方向 B 交互状态与渲染（同心靶环 + 邻接矩阵对照）
+     ===================================================================== */
+  const stateB = { view: "rings", person: "许三观", tab: "rel" };
+
+  function renderB() {
+    const root = document.getElementById("stageB");
+    const c = getChar(stateB.person);
+    const ringSvg = `
+      <svg viewBox="0 0 430 390" width="100%" height="100%" style="max-height:420px;display:block">
+        <circle cx="215" cy="195" r="168" fill="none" stroke="#d9dde6" stroke-dasharray="4 4"/>
+        <circle cx="215" cy="195" r="115" fill="none" stroke="#c5ccd9"/>
+        <circle cx="215" cy="195" r="64" fill="rgba(44,95,75,0.04)" stroke="#2c5f4b" stroke-opacity="0.35"/>
+        <text x="215" y="122" text-anchor="middle" font-size="9.5" fill="#2c5f4b">内圈 · 血缘夫妻</text>
+        <text x="215" y="72" text-anchor="middle" font-size="9.5" fill="#5d6470">中圈 · 工友医患纠葛</text>
+        <text x="215" y="21" text-anchor="middle" font-size="9.5" fill="#818896">外圈 · 同乡与待连线</text>
+        ${[
+          { id: "许玉兰", x: 162, y: 175, rel: "夫妻", c: "#2c5f4b" },
+          { id: "一乐", x: 266, y: 175, rel: "父子", c: "#2c5f4b" },
+          { id: "二乐", x: 245, y: 246, rel: "父子", c: "#2c5f4b" },
+          { id: "三乐", x: 185, y: 246, rel: "父子", c: "#2c5f4b" },
+          { id: "何小勇", x: 108, y: 224, rel: "纠葛", c: "#b44332" },
+          { id: "李血头", x: 325, y: 158, rel: "熟人", c: "#435166" },
+          { id: "林芬芳", x: 300, y: 112, rel: "熟人", c: "#3b7660" },
+          { id: "方铁匠", x: 318, y: 248, rel: "街坊", c: "#435166" },
+          { id: "根龙", x: 368, y: 120, rel: "同乡", c: "#78808f" },
+          { id: "阿方", x: 368, y: 280, rel: "同乡", c: "#78808f" },
+          { id: "陈先生", x: 58, y: 130, rel: "单点", c: "#8c93a0" }
+        ].map(p => {
+          const hot = p.id === stateB.person;
+          return `
+            <line x1="215" y1="195" x2="${p.x}" y2="${p.y}" stroke="${p.c}" stroke-opacity="${hot ? 0.9 : 0.28}" stroke-width="${hot ? 2 : 1}"/>
+            <g data-b-person="${p.id}" style="cursor:pointer">
+              <circle cx="${p.x}" cy="${p.y}" r="${hot ? 14 : 11}" fill="${hot ? p.c : "#ffffff"}" stroke="${p.c}" stroke-width="1.8"/>
+              <text x="${p.x}" y="${p.y + 24}" text-anchor="middle" font-size="10.5" fill="#1c2024" font-weight="${hot ? 700 : 500}">${p.id}</text>
+            </g>`;
+        }).join("")}
+        <g data-b-person="许三观" style="cursor:pointer">
+          <circle cx="215" cy="195" r="22" fill="#1f2937" stroke="#ffffff" stroke-width="2.5"/>
+          <text x="215" y="199" text-anchor="middle" font-size="11.5" fill="#ffffff" font-weight="600">许三观</text>
+        </g>
+      </svg>`;
+
+    const matrixPeople = ["许三观", "许玉兰", "一乐", "何小勇", "李血头"];
+    const cellRel = {
+      "许三观-许玉兰": "夫妻", "许三观-一乐": "父子", "许三观-李血头": "熟人",
+      "许玉兰-一乐": "母子", "许玉兰-何小勇": "旧情", "一乐-何小勇": "生父"
+    };
+    const matrixView = `
+      <div style="width:100%;display:grid;gap:8px;align-content:start">
+        <div style="font-size:11.5px;color:#545b66">核心角色关系对照矩阵（点击任意关系人即可切至详情）</div>
+        <table class="b-matrix tabular">
+          <tr><th>人物</th>${matrixPeople.map(p => `<th>${p}</th>`).join("")}</tr>
+          ${matrixPeople.map(r => `<tr><th>${r}</th>${matrixPeople.map(col => {
+            if (r === col) return `<td style="background:#edf1f5;color:#9aa2b1">—</td>`;
+            const val = cellRel[r + "-" + col] || cellRel[col + "-" + r] || "";
+            return `<td>${val ? `<span style="padding:1px 5px;border-radius:3px;background:#e6f0ec;color:#2c5f4b;font-weight:600">${val}</span>` : `<span style="color:#c5cbd6">·</span>`}</td>`;
+          }).join("")}</tr>`).join("")}
+        </table>
+      </div>`;
+
+    let bDetail = "";
+    if (stateB.tab === "rel") {
+      bDetail = `
+        ${renderCenteredEgoSvg(c.name, "light")}
+        <table class="b-table">
+          <thead><tr><th>对象</th><th>当前关系</th><th>演变与章次</th></tr></thead>
+          <tbody>
+            ${c.relations.slice(0, 5).map(r => `
+              <tr>
+                <td><button type="button" data-b-person="${r.other}" style="border:none;background:none;padding:0;font-weight:600;color:#2c5f4b;cursor:pointer">${r.other}</button></td>
+                <td><b>${r.current}</b></td>
+                <td class="tabular" style="color:#5d6470">${r.prev ? r.prev + " → " : ""}${r.span}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`;
+    } else if (stateB.tab === "items") {
+      bDetail = `
+        <table class="b-table">
+          <thead><tr><th>物品</th><th>频次</th><th>跨度与用途</th></tr></thead>
+          <tbody>
+            ${c.items.map(it => `
+              <tr>
+                <td><b>${it.name}</b></td>
+                <td class="tabular"><span style="padding:1px 5px;border-radius:4px;background:#edf3f0;color:#2c5f4b;font-weight:600">×${it.count}</span></td>
+                <td style="color:#5d6470">${it.span} · ${it.desc}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`;
+    } else {
+      bDetail = `
+        <div style="background:#ffffff;border:1px solid #e1e4ea;border-radius:8px;padding:10px;font-size:12px;line-height:1.6">
+          <div><b>身份所属：</b>${c.org}</div>
+          <div style="margin-top:6px;color:#545b66">${c.summary}</div>
+        </div>
+        ${c.timeline.map(t => `<div style="background:#ffffff;border:1px solid #e1e4ea;border-radius:8px;padding:8px 10px;font-size:12px"><b class="tabular">第 ${t.ch} 章：</b>${t.text}</div>`).join("")}`;
+    }
+
+    root.innerHTML = `
+      <div class="b-top">
+        <div class="b-title">
+          <span>${NOVEL.title} · 关系索引工作台</span>
+          <span class="b-chip">CH 3–${NOVEL.chapterMax}</span>
+        </div>
+        <div class="b-modes">
+          <button type="button" data-b-view="rings" aria-pressed="${stateB.view === "rings"}">${ICON.target} 同心靶环</button>
+          <button type="button" data-b-view="matrix" aria-pressed="${stateB.view === "matrix"}">${ICON.grid} 对照矩阵</button>
+        </div>
+      </div>
+      <div class="b-split">
+        <div class="b-left">
+          <div class="b-legend"><span>中心锚点：许三观</span><span class="tabular">24 位人物 / 4 大圈层</span></div>
+          <div class="b-stage">${stateB.view === "rings" ? ringSvg : matrixView}</div>
+        </div>
+        <aside class="b-right">
+          <div class="b-person-bar">
+            <h3>${c.name}</h3>
+            <span class="b-chip">${c.org}</span>
+          </div>
+          <div class="b-sub-tabs demo-tablist" role="tablist">
+            ${[["rel","关系与一跳图"],["items","物品归并 ("+c.itemUnique+")"],["bio","档案轨迹"]].map(([k,l]) => `
+              <button type="button" role="tab" aria-selected="${stateB.tab === k}" data-b-tab="${k}">${l}</button>
+            `).join("")}
+          </div>
+          <div class="b-detail-body">${bDetail}</div>
+        </aside>
+      </div>`;
+  }
+
+  /* =====================================================================
+     方向 C 交互状态与渲染（谱牒架构 · 势力泳道图）
+     ===================================================================== */
+  const stateC = { view: "lanes", person: "许三观", tab: "rel" };
+
+  function renderC() {
+    const root = document.getElementById("stageC");
+    const c = getChar(stateC.person);
+    const bodyHtml = stateC.tab === "rel"
+      ? `${renderCenteredEgoSvg(c.name, "light")}
+         ${c.relations.slice(0, 5).map(r => `
+           <div class="c-ledger-row">
+             <div style="display:flex;justify-content:space-between;align-items:center">
+               <button type="button" data-c-person="${r.other}" style="border:none;background:none;padding:0;font-weight:600;color:#1e3a34;cursor:pointer">${r.other}</button>
+               <span style="font-size:11px;color:#b3422b;font-weight:600">${r.prev ? r.prev + " → " : ""}${r.current}</span>
+             </div>
+             <span style="font-size:11px;color:#545e59">${r.proof}</span>
+           </div>`).join("")}`
+      : stateC.tab === "items"
+      ? c.items.map(it => `
+          <div class="c-ledger-row">
+            <div style="display:flex;justify-content:space-between"><b>${it.name}（${it.type}）</b><b class="tabular" style="color:#1e3a34">×${it.count} · ${it.span}</b></div>
+            <span style="font-size:11px;color:#545e59">${it.desc}</span>
+          </div>`).join("")
+      : `<div style="font-size:12px;line-height:1.65;padding:6px;background:#f2ecde;border:1px solid #d5ccb7">${c.summary}</div>
+         ${c.timeline.map(t => `<div class="c-ledger-row"><b style="color:#1e3a34">第 ${t.ch} 章</b><span>${t.text}</span></div>`).join("")}`;
+
+    root.innerHTML = `
+      <div class="c-top">
+        <div class="c-mast">
+          <span class="c-seal">谱牒</span>
+          <span class="c-title">${NOVEL.title} · 势力与人物编年谱</span>
+        </div>
+        <div class="c-tabs">
+          <button type="button" data-c-view="lanes" aria-pressed="${stateC.view === "lanes"}">势力架构泳道</button>
+          <button type="button" data-c-view="topo" aria-pressed="${stateC.view === "topo"}">组织桥接关系</button>
+        </div>
+      </div>
+      <div class="c-grid">
+        <div class="c-lanes">
+          ${stateC.view === "lanes" ? `
+            <div class="c-bridge-note">跨阵营枢纽提示：<b>许三观</b> 同时串联「许三观一家」「丝厂」「医院供血室」；<b>一乐</b> 串联「许家」与「何小勇家」。</div>
+            ${NOVEL.factions.map(f => `
+              <div class="c-faction-strip">
+                <div class="c-strip-head">
+                  <span>${f.name} · ${f.type}</span>
+                  <span class="tabular">有效成员 ${f.members.length} 人</span>
+                </div>
+                <div class="c-roster">
+                  ${f.members.map(m => `
+                    <button type="button" class="c-member-btn ${stateC.person === m.name ? "active" : ""}" data-c-person="${m.name}">
+                      <b>${m.name}</b><span style="opacity:0.75;font-size:10.5px">${m.role}</span>
+                    </button>`).join("")}
+                </div>
+              </div>`).join("")}
+          ` : `
+            <div class="c-faction-strip" style="height:100%;display:flex;flex-direction:column;justify-content:center;gap:8px">
+              <div class="c-strip-head"><span>真实组织桥接拓扑（已过滤 19 个空地点）</span><span>双桥接枢纽：许三观 / 一乐</span></div>
+              <svg viewBox="0 0 520 340" width="100%" height="310" style="background:#f5f0e2;border:1px solid #d5ccb7">
+                <line x1="150" y1="165" x2="355" y2="85" stroke="#1e3a34" stroke-width="2.2"/>
+                <line x1="150" y1="165" x2="365" y2="255" stroke="#1e3a34" stroke-width="2.2"/>
+                <line x1="150" y1="165" x2="155" y2="288" stroke="#b3422b" stroke-width="2.2" stroke-dasharray="5 3"/>
+                <rect x="218" y="108" width="66" height="18" rx="3" fill="#faf6eb" stroke="#1e3a34"/><text x="251" y="120" text-anchor="middle" font-size="10" fill="#1e3a34" font-weight="600">许三观（工）</text>
+                <rect x="220" y="198" width="76" height="18" rx="3" fill="#faf6eb" stroke="#1e3a34"/><text x="258" y="210" text-anchor="middle" font-size="10" fill="#1e3a34" font-weight="600">许三观·李血头</text>
+                <rect x="116" y="220" width="72" height="18" rx="3" fill="#faf6eb" stroke="#b3422b"/><text x="152" y="232" text-anchor="middle" font-size="10" fill="#b3422b" font-weight="600">一乐/许玉兰</text>
+                <g><rect x="52" y="135" width="146" height="58" fill="#1e3a34"/><text x="125" y="160" text-anchor="middle" font-size="13" fill="#faf6eb" font-weight="600">许三观一家（6人）</text><text x="125" y="179" text-anchor="middle" font-size="10" fill="#d7e1dc">核心家庭脉络</text></g>
+                <g><rect x="305" y="55" width="148" height="54" fill="#faf6eb" stroke="#1e3a34" stroke-width="1.5"/><text x="379" y="79" text-anchor="middle" font-size="13" fill="#1e3a34" font-weight="600">丝厂（2人）</text><text x="379" y="96" text-anchor="middle" font-size="10" fill="#545e59">许三观 · 林芬芳</text></g>
+                <g><rect x="305" y="225" width="158" height="56" fill="#faf6eb" stroke="#1e3a34" stroke-width="1.5"/><text x="384" y="250" text-anchor="middle" font-size="13" fill="#1e3a34" font-weight="600">医院与供血室（4人）</text><text x="384" y="268" text-anchor="middle" font-size="10" fill="#545e59">李血头 · 根龙 · 阿方</text></g>
+                <g><rect x="65" y="268" width="148" height="52" fill="#faf6eb" stroke="#b3422b" stroke-width="1.5"/><text x="139" y="292" text-anchor="middle" font-size="13" fill="#b3422b" font-weight="600">何小勇家（4人）</text><text x="139" y="309" text-anchor="middle" font-size="10" fill="#545e59">何小勇 · 妻女</text></g>
+              </svg>
+            </div>
+          `}
+        </div>
+        <aside class="c-side">
+          <div class="c-side-head">
+            <h3>${c.name} 案册</h3>
+            <span class="tabular" style="font-size:11px;color:#545e59">${c.chapters}章出场 · ${c.relCount}关系</span>
+          </div>
+          <div class="c-side-tabs demo-tablist" role="tablist">
+            ${[["rel","关系与图"],["items","器物 ("+c.itemUnique+")"],["bio","简传与行迹"]].map(([k,l]) => `
+              <button type="button" role="tab" aria-selected="${stateC.tab === k}" data-c-tab="${k}">${l}</button>
+            `).join("")}
+          </div>
+          <div class="c-side-body">${bodyHtml}</div>
+        </aside>
+      </div>`;
+  }
+
+  /* =====================================================================
+     方向 D 交互状态与渲染（暗室制片三栏工作台）
+     ===================================================================== */
+  const stateD = { person: "许三观", centerMode: "focus" };
+
+  function renderD() {
+    const root = document.getElementById("stageD");
+    const c = getChar(stateD.person);
+    const charList = ["许三观", "许玉兰", "一乐", "李血头", "何小勇"];
+    root.innerHTML = `
+      <div class="d-top">
+        <div class="d-title">
+          <span>${NOVEL.title}</span>
+          <span class="d-badge">夜间高密台 · CH 31</span>
+        </div>
+        <span class="tabular" style="font-size:11px;color:rgba(233,228,216,0.6)">24 人物 · 4 真实阵营 · 43 去重物品</span>
+      </div>
+      <div class="d-workbench">
+        <nav class="d-rail" aria-label="人物速切">
+          <div class="d-rail-head"><span>核心人物</span><span>出场</span></div>
+          ${charList.map(n => {
+            const p = getChar(n);
+            return `<button type="button" class="d-char-btn ${stateD.person === n ? "active" : ""}" data-d-person="${n}"><span>${n}</span><span class="tabular" style="opacity:.7">${p.chapters}</span></button>`;
+          }).join("")}
+          <div class="d-rail-head" style="margin-top:8px"><span>待连线</span><span>3</span></div>
+          ${NOVEL.unlinked.map(u => `<div style="padding:3px 7px;font-size:11px;color:rgba(233,228,216,0.55)">${u.id} · 第${u.ch}章</div>`).join("")}
+        </nav>
+
+        <div class="d-center">
+          <div class="d-hud">
+            <span style="color:#cfa46f;font-weight:600">焦点网络：${c.name}（自动居中适配，不溢出）</span>
+            <span class="tabular" style="color:rgba(233,228,216,0.62)">${c.relCount} 段关联</span>
+          </div>
+          <div class="d-graph-box" style="padding:12px">
+            ${renderCenteredEgoSvg(c.name, "dark")}
+            <div style="width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px">
+              ${NOVEL.factions.slice(0, 4).map(f => `
+                <div style="padding:6px 8px;border-radius:7px;background:#201c16;border:1px solid #352e23;font-size:11px">
+                  <div style="color:#cfa46f;font-weight:600;margin-bottom:2px">${f.name}</div>
+                  <div style="color:rgba(233,228,216,0.72)">${f.members.map(m => m.name).slice(0, 4).join(" · ")}</div>
+                </div>`).join("")}
+            </div>
+          </div>
+        </div>
+
+        <aside class="d-dock" aria-label="常驻双段详查">
+          <div class="d-dock-top">
+            <h3>${c.name}</h3>
+            <span class="d-badge">${c.org}</span>
+          </div>
+          <div class="d-dock-body">
+            <div class="d-card">
+              <div class="d-card-h"><span>关系演变轨（${c.relCount}）</span><span>实时阶段</span></div>
+              ${c.relations.slice(0, 4).map(r => `
+                <div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed #363026">
+                  <button type="button" data-d-person="${r.other}" style="border:none;background:none;padding:0;color:#f3ede0;font-weight:600;cursor:pointer">${r.other}</button>
+                  <span style="color:#78b392">${r.prev ? r.prev + "→" : ""}${r.current}</span>
+                </div>`).join("")}
+            </div>
+            <div class="d-card">
+              <div class="d-card-h"><span>归并物品 (${c.itemUnique}/${c.itemRaw})</span><span>去重视图</span></div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                ${c.items.map(it => `<span class="d-item-chip">${ICON.box} ${it.name} <b class="tabular" style="color:#cfa46f">×${it.count}</b></span>`).join("")}
+              </div>
+            </div>
+            <div class="d-card">
+              <div class="d-card-h"><span>近期行迹</span><span>第${c.firstCh}-${NOVEL.chapterMax}章</span></div>
+              <div>${c.timeline.slice(0, 2).map(t => `<div><b>第${t.ch}章：</b>${t.text}</div>`).join("")}</div>
+            </div>
+          </div>
+        </aside>
+      </div>`;
+  }
+
+  function renderAllStages() {
+    renderA();
+    renderB();
+    renderC();
+    renderD();
+  }
+
+  /* 舞台事件委托 */
+  document.getElementById("stageA").addEventListener("click", (e) => {
+    const modeBtn = e.target.closest("[data-a-mode]");
+    if (modeBtn) { stateA.mode = modeBtn.dataset.aMode; renderA(); return; }
+    const catBtn = e.target.closest("[data-a-cat]");
+    if (catBtn) { stateA.catFilter = catBtn.dataset.aCat; renderA(); return; }
+    const tabBtn = e.target.closest("[data-a-tab]");
+    if (tabBtn) { stateA.tab = tabBtn.dataset.aTab; renderA(); return; }
+    const pEl = e.target.closest("[data-a-person], [data-pick-person]");
+    if (pEl) {
+      const target = pEl.dataset.aPerson || pEl.dataset.pickPerson;
+      if (NOVEL.characters[target]) { stateA.person = target; renderA(); }
+    }
+  });
+
+  document.getElementById("stageB").addEventListener("click", (e) => {
+    const vBtn = e.target.closest("[data-b-view]");
+    if (vBtn) { stateB.view = vBtn.dataset.bView; renderB(); return; }
+    const tBtn = e.target.closest("[data-b-tab]");
+    if (tBtn) { stateB.tab = tBtn.dataset.bTab; renderB(); return; }
+    const pEl = e.target.closest("[data-b-person], [data-pick-person]");
+    if (pEl) {
+      const target = pEl.dataset.bPerson || pEl.dataset.pickPerson;
+      if (NOVEL.characters[target]) { stateB.person = target; renderB(); }
+    }
+  });
+
+  document.getElementById("stageC").addEventListener("click", (e) => {
+    const vBtn = e.target.closest("[data-c-view]");
+    if (vBtn) { stateC.view = vBtn.dataset.cView; renderC(); return; }
+    const tBtn = e.target.closest("[data-c-tab]");
+    if (tBtn) { stateC.tab = tBtn.dataset.cTab; renderC(); return; }
+    const pEl = e.target.closest("[data-c-person], [data-pick-person]");
+    if (pEl) {
+      const target = pEl.dataset.cPerson || pEl.dataset.pickPerson;
+      if (NOVEL.characters[target]) { stateC.person = target; renderC(); }
+    }
+  });
+
+  document.getElementById("stageD").addEventListener("click", (e) => {
+    const pEl = e.target.closest("[data-d-person], [data-pick-person]");
+    if (pEl) {
+      const target = pEl.dataset.dPerson || pEl.dataset.pickPerson;
+      if (NOVEL.characters[target]) { stateD.person = target; renderD(); }
+    }
+  });
+
+  renderAllStages();
+
+  /* =====================================================================
+     响应式桌面舞台比例缩放（P-28 填满容器 + P-25 移动端切自然堆叠）
+     ===================================================================== */
+  function syncStageScales() {
+    const isMobile = window.matchMedia("(max-width: 760px)").matches;
+    document.querySelectorAll(".option-stage-wrap").forEach(wrap => {
+      const scaler = wrap.querySelector(".option-stage-scaler");
+      if (!scaler) return;
+      if (isMobile) {
+        scaler.style.transform = "";
+        wrap.style.height = "";
+        return;
+      }
+      const w = wrap.clientWidth;
+      const scale = Math.min(1, w / 920);
+      scaler.style.transform = `scale(${scale.toFixed(4)})`;
+      wrap.style.height = `${Math.round(580 * scale)}px`;
+    });
+  }
+  const ro = new ResizeObserver(syncStageScales);
+  document.querySelectorAll(".option-stage-wrap").forEach(w => ro.observe(w));
+  window.addEventListener("resize", syncStageScales);
+  syncStageScales();
+
+  /* =====================================================================
+     三拨盘实时同步与回传桥
+     ===================================================================== */
+  const dialKeys = ["variance", "motion", "density"];
+  function readDials() {
+    return {
+      variance: Number(document.getElementById("variance").value),
+      motion: Number(document.getElementById("motion").value),
+      density: Number(document.getElementById("density").value)
+    };
+  }
+  dialKeys.forEach(k => {
+    const inp = document.getElementById(k);
+    const out = document.getElementById(k + "Out");
+    const sync = () => {
+      out.value = inp.value;
+      out.textContent = inp.value;
+      inp.setAttribute("aria-valuenow", inp.value);
+    };
+    inp.addEventListener("input", sync);
+    sync();
+  });
+
+  const confirmDialog = document.getElementById("confirmDialog");
+  const confirmMeta = document.getElementById("confirmMeta");
+  const adjustmentsInput = document.getElementById("adjustmentsInput");
+  const statusPill = document.getElementById("bridgeStatusPill");
+  const toastBar = document.getElementById("toastBar");
+  let pendingPick = null;
+  let toastTimer = null;
+
+  /* Modern Web Guidance: closedby="any" Safari fallback (press + release outside dialog) */
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e, dlg) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    confirmDialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, confirmDialog); });
+    confirmDialog.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e, confirmDialog)) confirmDialog.close(); });
+  }
+
+  function showToast(msg) {
+    toastBar.textContent = msg;
+    toastBar.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastBar.classList.remove("show"), 4200);
+  }
+
+  function openConfirmForIndex(idx) {
+    const cards = Array.from(document.querySelectorAll(".option-card"));
+    const card = cards[idx];
+    if (!card) return;
+    cards.forEach((c, i) => c.classList.toggle("qmdp-selected", i === idx));
+    const id = card.dataset.designOption;
+    const name = card.dataset.name;
+    const d = readDials();
+    pendingPick = { id, name, label: `选 ${id}：${name}` };
+    confirmMeta.textContent = `${pendingPick.label} · 视觉冒险度 ${d.variance} / 动效强度 ${d.motion} / 信息密度 ${d.density}`;
+    confirmDialog.showModal();
+    requestAnimationFrame(() => adjustmentsInput.focus({ preventScroll: true }));
+  }
+
+  document.querySelectorAll(".qmdp-pick-button").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openConfirmForIndex(Number(btn.dataset.pickIndex));
+    }, true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (confirmDialog.open) return;
+    if (e.target.closest("input,textarea,select,[contenteditable='true']")) return;
+    const idx = ["1", "2", "3", "4"].indexOf(e.key);
+    if (idx < 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    openConfirmForIndex(idx);
+  }, true);
+
+  document.getElementById("confirmSubmitBtn").addEventListener("click", async () => {
+    if (!pendingPick) return;
+    const d = readDials();
+    const adj = adjustmentsInput.value.trim();
+    const payload = { ...pendingPick, dials: d, adjustments: adj, pageTitle: document.title, at: new Date().toISOString() };
+    const textSummary = `${payload.label}；拨盘：视觉冒险度 ${d.variance} / 动效强度 ${d.motion} / 信息密度 ${d.density}` + (adj ? `；建议：${adj}` : "");
+    confirmDialog.close("confirm");
+
+    if (location.protocol === "file:") {
+      if (navigator.clipboard) await navigator.clipboard.writeText(textSummary).catch(() => {});
+      statusPill.textContent = `已选 ${payload.id}（静态模式）`;
+      showToast(`已选择 ${payload.label} —— 当前为静态降级，已复制选择文案，请发回对话。`);
+      return;
+    }
+
+    try {
+      const res = await fetch("/api/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.ok) {
+        statusPill.textContent = `已回传 ${payload.id}`;
+        statusPill.dataset.state = "saved";
+        showToast(`已选择 ${payload.label} — 已回传`);
+      } else {
+        throw new Error("回传异常");
+      }
+    } catch {
+      if (navigator.clipboard) await navigator.clipboard.writeText(textSummary).catch(() => {});
+      showToast(`已选择 ${payload.label} — 网络回传失败，已复制文本，请粘贴到对话。`);
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,309 @@
+# LazilyNovel CI — 推 PR / push main 时跑
+#
+# 设计：
+# - 后端 / 前端 / docker 三条 job 并行，单条失败不阻断其他
+# - 用 paths-filter 实现"前端没改就跳过 frontend job"，节省 Actions 配额
+# - pytest 不依赖外部服务（DATABASE_URL=sqlite::memory:）
+# - 后端用 ruff 做静态检查（F 规则：未定义名 / 未使用 import 等）
+# - 重型依赖（sentence-transformers ~2GB）已移出 requirements.txt，CI 安装快速
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  # 必需：dorny/paths-filter 在 PR 事件下用 GitHub API 列 PR 改动文件
+  # （日志里的 `Invoking listFiles(pull_number: ...)`），需要 pull-requests: read。
+  # 缺这一行时该调用返回 403「Resource not accessible by integration」，
+  # changes job 7 秒即失败，下游 job 全部 skip —— 表现为「PR 上 CI 永远红」。
+  # push 事件不受影响（那条路径走本地 git diff，不调 API）。
+  # 2026-09-15 实测：PR 触发的 47 次 run 全部因这一行缺失而失败，0 次成功。
+  pull-requests: read
+
+# 同分支新推送自动取消仍在跑的旧 CI，省配额也加快反馈
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - 'pytest.ini'
+              - '.github/workflows/ci.yml'
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/ci.yml'
+            docker:
+              - '**/Dockerfile'
+              - '**/.dockerignore'
+              - 'docker-compose.yml'
+              - 'frontend/nginx.conf'
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install deps
+        working-directory: backend
+        run: |
+          python -m venv .venv
+          source .venv/bin/activate
+          pip install --upgrade pip
+          # 运行时 + 开发/测试工具（requirements-dev.txt 已含 -r requirements.txt，重复列出便于独立安装）
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      # 语法 + 编译错误：python -m compileall 是最快的炸弹排查
+      # （这次本来就是为了防止"中文双引号截断字符串"那种错误进 main）
+      # 2026-09-12：扫描范围补上 analysis_engine/ —— 此前只扫 app/，4.16 万行引擎的
+      # 语法错误在快速 CI 路径完全不可见。compileall 是纯语法检查，无规则集风险。
+      - name: Compile-all (catch syntax errors)
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python -m compileall -q app/ shared/ analysis_engine/
+
+      # ruff 静态检查：直接用项目 ruff.toml 的规则集（E4/E7/E9/F，当前 0 违规）。
+      # 比--select F 多覆盖 E4/E7/E9；flake8-bugbear(B) 暂未启用——现有代码有
+      # 348 处 B 违规（343 B008 FastAPI 依赖注入默认参数 + 5 B904），待代码侧治理后再放开。
+      - name: Ruff lint
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          ruff check app/ shared/
+
+      # 2026-09-12 新增：引擎侧「未定义名」门禁（只开 F821，不引入其余规则）。
+      # 为什么只开 F821：项目真实事故 a8dc832 —— 拆包时漏搬 import，导致
+      # `world_structure_store is not defined` 让世界观层级链静默失效半个月。
+      # 这类"漏搬 import"的检出能力，ruff F821 是现成的；而引擎侧当前 F821 为 0 违规，
+      # 可以直接做硬门禁。其余规则（F405×356 / F401×145 等共 530 处）待逐步治理，
+      # 不要在未治理前整体放开——那会让 CI 直接全红。
+      - name: Ruff lint (analysis_engine, undefined-name gate)
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          ruff check analysis_engine/ --select F821
+
+      # 2026-09-12 新增：漏搬 import 专项检测器（F405 的补充）。
+      # check_star_import_globals.py 是专为 a8dc832 写的，能抓 ruff F821 抓不到的
+      # `import *` 漏搬场景（脚本 docstring 有实测说明）。此前全仓零调用点
+      # （既没进 CI 也没进 pre-commit）。当前 analysis_engine/src 检出 0 问题，可做硬门禁。
+      - name: Star-import globals check (analysis_engine)
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python analysis_engine/scripts/check_star_import_globals.py analysis_engine/src
+
+      # 架构边界门禁：shared 不反向依赖、引擎不 import app（ADR-0001）、
+      # 路由不直连引擎、HTML 去标签只有 shared.plain_text 一份实现。
+      - name: Architecture boundaries
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python scripts/check_architecture.py
+
+      # 黄金样本离线基准：固定语料指标必须与 baseline.json 一致；
+      # 改规则/指标后如有预期变化，用 --update 生成新 baseline 并随代码提交。
+      - name: Golden corpus metrics
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python scripts/quality_golden.py --check
+
+      # 启动自检（静态接线完整性）——2026-09-15 转硬门禁。
+      # 抓的是"单测与静态检查都覆盖不到"的一类问题：代码存在但线没接上。
+      # 历史案例：ConsolidatorSkill 定义完整却从未 add_skill → tiers 恒空 2 个月。
+      #
+      # 2026-09-12 首次加入时为 advisory：当时报出 4 个未接线的 GeoSkill。
+      # 2026-09-15 复跑已全 PASS（ConsolidatorSkill 补接线；ReviewerSkill /
+      # SkeletonClassifier / VoteResolver 三个付费复核管线的适配器进白名单），
+      # 故按原计划移除 continue-on-error —— 告警不转阻塞，久了就会被人绕过。
+      - name: Startup self-check (wiring integrity)
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          python -c "
+          import logging, sys
+          logging.basicConfig(level=logging.INFO, format='%(levelname)-7s %(message)s')
+          from app.core.analysis_engine import ensure_analysis_engine_importable
+          ensure_analysis_engine_importable()
+          from app.core.startup_selfcheck import run_startup_selfcheck
+          sys.exit(0 if run_startup_selfcheck() else 1)
+          "
+
+      # 依赖漏洞审计。
+      # 2026-09-15 转硬门禁：此前为 advisory（continue-on-error），条件是「治理到 0」。
+      # 首跑报 63 条漏洞 / 4 个包，已全部上浮到修复版本：
+      #   cryptography 43.0.1 -> >=49.0.0    pillow 11.2.1 -> >=12.3.0
+      #   python-multipart 0.0.12 -> >=0.0.31   pytest 8.3.3 -> >=9.0.3（连带 pytest-asyncio -> >=1.1）
+      # 干净 py3.12 venv 实测：pip-audit --strict 输出 "No known vulnerabilities found"，exit=0。
+      - name: Pip-audit (dependency vulnerabilities)
+        working-directory: backend
+        run: |
+          source .venv/bin/activate
+          pip install --quiet pip-audit
+          pip-audit --strict
+
+      - name: Pytest
+        working-directory: backend
+        env:
+          APP_ENV: test
+          DATABASE_URL: 'sqlite:///:memory:'
+          SECRET_KEY: 'ci-secret-key-do-not-deploy'
+          RATE_LIMIT_ENABLED: 'false'
+        run: |
+          source .venv/bin/activate
+          pytest -ra
+
+  # PG 专属语义（DEFERRABLE 单事务重排、迁移链冒烟）：SQLite 测试覆盖不到
+  # 的路径在这里跑，防止「SQLite 全绿、生产 PG 炸了」
+  backend-pg:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg15
+        env:
+          # 库名必须以 lazilynovel_codex_audit_ 开头：向量重建类集成测试
+          # （test_embedding_model_spaces / _source_freshness / _vector_coverage）
+          # 带安全锁断言，防止误连真实库把别人的向量清掉。CI 的库是一次性的，
+          # 按同一约定命名即可满足该锁——不要去放宽断言。
+          POSTGRES_DB: lazilynovel_codex_audit_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install deps
+        working-directory: backend
+        run: |
+          python -m venv .venv
+          source .venv/bin/activate
+          pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Postgres integration tests
+        working-directory: backend
+        env:
+          APP_ENV: test
+          TEST_POSTGRES_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/lazilynovel_codex_audit_ci'
+          SECRET_KEY: 'ci-secret-key-do-not-deploy'
+        run: |
+          source .venv/bin/activate
+          pytest -m integration -q
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm install --global npm@11.21.1
+      - run: npm ci --no-audit --no-fund
+      - name: Dependency security (including verified backport regression)
+        run: npm run check:security
+
+      # 顺序：死代码可达性（纯 node，无依赖，最快）→ lint → vitest → build，失败早停
+      #
+      # 为什么需要死代码检查：tsc / eslint / vitest 三个门禁全额发现不了死代码 ——
+      # 死代码类型正确、lint 干净、测试还可能全绿（历史上 personProfileViewModel
+      # 有 3 个通过的测试，测的就是不可达代码）。只有可达性分析能抓。
+      - name: Dead code (reachability)
+        run: npm run check:dead
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Vitest
+        run: npx vitest run
+
+      - name: TypeScript build
+        run: npm run build
+
+  # docker build 不 push，仅做 sanity（确保 Dockerfile 没语法/依赖错）
+  docker:
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Validate compose syntax
+        run: |
+          printf 'APP_ENV=test\nSECRET_KEY=temporary-ci-key\nRELOAD=false\n' > .env.docker
+          docker compose config --quiet
+
+      - name: Build backend image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          load: true
+          tags: lazilynovel-ci-backend:check
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Built backend runtime with disposable Postgres
+        run: python backend/scripts/check_container_runtime.py lazilynovel-ci-backend:check
+
+      - name: Build frontend image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

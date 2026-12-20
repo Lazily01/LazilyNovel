@@ -1,0 +1,33 @@
+/* 作品体检报告弹窗 */
+.hl-modal { max-width: 820px; }
+.hl-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 0; }
+.hl-head-title { display: flex; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 16px; font-weight: 600; color: var(--c-text); }
+.hl-head-title svg { color: var(--c-text-soft); }
+.hl-head-sub { font-family: var(--font-sans); font-size: 11px; font-weight: 400; color: var(--c-text-soft); }
+.hl-close { width: 26px; height: 26px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--c-text-soft); background: none; border: none; cursor: pointer; }
+.hl-close:hover { background: var(--c-surface-soft); color: var(--c-text); }
+.hl-loading, .hl-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 40px 0; font-size: 13px; color: var(--c-text-soft); }
+.hl-summary { display: flex; gap: 10px; padding: 14px 20px 0; }
+.hl-stat { flex: 1; border-radius: 12px; border: 1px solid var(--c-border); background: var(--c-surface-soft); padding: 12px; text-align: center; }
+.hl-stat b { display: block; font-size: 22px; line-height: 1; }
+.hl-stat span { display: block; margin-top: 5px; font-size: 12px; color: var(--c-text-soft); letter-spacing: .04em; }
+.hl-stat.red b { color: var(--c-danger); }
+.hl-stat.yellow b { color: var(--c-warning); }
+.hl-stat.green b { color: var(--c-brand); }
+.hl-allgood { display: flex; align-items: center; gap: 6px; margin: 12px 20px 0; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--c-brand) 10%, transparent); color: var(--c-brand); font-size: 12px; }
+.hl-scope { margin: 8px 20px 0; font-size: 11px; line-height: 1.6; color: var(--c-text-soft); }
+.hl-body { padding: 12px 20px 20px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.hl-section { border: 1px solid var(--c-border); border-radius: 12px; overflow: hidden; }
+.hl-sec-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--c-surface-soft); border-bottom: 1px solid var(--c-border); }
+.hl-sec-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--c-text); }
+.hl-sec-title svg { color: var(--c-text-soft); }
+.hl-sec-count { font-size: 12px; color: var(--c-text-soft); background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 999px; padding: 1px 8px; }
+.hl-item { display: flex; align-items: flex-start; gap: 8px; padding: 11px 12px; font-size: 13px; line-height: 1.75; border-bottom: 1px solid var(--c-border); }
+.hl-item:last-child { border-bottom: none; }
+.hl-item-main { color: var(--c-text); min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.hl-item-label { margin-left: auto; flex: 0 0 150px; text-align: right; font-size: 12px; color: var(--c-text-soft); }
+.hl-item.red .hl-item-label { color: var(--c-danger); }
+.hl-item.yellow .hl-item-label { color: var(--c-warning); }
+.hl-item.green .hl-item-label { color: var(--c-text-soft); }
+.hl-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-top: 7px; }
+.hl-none { padding: 12px; font-size: 13px; color: var(--c-text-soft); text-align: center; }

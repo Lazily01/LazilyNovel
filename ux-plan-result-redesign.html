@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>全书规划结果屏 · 改版稿（预览待确认）</title>
+<style>
+  :root{
+    --paper:#f7f4ee; --card:#fffdf9; --sunken:#fbf8f2;
+    --ink:#292524; --ink2:#57534e; --ink3:#79716b; --ink4:#a8a29e;
+    --line:#e7e2d8; --line-soft:#f0ece2;
+    --accent:#0e9f6e; --accent-deep:#0b8a5f; --accent-soft:#e7f6ef;
+    --warn:#b45309; --warn-soft:#fdf3e3;
+    --bad:#c2410c; --bad-soft:#fdeee6;
+    --display:"Source Han Serif SC","Noto Serif SC","Songti SC","STSong",serif;
+    --body:-apple-system,"PingFang SC","Hiragino Sans GB",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--paper);color:var(--ink);font-family:var(--body);font-size:14px;line-height:1.7;padding:48px 24px 96px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1,h2{font-family:var(--display);font-weight:700;letter-spacing:.02em}
+  h1{font-size:32px;line-height:1.3}
+  h2{font-size:21px;margin:0 0 6px}
+  .kicker{font-size:12px;letter-spacing:.28em;color:var(--accent);font-weight:600;margin-bottom:10px}
+  .sub{color:var(--ink3);font-size:13px}
+  header.doc{border-bottom:2px solid var(--ink);padding-bottom:26px;margin-bottom:34px}
+  header.doc .meta{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;font-size:12px;color:var(--ink3)}
+  header.doc .meta span{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 12px}
+  header.doc .meta span.hot{border-color:#e6c9a3;color:var(--warn)}
+  section{margin-bottom:56px}
+  .lead{color:var(--ink2);max-width:880px;margin-bottom:18px;font-size:13.5px}
+  .rule{height:1px;background:var(--line);margin:52px 0 38px}
+
+  .alert{background:var(--warn-soft);border:1px solid #ecd3ab;border-radius:14px;padding:16px 20px;margin-bottom:34px}
+  .alert > b{display:block;font-family:var(--display);font-size:15px;color:var(--warn);margin-bottom:5px}
+  .alert p{font-size:13px;color:var(--ink2);line-height:1.75;max-width:92ch}
+  .alert p b{color:var(--ink);font-weight:700}
+  .alert code{font-family:var(--mono);font-size:11.5px;color:var(--ink3)}
+
+  .principles{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+  .pr{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:13px 16px}
+  .pr b{display:block;font-family:var(--display);font-size:13.5px;margin-bottom:3px}
+  .pr span{font-size:12px;color:var(--ink2);line-height:1.65}
+
+  /* ═══ 预览用的真实弹窗 ═══ */
+  .stage{background:#efebe2;border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;justify-content:center}
+  .modal{width:1080px;max-width:100%;height:664px;display:flex;flex-direction:column;
+    border-radius:18px;background:var(--card);border:1px solid var(--line);overflow:hidden;
+    box-shadow:0 26px 64px -28px rgba(41,37,36,.34)}
+  .m-head{flex:none;display:flex;align-items:center;gap:12px;padding:15px 30px;border-bottom:1px solid var(--line)}
+  .m-head .step{font-size:10.5px;letter-spacing:.22em;color:var(--ink3);font-weight:600}
+  .m-head .t{font-family:var(--display);font-size:15.5px;font-weight:700}
+  .m-x{margin-left:auto;width:30px;height:30px;border-radius:9px;cursor:pointer;display:grid;place-items:center;
+    border:1px solid var(--line);background:var(--card);color:var(--ink3);transition:all .2s}
+  .m-x:hover{color:var(--ink);border-color:#d5ccb6;transform:rotate(90deg)}
+  .m-body-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+  .m-body{flex:1;overflow-y:auto;padding:26px 30px 30px}
+  .m-body::-webkit-scrollbar{width:9px}
+  .m-body::-webkit-scrollbar-thumb{background:#e0dacd;border-radius:99px;border:2px solid var(--card)}
+  /* 底部渐隐：提示下面还有内容，避免正文被弹窗底沿硬切半行 */
+  .m-fade{position:absolute;left:0;right:0;bottom:0;height:28px;pointer-events:none;opacity:0;transition:opacity .2s;
+    background:linear-gradient(to top,var(--card) 18%,rgba(255,253,249,0))}
+  .m-body-wrap.can-scroll .m-fade{opacity:1}
+
+  /* 书目头 */
+  .masthead{padding-bottom:16px;border-bottom:2px solid var(--ink)}
+  .masthead h3{font-family:var(--display);font-size:26px;font-weight:700;letter-spacing:.01em;line-height:1.3}
+  .masthead .style{font-size:13px;color:var(--ink2);margin-top:5px;max-width:62ch}
+  .masthead .facts{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:11px;font-size:11.5px;color:var(--ink3)}
+  .masthead .facts b{color:var(--ink2);font-weight:600}
+
+  /* 分节 */
+  .sec{padding-top:20px;border-top:1px solid var(--line);margin-top:24px}
+  .sec:first-of-type{border-top:none;margin-top:22px;padding-top:0}
+  .sec-h{display:flex;align-items:baseline;gap:10px;margin-bottom:13px}
+  .sec-h .no{font-family:var(--display);font-size:12px;color:var(--ink4);letter-spacing:.1em}
+  .sec-h h4{font-family:var(--display);font-size:15.5px;font-weight:700}
+  .sec-h .cnt{margin-left:auto;font-size:11.5px;color:var(--ink3)}
+  .sec-h .tools{font-size:11.5px;color:var(--ink3);cursor:pointer;border:none;background:none;font-family:inherit}
+  .sec-h .tools:hover{color:var(--ink)}
+
+  /* ① 开篇概要：编辑式导语，无卡片无左边框 */
+  .lede{font-family:var(--display);font-size:15px;line-height:2.05;color:var(--ink);max-width:64ch}
+
+  /* ② 主角主档：label/value 两列网格 */
+  .hero{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:14px 18px 10px}
+  .hero-h{display:flex;align-items:baseline;gap:10px;padding-bottom:9px;border-bottom:1px solid var(--line-soft)}
+  .hero-h .who{font-family:var(--display);font-size:15px;font-weight:700}
+  .hero-h .role{font-size:11.5px;color:var(--ink3)}
+  .hero-h .tagline{margin-left:auto;font-size:11px;color:var(--ink4)}
+  .hero-h .tagline::before{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--ink4);margin-right:6px;vertical-align:1px}
+  .profile{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 34px;margin-top:4px}
+  .prow{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line-soft)}
+  .profile .prow:nth-last-child(-n+2){border-bottom:none}
+  .prow dt{font-size:11px;color:var(--ink3);letter-spacing:.04em;padding-top:3px}
+  .prow dd{font-size:13.5px;line-height:1.8;color:var(--ink2)}
+
+  /* ② 附注块：紧凑多列，不是五张等高卡 */
+  .notes{display:grid;grid-template-columns:repeat(auto-fill,minmax(288px,1fr));gap:20px 30px;margin-top:22px}
+  .note .k{font-size:11px;color:var(--ink3);letter-spacing:.1em;margin-bottom:7px;padding-bottom:6px;border-bottom:1px solid var(--line-soft)}
+  .note ul{list-style:none;display:flex;flex-direction:column;gap:6px}
+  .note li{font-size:13px;line-height:1.75;color:var(--ink2);padding-left:13px;position:relative}
+  .note li::before{content:'';position:absolute;left:1px;top:9px;width:4px;height:4px;border-radius:50%;background:#d8d1c2}
+  .note li b{color:var(--ink);font-weight:600}
+  .note li .who{color:var(--ink);font-weight:600}
+
+  /* ③ 卷章大纲：整宽双列，不裁切 */
+  .vols{display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:14px;align-items:start}
+  .vol{border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden}
+  .vol.open{border-color:#d5ccb6}
+  .vol-h{display:flex;align-items:center;gap:9px;width:100%;padding:12px 16px;background:none;border:none;
+    font:inherit;text-align:left;cursor:pointer;transition:background .18s}
+  .vol-h:hover{background:var(--sunken)}
+  .vol-h .caret{color:var(--ink4);flex:none;transition:transform .2s}
+  .vol.open .vol-h .caret{transform:rotate(180deg)}
+  .vol-h .vn{font-family:var(--display);font-size:14px;font-weight:700}
+  .vol-h .vc{margin-left:auto;font-size:11.5px;color:var(--ink3)}
+  .vol ol{list-style:none;display:none;border-top:1px solid var(--line);padding:13px 16px 15px;flex-direction:column;gap:11px}
+  .vol.open ol{display:flex}
+  .vol li{display:grid;grid-template-columns:19px minmax(0,1fr);gap:9px}
+  .vol .cn{font-family:var(--display);font-size:11.5px;color:var(--ink4);padding-top:2px}
+  .vol .ct{font-size:13px;line-height:1.6}
+  .vol .ct b{display:block;font-weight:600;color:var(--ink)}
+  .vol .ct span{color:var(--ink3);font-size:12.5px}
+
+  /* 底部调整区（来自上一份改版稿 B 屏，可选） */
+  .tweak{display:flex;align-items:center;gap:12px;margin-top:28px;padding-top:20px;border-top:1px solid var(--line)}
+  .tweak .lab{font-size:11.5px;color:var(--ink3);white-space:nowrap}
+  .tweak input{flex:1;min-width:0;border:1px solid var(--line);background:var(--card);border-radius:9px;
+    padding:9px 13px;font-size:13px;font-family:inherit;color:var(--ink);outline:none}
+  .tweak input::placeholder{color:var(--ink4)}
+  .tweak input:focus{border-color:var(--accent)}
+  .tweak .ghost{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:9px 16px;
+    font-size:13px;font-family:inherit;color:var(--ink2);cursor:pointer;white-space:nowrap}
+  .tweak .ghost:hover{border-color:#d5ccb6;color:var(--ink)}
+  .tweak .cost{font-size:11px;color:var(--warn);white-space:nowrap}
+
+  /* footer：状态在左，按钮在右；状态在按钮同行 */
+  .m-foot{flex:none;display:flex;align-items:center;gap:18px;padding:13px 30px;border-top:1px solid var(--line);background:var(--card)}
+  .stat{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink2);flex:1;min-width:0}
+  .stat .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .stat .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+  .stat .dot.wait{background:var(--ink4)}
+  .btn{display:inline-flex;align-items:center;gap:8px;border:none;cursor:pointer;flex:none;
+    background:linear-gradient(150deg,var(--accent),var(--accent-deep));color:#fff;
+    font-family:inherit;font-size:13.5px;font-weight:600;padding:11px 22px;border-radius:10px;
+    box-shadow:0 7px 18px -9px rgba(11,138,95,.6);transition:transform .2s,box-shadow .2s}
+  .btn:hover{transform:translateY(-1px);box-shadow:0 11px 22px -9px rgba(11,138,95,.62)}
+  .btn:disabled{background:#e9e4d9;color:var(--ink3);box-shadow:none;cursor:default;transform:none}
+  .spin{width:13px;height:13px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:sp .9s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* 三态小样 */
+  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+  .shot{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .shot-h{padding:11px 15px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .shot-h b{font-family:var(--display);font-size:13.5px}
+  .shot-h .badge{font-size:10.5px;font-weight:700;border-radius:4px;padding:2px 8px;color:#fff;background:var(--warn)}
+  .shot-h .badge.ok{background:var(--accent)}
+  .shot .ui{padding:16px 15px;background:var(--sunken)}
+  .mini-foot{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+  .mini-foot .stat{font-size:11px}
+  .mini-btn{display:inline-flex;align-items:center;gap:7px;border:none;flex:none;background:linear-gradient(150deg,var(--accent),var(--accent-deep));
+    color:#fff;font-family:inherit;font-size:12px;font-weight:600;padding:8px 15px;border-radius:8px}
+  .mini-btn.off{background:#e9e4d9;color:var(--ink3)}
+  .ann{border-top:1px solid var(--line);padding:11px 15px 13px;background:var(--card)}
+  .ann li{list-style:none;font-size:11.8px;color:var(--ink2);padding-left:44px;position:relative;margin-bottom:5px;line-height:1.65}
+  .ann li:last-child{margin-bottom:0}
+  .ann li b{color:var(--ink)}
+  .mk{position:absolute;left:0;top:1px;font-size:9.5px;font-weight:700;border-radius:3px;padding:1px 5px;color:#fff;letter-spacing:.05em}
+  .mk.p0{background:var(--bad)} .mk.p1{background:var(--warn)} .mk.good{background:var(--accent)}
+
+  table{width:100%;border-collapse:collapse;background:var(--card);font-size:13px}
+  th{font-family:var(--display);text-align:left;font-size:13px;padding:10px 14px;border-bottom:2px solid var(--ink);white-space:nowrap}
+  td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--ink2);line-height:1.65}
+  td:first-child{color:var(--ink3);white-space:nowrap}
+  td code{font-family:var(--mono);font-size:11px;color:var(--ink3);word-break:break-all}
+  .size{font-size:10.5px;font-weight:700;border-radius:3px;padding:1px 6px;color:#fff;white-space:nowrap}
+  .size.s{background:var(--accent)} .size.m{background:var(--warn)}
+  .qcard{background:#eef4ff;border:1px solid #c9d8f5;border-radius:12px;padding:15px 19px;font-size:13px;color:#1e3a8a;margin-bottom:12px;line-height:1.7}
+  .qcard b{display:block;margin-bottom:3px;font-family:var(--display)}
+  .qcard .mine{display:block;margin-top:6px;color:#274a8f}
+  footer{margin-top:64px;padding-top:18px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink3);line-height:1.8}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc">
+  <div class="kicker">LAZILYNOVEL · PLAN RESULT REDESIGN</div>
+  <h1>全书规划结果屏 · 改版稿</h1>
+  <p class="sub">对象：一句话建书向导的「全书规划」结果弹窗（<code style="font-family:var(--mono);font-size:11.5px">PlanResultView</code> + <code style="font-family:var(--mono);font-size:11.5px">GenWizardModal</code> 结果视图）· 确认后才动真实代码</p>
+  <div class="meta">
+    <span>2026-09-17</span>
+    <span>依据：截图病理解剖 7 条 + 底部状态条/CTA 链路诊断 + 建书结果追查</span>
+    <span class="hot">预览稿 · 待你确认</span>
+  </div>
+</header>
+
+<div class="alert">
+  <b>先说结论：你点的那一下其实成功了，书已经建好躺在你的书架里。</b>
+  <p>数据库里 <code>stories</code> 最新一条是 <b>id 97《焚书年代的抄书人》</b>，创建时间 2026-09-16 17:47，3 卷大纲、3 份创作材料、第 1 章正文都已写入；而后端日志里<b>没有任何加载这本书的请求</b>（<code>stories/97</code> 出现 0 次），说明前端从头到尾没带你进过它，所以你才觉得「没什么变化」。这不是你操作错了，是这一屏和它背后的链路一起把人骗了——原因见第三节第 8 条。</p>
+</div>
+
+<section>
+  <div class="principles">
+    <div class="pr"><b>先读什么，一眼看清</b><span>纵向三段（概要 → 人物 → 大纲）代替左右两栏对撞，不再让左栏长到三屏、右栏空半屏</span></div>
+    <div class="pr"><b>靠留白和字号分层</b><span>正文块不用边框堆叠：导语靠衬线加大号，主档靠 label 对齐，附注靠小节线</span></div>
+    <div class="pr"><b>一个强调色</b><span>绿色只出现在主按钮和「已就绪」圆点；序号、卷头、选中态全部退回墨色与纸色</span></div>
+    <div class="pr"><b>先看一眼就要能看到底</b><span>卷内章节不裁切、不横向滚动；预生成材料标清「不阻塞」，按钮点了立刻有反馈</span></div>
+  </div>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══ 改版稿 ═══ -->
+<section id="modal">
+  <h2>一 · 改版稿（可交互：滚轮看全文、点卷头折叠）</h2>
+  <p class="lead">下面是按真实代码尺寸（1080px 弹窗、92vh 内容区）画的，用你截图里那本书的真实内容填充。试着滚动、点开第二卷——这就是改完之后你实际会看到的样子。</p>
+
+  <div class="stage">
+    <div class="modal">
+      <div class="m-head">
+        <span class="step">全书规划</span>
+        <span class="t">焚书年代的抄书人</span>
+        <button class="m-x" aria-label="关闭">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="m-body-wrap">
+      <div class="m-body">
+        <!-- 书目头 -->
+        <div class="masthead">
+          <h3>焚书年代的抄书人</h3>
+          <p class="style">都市轻幻想热血群像，短句快节奏，单章一钩，情绪反馈与打脸直给。</p>
+          <div class="facts">
+            <span>长篇 · 都市</span>
+            <span>共 <b>4 卷 36 章</b></span>
+            <span>每章 <b>2200 字</b></span>
+            <span>读者 <b>全频</b></span>
+            <span>视角 <b>第三人称限知</b></span>
+          </div>
+        </div>
+
+        <!-- ① 开篇概要 -->
+        <div class="sec">
+          <div class="sec-h">
+            <span class="no">①</span>
+            <h4>开篇概要</h4>
+          </div>
+          <p class="lede">江拾，26 岁，守着爷爷留下的「拾光书局」——全城最后一家纸质书店。文枢集团强推云阅终端，纸质书限期焚毁，拆迁通告已贴上门。深夜清仓，爷爷留下的青铜镇纸发烫，江拾抄完一页禁书，指间竟浮起作者的记忆——代价是他忘掉了爷爷的葬礼。他咬牙决定：焚书令生效前，把该留下的字，一字一字抄下来。</p>
+        </div>
+
+        <!-- ② 人物与设定 -->
+        <div class="sec">
+          <div class="sec-h">
+            <span class="no">②</span>
+            <h4>人物与设定</h4>
+            <span class="cnt">全书地基 · 主角 1 · 配角 3 · 规则 4</span>
+          </div>
+
+          <!-- 主角主档：整宽，字段两列对齐 -->
+          <div class="hero">
+            <div class="hero-h">
+              <span class="who">主角 · 江拾</span>
+              <span class="role">书店守墓人 → 城市记忆守护者</span>
+              <span class="tagline">全文最该记住的人</span>
+            </div>
+            <dl class="profile">
+              <div class="prow"><dt>性格</dt><dd>嘴硬心软，认死理，寡言慢热；致命弱点是习惯独自扛事，宁可烧自己也不肯开口求人。</dd></div>
+              <div class="prow"><dt>核心恐惧</dt><dd>怕遗忘——尤其怕再也记不清爷爷的脸。</dd></div>
+              <div class="prow"><dt>动机</dt><dd>守住爷爷留下的书店和书里的字，不让一代人的记忆被塞进碎纸机。</dd></div>
+              <div class="prow"><dt>内心渴望</dt><dd>想被人相信一次，而不是总被当成碍事的人。</dd></div>
+              <div class="prow"><dt>开篇处境</dt><dd>26 岁，书店负债，拆迁通牒贴门，云阅终端盯上全城读者。</dd></div>
+              <div class="prow"><dt>行为驱动</dt><dd>越是要求人的事越自己扛，靠抄写把失控的日子一格一格摁回纸面。</dd></div>
+              <div class="prow"><dt>成长弧线</dt><dd>从独自守店的「守墓人」，成长为带一群抄书人点灯的城市记忆守护者。</dd></div>
+              <div class="prow"><dt>说话节奏</dt><dd>短句，先呛后软；真动情时会停下来数呼吸。</dd></div>
+              <div class="prow"><dt>小动作</dt><dd>摸镇纸的边缘；数书页的页码。</dd></div>
+              <div class="prow"><dt>感知清单</dt><dd>铜墨气味、纸灰的涩、旧纸的甜味、发烫的镇纸、翻页时的脆响。</dd></div>
+            </dl>
+          </div>
+
+          <!-- 附注块 -->
+          <div class="notes">
+            <div class="note">
+              <div class="k">核心冲突</div>
+              <ul><li>文枢集团要把全城的记忆搬进云端、焚毁纸质书；江拾靠「抄一页得一段记忆、也忘掉自己一段」的代价硬扛。</li></ul>
+            </div>
+            <div class="note">
+              <div class="k">世界观规则</div>
+              <ul>
+                <li>抄写禁书会继承作者记忆，代价是遗忘自己一段亲身经历，且不可逆。</li>
+                <li>只有手写才生效，影印与扫描无效。</li>
+                <li>已焚毁的书无法再抄，记忆随纸灰永久消失。</li>
+                <li>云阅终端记录阅读偏好，记忆可被替换。</li>
+              </ul>
+            </div>
+            <div class="note">
+              <div class="k">关键配角</div>
+              <ul>
+                <li><span class="who">周伯</span>（老邻居）· 第一位求助的常客，用一张药方把江拾拖进第一桩委托。</li>
+                <li><span class="who">顾昀</span>（文枢总监）· 大反派，软刀子做派，先谈收购再谈封条。</li>
+                <li><span class="who">阿禾</span>（抄书会）· 第一个敢跟着抄的人，把抄写变成公开行动。</li>
+              </ul>
+            </div>
+            <div class="note">
+              <div class="k">情绪代理人</div>
+              <ul>
+                <li><span class="who">周伯</span>· 长者式心疼：每次出现都往江拾手里塞东西，替读者说出「这孩子太苦」。</li>
+                <li><span class="who">顾昀</span>· 体面式轻蔑：「你不必守着一堆纸，纸本来就是要烧的。」</li>
+              </ul>
+            </div>
+            <div class="note">
+              <div class="k">伏笔计划</div>
+              <ul>
+                <li>「无字书」第 3 章埋 → 第 6 章收：抄书会的母本其实是本空册子，规则由抄写者共同写下。</li>
+                <li>「名单上的钢笔」第 2 章埋 → 第 5 章收：审核员落下的钢笔是文枢内部举报者的暗号。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- ③ 卷章大纲 -->
+        <div class="sec">
+          <div class="sec-h">
+            <span class="no">③</span>
+            <h4>卷章大纲</h4>
+            <span class="cnt">第一卷默认展开</span>
+            <button class="tools" id="toggleAll">全部展开</button>
+          </div>
+          <div class="vols" id="vols">
+            <div class="vol open">
+              <button class="vol-h">
+                <svg class="caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                <span class="vn">第一卷 最后一家书店</span>
+                <span class="vc">6 章</span>
+              </button>
+              <ol>
+                <li><span class="cn">1</span><span class="ct"><b>拆迁令与发烫的镇纸</b><span>黄金开局：正面冲突直给，章末双钩</span></span></li>
+                <li><span class="cn">2</span><span class="ct"><b>第一页的代价</b><span>机制落地：金手指规则与代价确立</span></span></li>
+                <li><span class="cn">3</span><span class="ct"><b>周伯的药方</b><span>情感钩：第一位求助的常客进场</span></span></li>
+                <li><span class="cn">4</span><span class="ct"><b>审核员上门</b><span>新变量：监管目光落到书店</span></span></li>
+                <li><span class="cn">5</span><span class="ct"><b>纸灰落门前</b><span>首次正面对抗：压力升级</span></span></li>
+                <li><span class="cn">6</span><span class="ct"><b>无字书与抄书会</b><span>卷末高潮：组织成立 + 母本悬念</span></span></li>
+              </ol>
+            </div>
+            <div class="vol">
+              <button class="vol-h">
+                <svg class="caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                <span class="vn">第二卷 抄书人</span>
+                <span class="vc">6 章</span>
+              </button>
+              <ol>
+                <li><span class="cn">1</span><span class="ct"><b>一条视频烧全城</b><span>铺垫：舆论引爆</span></span></li>
+                <li><span class="cn">2</span><span class="ct"><b>总监亲临</b><span>大反派登场：软刀子前奏</span></span></li>
+                <li><span class="cn">3</span><span class="ct"><b>名单上的钢笔</b><span>升级：名单扩容，暗号浮现</span></span></li>
+                <li><span class="cn">4</span><span class="ct"><b>地下有灯</b><span>铺垫：暗线线索浮现</span></span></li>
+                <li><span class="cn">5</span><span class="ct"><b>记忆清理令</b><span>中期转折：抗争转守为攻</span></span></li>
+                <li><span class="cn">6</span><span class="ct"><b>封条贴上玻璃门</b><span>卷末高潮：查封与反查封</span></span></li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <!-- 调整区 -->
+        <div class="tweak">
+          <span class="lab">想调整再摇一次？</span>
+          <input placeholder="比如：女主戏份再重一点 / 前三章直接进主线…">
+          <span class="cost">消耗一次生成</span>
+          <button class="ghost">带着调整重新生成</button>
+        </div>
+      </div>
+        <div class="m-fade"></div>
+      </div>
+
+      <!-- footer：状态与按钮同行 -->
+      <div class="m-foot">
+        <span class="stat">
+          <span class="dot"></span>
+          <span class="txt">创作材料已就绪（角色DNA · 情绪节拍表），将随本次创建一起写入</span>
+        </span>
+        <button class="btn" id="cta">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
+          <span id="ctaText">没问题，开始写正文</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <p class="lead" style="margin-top:14px;font-size:12.5px">试试点主按钮——它会立刻变成「正在创建作品…」，不再点了没反应（改版稿里的状态和按钮是同一行的，不再有独立贴在底边上的那条材料提示）。</p>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══ 底部三态 ═══ -->
+<section id="states">
+  <h2>二 · 底部那两条：为什么你会觉得「要先等它」</h2>
+  <p class="lead">材料预生成状态条原本挂在 footer <b>外面</b>（<code style="font-family:var(--mono);font-size:11.5px">GenWizardModal.tsx:968</code>），既吃不到 footer 的内边距（所以它比按钮更宽、压在弹窗圆角上），又落在按钮<b>下方</b>——读起来就像「必须先等这个跑完才能点上面那个」。实际上按钮从来都是可点的，这个位置把「后台预生成」说成了「前置条件」。三种状态改成与按钮同行：</p>
+
+  <div class="shots">
+    <div class="shot">
+      <div class="shot-h"><b>材料还在后台生成</b><span class="badge">改版</span></div>
+      <div class="ui">
+        <div class="mini-foot">
+          <span class="stat"><span class="spin" style="border-color:#ddd7c9;border-top-color:var(--ink3)"></span><span class="txt">正在后台预生成创作材料（角色DNA · 情绪节拍表）——可以现在就开始，不必等</span></span>
+          <span class="mini-btn">开始写正文</span>
+        </div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk p1">P1</span><b>说清「不阻塞」</b>：文案里直接给出「可以现在就开始」，把预生成从门槛降回便利。</li>
+        <li><span class="mk p1">P1</span><b>补真实进展</b>：后端只在每篇文档写完后推一次 progress，且 <code>done</code> 恒为 1、无累计——中间几十秒毫无变化。改为显示「已完成 1/2 · 角色DNA」这类可核对的状态。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-h"><b>材料已就绪</b><span class="badge ok">改版</span></div>
+      <div class="ui">
+        <div class="mini-foot">
+          <span class="stat"><span class="dot"></span><span class="txt">创作材料已就绪，将随本次创建一起写入</span></span>
+          <span class="mini-btn">开始写正文</span>
+        </div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk good">好</span><b>只说结果，不说过程</b>：就绪态不需要用户做任何事，一行小字即可，不再占一整条横幅。</li>
+      </ul>
+    </div>
+
+    <div class="shot">
+      <div class="shot-h"><b>点下去之后的等待</b><span class="badge">改版</span></div>
+      <div class="ui">
+        <div class="mini-foot">
+          <span class="stat"><span class="spin" style="border-color:#ddd7c9;border-top-color:var(--ink3)"></span><span class="txt">正在创建作品，并补齐创作材料…</span></span>
+          <span class="mini-btn off">正在创建作品…</span>
+        </div>
+      </div>
+      <ul class="ann">
+        <li><span class="mk p0">P0</span><b>这就是你遇到的「点了没变化」</b>：现在点下去弹窗立刻消失（<code>App.tsx:211</code>），只剩一个 toast，而材料未就绪时后端要<b>同步</b>生成（token 上限还从 4000 涨到最高 131k），能在首页干等几十秒到几分钟。</li>
+        <li><span class="mk p1">P1</span><b>按钮自己承载等待</b>：禁用 + 文案变成进度陈述，等待有归属，不再只有一个飘走的 toast。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══ 对照表 ═══ -->
+<section id="table">
+  <h2>三 · 改了哪 8 处，各治什么病</h2>
+  <table>
+    <thead>
+      <tr><th>病</th><th>现在长这样</th><th>改成</th><th>规模</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1</td><td>两栏等宽（<code>1fr 1fr</code>），左栏六张卡竖排堆成长龙、要滚三屏，右栏两个卷卡空半屏</td><td>纵向三段（概要 → 人物 → 大纲）；人物段内「主角主档整宽 + 附注三列」</td><td><span class="size m">M</span></td></tr>
+      <tr><td>2</td><td>卡片底色 <code>--c-surface</code> 与弹窗底完全同色，只靠 1px 浅边区分，暖光下看不见块面</td><td>卡片用纸色差 + 明确描边；小节之间改用「标签 + 细线」分隔，不靠堆卡</td><td><span class="size s">S</span></td></tr>
+      <tr><td>3</td><td><code>.hwz-premise</code> / <code>.hwz-sec</code> 各被定义两遍，后者覆盖前者；概要块成了「圆角 + 左侧彩边」的模板形状</td><td>删掉重复定义；概要改编辑式导语（衬线加大号 + 留白），不做彩边卡片</td><td><span class="size s">S</span></td></tr>
+      <tr><td>4</td><td>绿（CTA/卷头/卡题）＋琥珀（序号/文风）＋奶茶棕（草稿条）三种强调色无分工</td><td>绿只留主按钮 + 就绪圆点；序号、卷头、选中态退回墨色纸色；琥珀只承担「消耗一次生成」的成本提醒</td><td><span class="size s">S</span></td></tr>
+      <tr><td>5</td><td>书名出现两次，第二次居中 + 「文风」也居中，跟下面的左对齐正文不同轴</td><td>头部保留一行；正文里书目头左对齐，文风紧随书名，再补卷/章/字数事实行</td><td><span class="size s">S</span></td></tr>
+      <tr><td>6</td><td>卷卡 <code>max-height:340px</code> + <code>overflow:hidden</code> 硬切章节（看不到也滚不到）；书架横向滚动无提示，第二卷被切掉一块</td><td>卷卡不设高度上限、整卷展开；改双列纵向瀑布，不再横向滚动</td><td><span class="size s">S</span></td></tr>
+      <tr><td>7</td><td>材料状态条在按钮下方且不吃内边距；点 CTA 后弹窗立即消失，无进度</td><td>状态与按钮同行、靠左；CTA 点击后自身进入「正在创建作品…」禁用态</td><td><span class="size s">S</span></td></tr>
+      <tr><td>8</td><td><b>你这次踩到的这条：</b>点完之后后端其实<b>已经建书成功</b>（story 97 在库里），前端却可能停在首页甚至提示「创建失败，请重试」——<code>App.tsx:261</code> 的 <code>catch</code> 是空的，真实错误被吞掉；用户一重试就会再建一本重复的书</td><td>部分成功要如实报告：拿到 <code>story_id</code> 就先给「《书名》已创建 · 进入写作页」的入口，失败也说得清是「书建好了但没跳转」还是「真失败」；<code>catch</code> 记录真实错误；重试前先确认这本书是否已存在</td><td><span class="size s">S</span></td></tr>
+    </tbody>
+  </table>
+  <p class="lead" style="margin-top:14px;font-size:12.5px">第 1 条是版面结构（改 <code style="font-family:var(--mono);font-size:11.5px">PlanResultView.tsx</code> 的 DOM 结构），第 8 条在建书回调 <code style="font-family:var(--mono);font-size:11.5px">App.tsx</code> 里，其余六条基本在 <code style="font-family:var(--mono);font-size:11.5px">home-v2.css</code> 的 <code style="font-family:var(--mono);font-size:11.5px">hwz-*</code> 段和 <code style="font-family:var(--mono);font-size:11.5px">GenWizardModal</code> 的 footer 里。八条全部是前端改动，后端不用动。</p>
+</section>
+
+<div class="rule"></div>
+
+<!-- ═══ 待确认 ═══ -->
+<section id="ask">
+  <h2>四 · 三个要你拍板的地方</h2>
+  <div class="qcard">
+    <b>① 卷章大纲默认展开到哪一步？</b>
+    本稿按「第一卷展开、其余卷收起」画。36 章全展开约 1600px，一进屏幕就被大纲淹没；全收起又违背「拍板必须知情」。
+    <span class="mine">我的主张：第一卷展开 + 右上角「全部展开」按钮。若你更想一进来就看到全部，改一行默认值即可。</span>
+  </div>
+  <div class="qcard">
+    <b>② 主按钮的绿色要不要换掉？</b>
+    现在按钮是 emerald 渐变 + 绿色投影。绿色是全局品牌色（<code>--c-brand</code>），换它等于动整个产品；本稿的做法是保留绿、但让它成为这屏唯一的绿。
+    <span class="mine">我的主张：先按「保留绿、只留两处」做。真想换纸墨色系（奶茶棕）的话，那是全站一次单独的品牌决策，不该塞在这次改版里。</span>
+  </div>
+  <div class="qcard">
+    <b>③ 「带着调整重新生成」要不要一起做？</b>
+    代码里 <code>onAdjust</code> 已经写好，但小说路径没有挂 UI（短剧路径有）。上一份《建书流程目标态改版稿》的 B 屏也提过这一条，还没施工。
+    <span class="mine">我的主张：这次一起做，因为它就在 footer 隔壁，单独做一次又要动同一个组件。你不想扩大范围的话砍掉即可。</span>
+  </div>
+</section>
+
+<footer>
+  全书规划结果屏改版稿 · 预览确认后才动真实代码 · 2026-09-17<br>
+  预览数据取自截图样本（《焚书年代的抄书人》），截图中被裁掉的部分按原文风补齐，仅用于版面演示，不是真实生成结果。
+</footer>
+
+</div>
+
+<script>
+  // 底部渐隐：仅当还有没滚出来的内容时显示
+  var bodyEl = document.querySelector('.m-body');
+  var wrapEl = document.querySelector('.m-body-wrap');
+  function syncFade() {
+    wrapEl.classList.toggle('can-scroll', bodyEl.scrollHeight - bodyEl.clientHeight - bodyEl.scrollTop > 4);
+  }
+  bodyEl.addEventListener('scroll', syncFade);
+  window.addEventListener('resize', syncFade);
+  syncFade();
+
+  document.querySelectorAll('.vol-h').forEach(function (h) {
+    h.addEventListener('click', function () {
+      h.parentElement.classList.toggle('open');
+    });
+  });
+
+  var all = document.getElementById('toggleAll');
+  all.addEventListener('click', function () {
+    var vols = document.querySelectorAll('.vol');
+    var expand = all.textContent === '全部展开';
+    vols.forEach(function (v) { v.classList.toggle('open', expand); });
+    all.textContent = expand ? '全部收起' : '全部展开';
+  });
+
+  // 截图模式：?full=1 时展开弹窗内滚动区，供出图核对用（正常预览不受影响）
+  var only = (location.search.match(/only=([a-z]+)/) || [])[1];
+  if (only) {
+    document.querySelectorAll('header.doc, section, .rule, .alert').forEach(function (el) { el.style.display = 'none'; });
+    var target = document.getElementById(only);
+    if (target) target.style.display = '';
+  }
+  if (location.search.indexOf('full=1') >= 0) {
+    document.querySelector('.modal').style.height = 'auto';
+    document.querySelector('.m-body').style.overflow = 'visible';
+    document.querySelectorAll('.vol').forEach(function (v) { v.classList.add('open'); });
+  }
+
+  var cta = document.getElementById('cta');
+  var ctaText = document.getElementById('ctaText');
+  cta.addEventListener('click', function () {
+    if (cta.disabled) { cta.disabled = false; ctaText.textContent = '没问题，开始写正文'; return; }
+    cta.disabled = true;
+    ctaText.textContent = '正在创建作品…';
+  });
+</script>
+</body>
+</html>

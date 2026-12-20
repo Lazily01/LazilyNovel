@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>历史建书 v2 · 控制台 + 市场tab</title>
+<style>
+:root{
+  --bg:#f6f3ec; --surface:#fffdf8; --border:#e6e0d2; --border-strong:#d8d0bd;
+  --text:#35312a; --text-soft:#6b655a; --mute:#a39c8d;
+  --brand:#0a7a4d; --brand-hover:#065f3c; --brand-faint:#e6f5ee;
+  --amber:#b45309; --amber-faint:#fbf3e3;
+  --font:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --font-display:Georgia,"Songti SC",serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);font-family:var(--font);color:var(--text);padding:30px 20px 60px;-webkit-font-smoothing:antialiased}
+.page-head{max-width:1100px;margin:0 auto 20px}
+.page-head h1{font-family:var(--font-display);font-size:22px;font-weight:900}
+.page-head p{color:var(--text-soft);font-size:13px;margin-top:6px;line-height:1.7}
+.tagline{display:inline-block;background:var(--brand-faint);color:var(--brand);font-size:11px;font-weight:700;padding:3px 10px;border-radius:6px;margin-bottom:12px;letter-spacing:.06em}
+.wrap{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:26px}
+section{background:rgba(255,253,248,.75);border:1px solid var(--border);border-radius:16px;padding:18px 20px 22px}
+section>h2{font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;margin-bottom:4px}
+section>h2 .no{color:var(--amber);font-family:var(--font-display)}
+section>.desc{font-size:12px;color:var(--text-soft);margin-bottom:14px;line-height:1.7}
+.sim{background:#fffdf8;border:1px solid var(--border);border-radius:12px;overflow:hidden;position:relative}
+.win-top{display:flex;align-items:center;gap:6px;background:#efe9dc;padding:7px 12px;border-bottom:1px solid var(--border)}
+.win-top i{width:9px;height:9px;border-radius:50%;display:block}
+.win-top i:nth-child(1){background:#e0a8a0}.win-top i:nth-child(2){background:#e4c88f}.win-top i:nth-child(3){background:#a8c9a8}
+.win-top .url{margin-left:8px;font-size:10px;color:var(--mute);background:#fffdf8;border-radius:5px;padding:2px 10px}
+/* chips 双类切换 */
+.chips{display:flex;gap:8px;margin-bottom:12px}
+.chip{font-size:12px;font-weight:700;padding:6px 14px;border-radius:999px;border:1px solid var(--border);color:var(--text-soft);cursor:pointer;background:#fffdf8}
+.chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+/* 历史条目 */
+.history-row{border:1px solid var(--border);border-radius:10px;padding:11px 13px;display:flex;align-items:center;gap:10px;background:var(--surface)}
+.history-row+.history-row{margin-top:8px}
+.htag{font-size:10px;font-weight:700;padding:2px 8px;border-radius:5px;white-space:nowrap}
+.htag.market{background:var(--amber-faint);color:var(--amber)}
+.htag.wizard{background:var(--brand-faint);color:var(--brand)}
+.h-title{font-size:12.5px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h-status{font-size:10.5px;color:var(--mute);white-space:nowrap}
+.h-status.done{color:var(--brand-hover);font-weight:600}
+.h-go{font-size:11px;font-weight:700;color:var(--brand);background:var(--brand-faint);border-radius:6px;padding:4px 10px;white-space:nowrap;border:none;cursor:pointer}
+.h-go.disabled{color:var(--mute);background:#f1ece1}
+/* 托盘 */
+.tray{position:relative;border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:14px;display:flex;flex-direction:column;gap:10px}
+.tray .t{font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--mute)}
+.tray-item{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--text-soft)}
+.tray-item .dot{width:8px;height:8px;border-radius:50%;background:var(--brand);flex-shrink:0}
+.tray-item .done-dot{width:14px;height:14px;border-radius:50%;background:var(--brand-faint);color:var(--brand);display:grid;place-items:center;font-size:9px;flex-shrink:0}
+.divider{height:1px;background:var(--border);margin:10px 0}
+.reco{font-size:11.5px;color:var(--amber);font-weight:700;margin-top:10px}
+/* 市场 tab */
+.mk-tabs{display:flex;gap:4px;padding:10px 16px 0;border-bottom:1px solid var(--border)}
+.mk-tab{padding:8px 16px;font-size:12.5px;font-weight:700;color:var(--mute);border-radius:8px 8px 0 0;cursor:pointer}
+.mk-tab.on{color:var(--brand);background:var(--surface);border:1px solid var(--border);border-bottom-color:var(--surface)}
+.mk-body{padding:14px 16px}
+.mk-filterrow{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.mk-chip{font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--border);color:var(--text-soft)}
+.mk-chip.on{color:var(--brand);border-color:var(--brand);background:var(--brand-faint)}
+.link{font-size:11px;color:var(--brand);font-weight:700;margin-left:auto}
+</style>
+</head>
+<body>
+  <div class="page-head">
+    <span class="tagline">预览稿 v2 · 按你的位置</span>
+    <h1>「历史建书」：控制台入口 + 市场tab</h1>
+    <p>一张图看两处：①首页控制台区块(一句话/扫榜两类 chips 切换)②市场页顶部 tab(当前/历史)。这两个是同一份「创作快照」数据的两个入口。</p>
+  </div>
+  <div class="wrap">
+
+    <!-- 控制台 -->
+    <section>
+      <h2><span class="no">①</span> 首页控制台 · 任务托盘升级为「进行中 + 历史建书」</h2>
+      <div class="desc">红框位置(现在只放"记忆已同步"完成记录)升级为小块:<b>上半=进行中任务,下半=历史建书</b>(最近3份,一句话/扫榜 chips 切换,「查看全部」进完整列表)。</div>
+      <div class="sim">
+        <div class="win-top"><i></i><i></i><i></i><span class="url">localhost:5173/ → 懒人写作 · 工作台</span></div>
+        <div style="padding:16px">
+          <div class="tray">
+            <span class="t">进行中 · 任务</span>
+            <div class="tray-item"><span class="dot"></span>《时间裂缝》记忆同步中 · 已同步 3/5 章</div>
+            <div class="tray-item"><span class="done-dot">✓</span>《长生医武诀》记忆已同步 · 完成 · 128 小时前</div>
+            <div class="divider"></div>
+            <span class="t">历史建书</span>
+            <div class="chips" style="margin-bottom:10px">
+              <span class="chip on">全部</span><span class="chip">市场扫榜</span><span class="chip">一句话</span>
+            </div>
+            <div class="history-row">
+              <span class="htag market">扫榜</span><span class="h-title">《记忆许愿者》</span>
+              <span class="h-status">候选就绪 · 2 天前</span><span class="h-go">回到候选 →</span>
+            </div>
+            <div class="history-row">
+              <span class="htag wizard">一句话</span><span class="h-title">《时间裂缝》</span>
+              <span class="h-status done">已建书 · 今天</span><span class="h-go disabled">去写作</span>
+            </div>
+            <div class="history-row">
+              <span class="htag market">扫榜</span><span class="h-title">《被裁后我成了集团太上皇》</span>
+              <span class="h-status done">已建书 · 昨天</span><span class="h-go disabled">去写作</span>
+            </div>
+            <div style="text-align:right;margin-top:6px"><span class="link">查看全部(12) →</span></div>
+          </div>
+        </div>
+      </div>
+      <p class="reco">✅ 推荐这么做：不动布局，只在托盘区"下半场"加历史建书，控制台首页永远打开就能看到。</p>
+    </section>
+
+    <!-- 市场tab -->
+    <section>
+      <h2><span class="no">②</span> 市场扫榜页 · 顶部 tab：「扫榜榜单 / 候选历史」</h2>
+      <div class="desc">市场页顶部(刊头下方)两个tab;"候选历史"= 该页的"历史扫榜",列全部候选快照,可恢复/去写作。当前榜单处理与历史互不干扰。</div>
+      <div class="sim">
+        <div class="win-top"><i></i><i></i><i></i><span class="url">localhost:5173/market</span></div>
+        <div class="mk-tabs">
+          <span class="mk-tab on">扫榜榜单(当前)</span><span class="mk-tab">候选历史(12)</span>
+        </div>
+        <div class="mk-body">
+          <div class="mk-filterrow">
+            <span class="mk-chip on">男频</span><span class="mk-chip">女频</span><span class="mk-chip">新书榜</span>
+            <span class="mk-chip on">日榜</span><span class="mk-chip">TOP 10</span>
+            <span class="link">重新扫榜</span>
+          </div>
+          <!-- 候选历史 tab 内容(预览:展开在下方示意) -->
+          <div style="border:1px dashed var(--border);border-radius:10px;padding:12px">
+            <div style="font-size:11px;font-weight:800;color:var(--mute);margin-bottom:8px">「候选历史」tab 展开的样子 ↓</div>
+            <div class="history-row">
+              <span class="htag market">待建书</span><span class="h-title">《记忆许愿者》</span>
+              <span class="h-status">候选就绪 · 2 天前</span><span class="h-go">恢复候选 →</span>
+            </div>
+            <div class="history-row">
+              <span class="htag market">已建书</span><span class="h-title">《被裁后我成了集团太上皇》</span>
+              <span class="h-status done">已建书 · 昨天</span><span class="h-go disabled">去写作</span>
+            </div>
+            <div class="history-row">
+              <span class="htag market">待建书</span><span class="h-title">《废土捡到神明碎片》</span>
+              <span class="h-status">候选就绪 · 3 天前</span><span class="h-go">恢复候选 →</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="reco">✅ tab 比"banner 轮询替换"好：不打扰当前榜单浏览，历史是"可翻的抽屉"而不是"自动换的横幅"。</p>
+    </section>
+  </div>
+</body>
+</html>

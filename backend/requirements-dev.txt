@@ -1,0 +1,25 @@
+# ─── LazilyNovel 开发 / 测试 / CI 专用依赖 ───────────
+# 已通过 -r 包含全部运行时依赖，开发环境只需安装本文件：
+#   pip install -r requirements-dev.txt
+# CI（.github/workflows/ci.yml 的 backend job）安装 requirements.txt + requirements-dev.txt。
+# ─────────────────────────────────────────────────────
+-r requirements.txt
+
+# 测试（httpx 复用运行时依赖，TestClient 用同一份）
+# [浮动] pytest 8.3.3 命中 PYSEC-2026-1845（修复版 9.0.3）；
+# pytest-asyncio 必须同步升到 1.x，否则不支持 pytest 9。
+pytest>=9.0.3,<10.0
+pytest-asyncio>=1.1,<2.0
+
+# aiosqlite：记忆/场景链的测试用 sqlite+aiosqlite 起**异步**引擎
+# （tests/test_memory_source_freshness.py 等 7 个文件），运行时不需要。
+# [浮动] 此前一直漏声明——本地 .venv 手动装过 0.22.1 所以没暴露，只在 CI 的
+# 干净环境里表现为 ModuleNotFoundError（6 failed + 16 errors）。
+aiosqlite>=0.22,<1.0
+
+# 静态检查（规则集在 ruff.toml 里**显式锁定**为 E4/E7/E9/F，不依赖 ruff 默认值）
+# ruff 0.8.4 -> 0.16.7：不再有规则集漂移风险（见 ruff.toml 注释），仅换检查器本体。
+ruff==0.16.7
+
+# 依赖漏洞审计（2026-09-15 起在 CI 中是**硬门禁**，此前为 continue-on-error）
+pip-audit>=2.7

@@ -1,0 +1,2223 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-skin="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>懒人写作 · 世界观工作室 &amp; 关系图谱交互预览</title>
+<!-- QIAOMU_DESIGN_PREVIEW_BRIDGE -->
+<style>
+  /* ─── 3 套内置皮肤 Token（完全对齐 DESIGN.md） ─── */
+  :root,
+  [data-skin="light"] {
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-border-strong: #d5ccb6;
+    --c-text: #23211d;
+    --c-text-soft: #524d3f;
+    --c-text-mute: #877d66;
+    --c-brand: #8a5a32;
+    --c-brand-hover: #754a28;
+    --c-brand-faint: #f3ede0;
+    --c-brand-on: #fdfcf7;
+    --c-ok: #2f6b48;
+    --c-ok-bg: #eaf3ed;
+    --c-ok-border: #bfd8c7;
+    --c-warn: #9b6829;
+    --c-warn-bg: #f8f0e2;
+    --c-danger: #9d342c;
+    --c-danger-bg: #f9ebe9;
+    /* 矿物质墨色图谱调色板（无荧光霓虹/AI紫） */
+    --viz-kin: #9a6324;
+    --viz-bond: #a64b3a;
+    --viz-hier: #7a5436;
+    --viz-ally: #3f6a52;
+    --viz-foe: #9d342c;
+    --viz-neutral: #877d66;
+    --viz-halo: rgba(253, 252, 247, 0.92);
+    --font-display: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+
+  [data-skin="sepia"] {
+    --c-bg: #efe6d5;
+    --c-surface: #f7f0e2;
+    --c-surface-soft: #eae0cc;
+    --c-border: #d9cbb3;
+    --c-border-strong: #c6b599;
+    --c-text: #2b2318;
+    --c-text-soft: #574a36;
+    --c-text-mute: #83735b;
+    --c-brand: #845229;
+    --c-brand-hover: #6d411e;
+    --c-brand-faint: #e5d8c1;
+    --c-brand-on: #faf5ea;
+    --c-ok: #2c6241;
+    --c-ok-bg: #dfece3;
+    --c-ok-border: #b3cfb9;
+    --c-warn: #925c1f;
+    --c-warn-bg: #efe2cb;
+    --c-danger: #953028;
+    --c-danger-bg: #f1dcd9;
+    --viz-kin: #925c1f;
+    --viz-bond: #9f4636;
+    --viz-hier: #704b2f;
+    --viz-ally: #39624a;
+    --viz-foe: #953028;
+    --viz-neutral: #83735b;
+    --viz-halo: rgba(247, 240, 226, 0.92);
+  }
+
+  [data-skin="dark"] {
+    --c-bg: #171512;
+    --c-surface: #201d19;
+    --c-surface-soft: #27231e;
+    --c-border: #363028;
+    --c-border-strong: #4a4237;
+    --c-text: #ebe5d8;
+    --c-text-soft: #c5bcac;
+    --c-text-mute: #948a7a;
+    --c-brand: #d49b63;
+    --c-brand-hover: #e2ad78;
+    --c-brand-faint: rgba(212, 155, 99, 0.14);
+    --c-brand-on: #171512;
+    --c-ok: #68a982;
+    --c-ok-bg: rgba(104, 169, 130, 0.14);
+    --c-ok-border: rgba(104, 169, 130, 0.34);
+    --c-warn: #d8a258;
+    --c-warn-bg: rgba(216, 162, 88, 0.14);
+    --c-danger: #df776d;
+    --c-danger-bg: rgba(223, 119, 109, 0.14);
+    --viz-kin: #d8a258;
+    --viz-bond: #d88373;
+    --viz-hier: #c59564;
+    --viz-ally: #74b08c;
+    --viz-foe: #df776d;
+    --viz-neutral: #948a7a;
+    --viz-halo: rgba(32, 29, 25, 0.92);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--font-sans);
+    background: var(--c-bg);
+    color: var(--c-text);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select { font-family: inherit; }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    min-width: 1120px;
+    overflow: hidden;
+  }
+
+  /* ─── 顶部预览提示条（克制极细，供评审切换） ─── */
+  .proto-banner {
+    height: 36px;
+    flex-shrink: 0;
+    background: var(--c-surface-soft);
+    border-bottom: 1px solid var(--c-border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--c-text-soft);
+  }
+
+  .proto-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .proto-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--c-brand-faint);
+    color: var(--c-brand);
+    font-weight: 600;
+    font-size: 11px;
+  }
+
+  .proto-banner-controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .skin-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .skin-btn {
+    border: 1px solid var(--c-border);
+    background: var(--c-surface);
+    color: var(--c-text-soft);
+    padding: 2px 9px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+
+  .skin-btn.active {
+    border-color: var(--c-brand);
+    background: var(--c-brand);
+    color: var(--c-brand-on);
+    font-weight: 600;
+  }
+
+  /* ─── 核心重构点 1：全幅单书工作室 48px 顶栏（消灭三竖栏挤压） ─── */
+  .studio-topbar {
+    height: 50px;
+    flex-shrink: 0;
+    background: var(--c-surface);
+    border-bottom: 1px solid var(--c-border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .studio-book {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .back-shelf-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--c-text-soft);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .back-shelf-btn:hover {
+    background: var(--c-surface-soft);
+    color: var(--c-text);
+  }
+
+  .book-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--c-border-strong);
+  }
+
+  .book-title {
+    font-family: var(--font-display);
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--c-text);
+    white-space: nowrap;
+  }
+
+  .book-meta {
+    font-size: 12px;
+    color: var(--c-text-mute);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .studio-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+  }
+
+  .studio-tab {
+    position: relative;
+    height: 100%;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--c-text-soft);
+    font-size: 13px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 120ms ease;
+  }
+
+  .studio-tab:hover {
+    color: var(--c-text);
+  }
+
+  .studio-tab.active {
+    color: var(--c-text);
+    font-weight: 600;
+  }
+
+  .studio-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 2px;
+    background: var(--c-brand);
+    border-radius: 2px 2px 0 0;
+  }
+
+  .studio-tab svg {
+    color: var(--c-text-mute);
+  }
+
+  .studio-tab.active svg {
+    color: var(--c-brand);
+  }
+
+  .studio-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .sync-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid var(--c-ok-border);
+    border-radius: 7px;
+    background: var(--c-ok-bg);
+    color: var(--c-ok);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .write-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 1px solid var(--c-border-strong);
+    border-radius: 8px;
+    background: var(--c-surface-soft);
+    color: var(--c-text);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+
+  .write-btn:hover {
+    border-color: var(--c-brand);
+    background: var(--c-brand-faint);
+    color: var(--c-brand);
+  }
+
+  /* ─── 主内容舞台 ─── */
+  .studio-main {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .view-page {
+    display: none;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .view-page.active {
+    display: flex;
+  }
+
+  /* ═══════════════════════════════════════════════
+     1. 人物档案（宽阔平铺 · 真数据优先 · 0 空框噪声）
+     ═══════════════════════════════════════════════ */
+  .person-layout {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    width: 100%;
+    height: 100%;
+  }
+
+  .cast-rail {
+    border-right: 1px solid var(--c-border);
+    background: var(--c-surface-soft);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 16px 14px;
+    gap: 12px;
+  }
+
+  .cast-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  .cast-head h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .cast-head span {
+    font-size: 12px;
+    color: var(--c-text-mute);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cast-search {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: 8px;
+    background: var(--c-surface);
+    color: var(--c-text-mute);
+  }
+
+  .cast-search input {
+    width: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--c-text);
+    font-size: 12.5px;
+  }
+
+  .cast-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .cast-group-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--c-text-mute);
+    padding: 0 4px 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .cast-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--c-text-soft);
+    text-align: left;
+    cursor: pointer;
+    transition: background 120ms ease;
+  }
+
+  .cast-item:hover {
+    background: rgba(138, 90, 50, 0.06);
+    color: var(--c-text);
+  }
+
+  .cast-item.selected {
+    background: var(--c-surface);
+    border-color: var(--c-border-strong);
+    color: var(--c-text);
+  }
+
+  .cast-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: var(--c-brand-faint);
+    color: var(--c-brand);
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 14px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .cast-item.selected .cast-avatar {
+    background: var(--c-brand);
+    color: var(--c-brand-on);
+  }
+
+  .cast-info strong {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+
+  .cast-info small {
+    display: block;
+    font-size: 11.5px;
+    color: var(--c-text-mute);
+  }
+
+  .dossier-scroll {
+    flex: 1;
+    overflow-y: auto;
+    background: var(--c-surface);
+    padding: 32px 48px 56px;
+  }
+
+  .dossier-inner {
+    max-width: 920px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .dossier-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--c-border);
+  }
+
+  .dossier-id {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .dossier-seal {
+    width: 56px;
+    height: 56px;
+    border-radius: 12px;
+    border: 1px solid var(--c-border-strong);
+    background: var(--c-surface-soft);
+    color: var(--c-brand);
+    font-family: var(--font-display);
+    font-size: 24px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .dossier-title-wrap h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .dossier-meta-line {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--c-text-soft);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dossier-role-tag {
+    padding: 1px 8px;
+    border-radius: 5px;
+    background: var(--c-brand-faint);
+    color: var(--c-brand);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .dossier-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border: 1px solid var(--c-border-strong);
+    border-radius: 8px;
+    background: var(--c-surface);
+    color: var(--c-text-soft);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+
+  .ghost-btn:hover {
+    border-color: var(--c-brand);
+    color: var(--c-brand);
+  }
+
+  .dossier-body-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
+    gap: 36px;
+    align-items: start;
+  }
+
+  .sec-block {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .sec-block + .sec-block {
+    padding-top: 22px;
+    border-top: 1px solid var(--c-border);
+  }
+
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .sec-head h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 16.5px;
+    font-weight: 700;
+    color: var(--c-text);
+  }
+
+  .sec-head span {
+    font-size: 12px;
+    color: var(--c-text-mute);
+  }
+
+  .persona-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 24px;
+  }
+
+  .persona-field {
+    border-left: 2px solid var(--c-brand);
+    padding: 2px 0 2px 12px;
+  }
+
+  .persona-field.full {
+    grid-column: 1 / -1;
+  }
+
+  .persona-field label {
+    display: block;
+    font-size: 11.5px;
+    color: var(--c-text-mute);
+    margin-bottom: 2px;
+  }
+
+  .persona-field p {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--c-text);
+  }
+
+  .xp-timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .xp-row {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr);
+    gap: 12px;
+    align-items: baseline;
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--c-border);
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+
+  .xp-row:last-child {
+    border-bottom: 0;
+  }
+
+  .xp-ch {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--c-brand);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .xp-loc {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 8px;
+    padding: 1px 7px;
+    border-radius: 5px;
+    background: var(--c-surface-soft);
+    color: var(--c-text-mute);
+    font-size: 11.5px;
+  }
+
+  .item-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .item-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border: 1px solid var(--c-border);
+    border-radius: 8px;
+    background: var(--c-surface-soft);
+    font-size: 12.5px;
+    color: var(--c-text);
+    cursor: pointer;
+  }
+
+  .item-chip:hover {
+    border-color: var(--c-brand);
+  }
+
+  .item-chip small {
+    color: var(--c-text-mute);
+    font-size: 11.5px;
+  }
+
+  .rel-card {
+    padding: 12px 14px;
+    border: 1px solid var(--c-border);
+    border-radius: 10px;
+    background: var(--c-surface-soft);
+    cursor: pointer;
+    transition: border-color 120ms ease;
+  }
+
+  .rel-card:hover {
+    border-color: var(--c-brand);
+  }
+
+  .rel-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13.5px;
+    margin-bottom: 5px;
+  }
+
+  .rel-quote {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--c-text-soft);
+    line-height: 1.6;
+  }
+
+  .snapshot-row {
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--c-text-soft);
+    padding: 8px 12px;
+    background: var(--c-surface-soft);
+    border-radius: 8px;
+  }
+
+  .audit-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0;
+    border: 0;
+    background: transparent;
+    color: var(--c-text-mute);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .audit-link:hover {
+    color: var(--c-brand);
+  }
+
+  /* ═══════════════════════════════════════════════
+     2. 关系与势力图谱（独立全幅画布 + 右侧常驻 Side Peek）
+     ═══════════════════════════════════════════════ */
+  .graph-page {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    background: var(--c-surface);
+  }
+
+  .graph-toolbar {
+    min-height: 50px;
+    border-bottom: 1px solid var(--c-border);
+    background: var(--c-surface);
+    padding: 8px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid var(--c-border);
+    background: var(--c-surface-soft);
+    gap: 2px;
+  }
+
+  .seg-btn {
+    border: 0;
+    background: transparent;
+    padding: 4px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--c-text-soft);
+    cursor: pointer;
+  }
+
+  .seg-btn.active {
+    background: var(--c-surface);
+    color: var(--c-text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  .graph-tools-center {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .path-finder {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: 8px;
+    background: var(--c-surface-soft);
+    font-size: 12px;
+    color: var(--c-text-soft);
+  }
+
+  .path-finder select {
+    border: 1px solid var(--c-border);
+    background: var(--c-surface);
+    color: var(--c-text);
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 12px;
+    min-width: 86px;
+  }
+
+  .graph-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 332px;
+    position: relative;
+  }
+
+  .graph-canvas-wrap {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    background: var(--c-bg);
+    overflow: hidden;
+  }
+
+  .graph-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    user-select: none;
+  }
+
+  .graph-filter-bar {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .rel-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--c-border-strong);
+    background: var(--c-surface);
+    color: var(--c-text);
+    font-size: 11.5px;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  }
+
+  .rel-filter-pill.off {
+    opacity: 0.45;
+  }
+
+  .rel-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+
+  .graph-scrubber {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    right: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    pointer-events: none;
+  }
+
+  .unlinked-tray,
+  .chapter-scrub-card {
+    pointer-events: auto;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-radius: 10px;
+    padding: 8px 12px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .unlinked-chip {
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px dashed var(--c-border-strong);
+    background: var(--c-surface-soft);
+    color: var(--c-text-soft);
+    cursor: pointer;
+    font-size: 11.5px;
+  }
+
+  .unlinked-chip:hover {
+    border-color: var(--c-brand);
+    color: var(--c-brand);
+  }
+
+  .graph-inspector {
+    border-left: 1px solid var(--c-border);
+    background: var(--c-surface);
+    padding: 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* ═══════════════════════════════════════════════
+     3. 剧情与伏笔 / 世界百科 / 大纲 / 概览（宽幅重整）
+     ═══════════════════════════════════════════════ */
+  .sub-page-wrap {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    background: var(--c-surface);
+    padding: 26px 36px 48px;
+  }
+
+  .wide-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .plot-layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+
+  .ridge-box {
+    border: 1px solid var(--c-border);
+    border-radius: 12px;
+    background: var(--c-bg);
+    padding: 16px 20px;
+  }
+
+  .wiki-table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--c-border);
+    border-radius: 10px;
+    overflow: hidden;
+    font-size: 13px;
+  }
+
+  .wiki-table th {
+    text-align: left;
+    padding: 10px 14px;
+    background: var(--c-surface-soft);
+    border-bottom: 1px solid var(--c-border);
+    font-size: 12px;
+    color: var(--c-text-mute);
+    font-weight: 600;
+  }
+
+  .wiki-table td {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--c-border);
+    vertical-align: top;
+  }
+
+  .wiki-table tr:hover td {
+    background: var(--c-surface-soft);
+    cursor: pointer;
+  }
+
+  .attr-tag {
+    display: inline-flex;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--c-border);
+    background: var(--c-surface-soft);
+    font-size: 11.5px;
+    margin: 0 6px 4px 0;
+  }
+
+  .attr-tag b {
+    color: var(--c-text-mute);
+    font-weight: 600;
+  }
+
+  /* ─── 统一 Side Peek 侧滑抽屉 ─── */
+  .side-peek-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(20, 16, 12, 0.34);
+    display: none;
+    justify-content: flex-end;
+    padding: 14px;
+    z-index: 90;
+  }
+
+  .side-peek-mask.open {
+    display: flex;
+  }
+
+  .side-peek-panel {
+    width: min(560px, calc(100vw - 32px));
+    height: 100%;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border-strong);
+    border-radius: 14px;
+    box-shadow: -14px 0 40px rgba(20, 16, 12, 0.2);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .side-peek-head {
+    padding: 18px 22px;
+    border-bottom: 1px solid var(--c-border);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .side-peek-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 仅预览页顶部控制条：验证三皮肤、看点跳转与设计决策 -->
+  <div class="proto-banner">
+    <div class="proto-banner-left">
+      <span class="proto-pill">重构方案交互预览（3-Agent 审校共识版）</span>
+      <span>看点：① 单行 50px 工作室顶栏解放 +432px 宽度 ② 人物卡真数据直出（无 5 空白框）③ 独立全幅「关系与势力」图谱</span>
+    </div>
+    <div class="proto-banner-controls">
+      <div class="skin-group" aria-label="皮肤切换">
+        <span>皮肤：</span>
+        <button type="button" class="skin-btn active" data-skin-pick="light">原稿纸</button>
+        <button type="button" class="skin-btn" data-skin-pick="sepia">羊皮纸</button>
+        <button type="button" class="skin-btn" data-skin-pick="dark">夜读黑</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 单行全幅书籍工作室顶栏（隐藏外层 App Sidebar + 移除 212px 二号左轨） -->
+  <header class="studio-topbar">
+    <div class="studio-book">
+      <button type="button" class="back-shelf-btn" onclick="alert('正式版返回世界观书架 /world')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        书架
+      </button>
+      <span class="book-sep"></span>
+      <span class="book-title">末班车第十三人</span>
+      <span class="book-meta">3 章 · 6,266 字</span>
+    </div>
+
+    <nav class="studio-nav" aria-label="单书工作区">
+      <button type="button" class="studio-tab" data-nav="overview">全书概览</button>
+      <button type="button" class="studio-tab" data-nav="outline">作品大纲</button>
+      <button type="button" class="studio-tab active" data-nav="persons">人物档案</button>
+      <button type="button" class="studio-tab" data-nav="graph">关系与势力</button>
+      <button type="button" class="studio-tab" data-nav="plot">剧情与伏笔</button>
+      <button type="button" class="studio-tab" data-nav="wiki">世界百科</button>
+    </nav>
+
+    <div class="studio-right">
+      <button type="button" class="sync-btn" onclick="openPeek({type:'sync', name:'记忆同步状态', sub:'3 / 3 章已同步 · 20 项设定', sections:[{title:'同步进展', items:['全部正文 3 章已抽取人物、事件、物品、地点与关系。','正式版点击这里直达记忆同步与增量重析页面。']}]})">
+        <span style="width:7px;height:7px;border-radius:50%;background:currentColor;"></span>
+        记忆已同步
+      </button>
+      <button type="button" class="write-btn" onclick="alert('正式版跳回正文第 3 章写作页')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        回到稿纸
+      </button>
+    </div>
+  </header>
+
+  <main class="studio-main">
+    <!-- ═══ VIEW 1：人物档案 ═══ -->
+    <section class="view-page active" data-view="persons">
+      <div class="person-layout">
+        <aside class="cast-rail">
+          <div class="cast-head">
+            <h2>人物档案</h2>
+            <span>4 人</span>
+          </div>
+          <label class="cast-search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="castSearchInput" type="search" placeholder="搜索人物或别名…">
+          </label>
+          <div class="cast-list" id="castList"></div>
+        </aside>
+
+        <div class="dossier-scroll">
+          <div class="dossier-inner" id="dossierRoot"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ VIEW 2：关系与势力图谱（重中之重） ═══ -->
+    <section class="view-page" data-view="graph">
+      <div class="graph-page">
+        <div class="graph-toolbar">
+          <div class="graph-tools-center">
+            <div class="seg-group" aria-label="画布模式">
+              <button type="button" class="seg-btn active" data-gmode="relations">人物关系图</button>
+              <button type="button" class="seg-btn" data-gmode="factions">势力阵营</button>
+            </div>
+
+            <div class="seg-group" aria-label="样书体量切换">
+              <button type="button" class="seg-btn active" data-dataset="short">本书《末班车第十三人》(4人)</button>
+              <button type="button" class="seg-btn" data-dataset="epic">百章多角色示例 (8人 · 3势力)</button>
+            </div>
+
+            <div class="seg-group" id="focusScopeGroup" aria-label="查看范围">
+              <button type="button" class="seg-btn active" data-scope="all">全书全景</button>
+              <button type="button" class="seg-btn" data-scope="ego">聚焦当前一度</button>
+            </div>
+
+            <div class="path-finder" id="pathFinderBox">
+              <span>关系链：</span>
+              <select id="pathStart" aria-label="起点人物"></select>
+              <span>→</span>
+              <select id="pathEnd" aria-label="终点人物"></select>
+              <button type="button" class="skin-btn" id="clearPathBtn" style="display:none;">清除</button>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="graphStatusHint" style="font-size:12px;color:var(--c-text-mute);font-variant-numeric:tabular-nums;"></span>
+            <button type="button" class="ghost-btn" id="resetGraphViewBtn">居中适配</button>
+          </div>
+        </div>
+
+        <div class="graph-body" id="graphBody">
+          <div class="graph-canvas-wrap" id="graphCanvasWrap">
+            <svg class="graph-svg" id="graphSvg" viewBox="0 0 920 620" preserveAspectRatio="xMidYMid meet"></svg>
+            <div class="graph-filter-bar" id="graphFilterBar"></div>
+            <div class="graph-scrubber">
+              <div class="unlinked-tray" id="unlinkedTray"></div>
+              <div class="chapter-scrub-card">
+                <span style="color:var(--c-text-mute);">时间推进：截止</span>
+                <input id="chapterScrub" type="range" min="1" max="3" value="3" style="width:110px;accent-color:var(--c-brand);">
+                <strong id="chapterScrubLabel" style="font-variant-numeric:tabular-nums;">第 3 章</strong>
+              </div>
+            </div>
+          </div>
+          <aside class="graph-inspector" id="graphInspector"></aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ VIEW 3：剧情与伏笔 ═══ -->
+    <section class="view-page" data-view="plot">
+      <div class="sub-page-wrap">
+        <div class="wide-inner">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <h2 style="margin:0;font-family:var(--font-display);font-size:22px;">剧情山脉与伏笔（宽幅展示，告别竖排折字）</h2>
+              <p style="margin:4px 0 0;font-size:13px;color:var(--c-text-soft);">山脊高度代表事件密度，底部弧线对应埋设 → 回收跨度；点击山峰或章节回次可直接查详情。</p>
+            </div>
+            <div class="seg-group">
+              <button type="button" class="seg-btn active">伏笔山脉</button>
+              <button type="button" class="seg-btn" onclick="alert('正式版在此页内无跳转切至泳道时间线')">泳道时间线</button>
+            </div>
+          </div>
+
+          <div class="ridge-box">
+            <svg viewBox="0 0 1060 205" style="width:100%;height:195px;display:block;">
+              <line x1="20" y1="150" x2="1040" y2="150" stroke="var(--c-border-strong)" stroke-width="1.5"/>
+              <path d="M 20 150 Q 170 74 340 108 T 700 88 T 1010 42 L 1040 150 Z" fill="var(--c-brand-faint)" stroke="var(--c-brand)" stroke-width="2"/>
+              <circle cx="170" cy="84" r="5" fill="var(--c-surface)" stroke="var(--c-brand)" stroke-width="2"/>
+              <text x="170" y="68" text-anchor="middle" font-size="12" font-weight="600" fill="var(--c-text)">Ch1 监控室多出一灰衣人</text>
+              <circle cx="560" cy="100" r="5" fill="var(--c-surface)" stroke="var(--c-brand)" stroke-width="2"/>
+              <text x="560" y="84" text-anchor="middle" font-size="12" font-weight="600" fill="var(--c-text)">Ch2 考勤异常与调岗通知</text>
+              <circle cx="965" cy="52" r="5" fill="var(--c-surface)" stroke="var(--c-ok)" stroke-width="2"/>
+              <text x="930" y="34" text-anchor="middle" font-size="12" font-weight="600" fill="var(--c-text)">Ch3 灰衣人递来2011旧车票</text>
+              <!-- 伏笔弧线 -->
+              <path d="M 170 154 Q 565 202 965 154" fill="none" stroke="var(--c-brand)" stroke-width="2.5"/>
+              <text x="565" y="196" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--c-brand)">伏笔弧线：第三排灰衣人的真实身份（Ch1 → Ch3 · 已选中）</text>
+            </svg>
+          </div>
+
+          <div class="plot-layout">
+            <div style="border:1px solid var(--c-border);border-radius:10px;padding:12px;background:var(--c-surface-soft);display:grid;gap:8px;">
+              <div style="font-size:12px;font-weight:600;color:var(--c-text-mute);">伏笔线索（默认首条高亮，无大片空白）</div>
+              <div class="rel-card" style="background:var(--c-surface);border-color:var(--c-brand);">
+                <div class="rel-top"><strong>灰衣人的身份</strong><span class="dossier-role-tag">待回收</span></div>
+                <p class="rel-quote">第 1–3 章 · 周野、老崔</p>
+              </div>
+              <div class="rel-card" style="background:var(--c-surface);">
+                <div class="rel-top"><strong>三号线夜班调令来源</strong><span class="dossier-role-tag">待回收</span></div>
+                <p class="rel-quote">第 1–2 章 · 周野</p>
+              </div>
+              <div class="rel-card" style="background:var(--c-surface);">
+                <div class="rel-top"><strong>3 号备份存储卡影像</strong><span class="dossier-role-tag" style="background:var(--c-ok-bg);color:var(--c-ok);">已取证</span></div>
+                <p class="rel-quote">第 1–3 章 · 周野</p>
+              </div>
+            </div>
+
+            <div style="display:grid;gap:10px;">
+              <div class="rel-card" style="display:flex;align-items:center;gap:14px;">
+                <strong style="white-space:nowrap;font-family:var(--font-display);font-size:15px;">第一回</strong>
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">周野在监控室反复回放录像，发现第三排多出一名灰衣人，遂备份入卡。</span>
+                <span class="attr-tag" style="margin:0;white-space:nowrap;">伏笔线内</span>
+              </div>
+              <div class="rel-card" style="display:flex;align-items:center;gap:14px;">
+                <strong style="white-space:nowrap;font-family:var(--font-display);font-size:15px;">第二回</strong>
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">老崔拒绝调出闸门日志；周野桌前同时出现调岗通知与考勤异常单。</span>
+                <span class="attr-tag" style="margin:0;white-space:nowrap;">伏笔线内</span>
+              </div>
+              <div class="rel-card" style="display:flex;align-items:center;gap:14px;">
+                <strong style="white-space:nowrap;font-family:var(--font-display);font-size:15px;">第三回</strong>
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">灰衣人站在宿舍门口递出 2011 年三号线开通首日旧车票。</span>
+                <span class="attr-tag" style="margin:0;white-space:nowrap;">伏笔线内</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ VIEW 4：世界百科（词条 / 地点 / 我的修正三合一 + Side Peek） ═══ -->
+    <section class="view-page" data-view="wiki">
+      <div class="sub-page-wrap">
+        <div class="wide-inner">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <h2 style="margin:0;font-family:var(--font-display);font-size:22px;">世界百科</h2>
+              <div class="seg-group" id="wikiSubGroup">
+                <button type="button" class="seg-btn active" data-wtab="entries">全书词条 (19)</button>
+                <button type="button" class="seg-btn" data-wtab="locations">地点层级树 (6)</button>
+                <button type="button" class="seg-btn" data-wtab="edits">我的修正 (0)</button>
+              </div>
+            </div>
+            <span style="font-size:12px;color:var(--c-text-mute);">点击任何词条（包括概念规则）统一打开右侧 Side Peek 详查</span>
+          </div>
+
+          <div id="wikiEntriesPanel">
+            <table class="wiki-table">
+              <thead>
+                <tr>
+                  <th style="width:180px;">词条名称</th>
+                  <th style="width:90px;">类型</th>
+                  <th style="width:110px;">出场跨度</th>
+                  <th>结构化设定属性（自动拆解分号堆砌）</th>
+                  <th style="width:80px;text-align:right;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="wikiTbody"></tbody>
+            </table>
+          </div>
+
+          <div id="wikiLocationsPanel" style="display:none;grid-template-columns:280px minmax(0,1fr);gap:20px;">
+            <div style="border:1px solid var(--c-border);border-radius:10px;padding:14px;background:var(--c-surface-soft);font-size:13px;display:grid;gap:8px;">
+              <strong style="font-size:12px;color:var(--c-text-mute);">地点层级树（自动回退全书已分析区间）</strong>
+              <div>▸ 监控室 <small style="color:var(--c-text-mute);">房间 · 2章</small></div>
+              <div>▸ 宿舍楼 <small style="color:var(--c-text-mute);">建筑</small></div>
+              <div style="padding-left:16px;color:var(--c-brand);">└ 宿舍客厅 · 1章</div>
+              <div>▸ 末班车车厢 <small style="color:var(--c-text-mute);">车厢</small></div>
+              <div style="padding-left:16px;color:var(--c-brand);">└ 末班车驾驶室 · 3章</div>
+              <div>▸ 三号线 <small style="color:var(--c-text-mute);">线路</small></div>
+            </div>
+            <div style="border:1px solid var(--c-border);border-radius:10px;padding:18px;background:var(--c-surface);display:grid;gap:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <h3 style="margin:0;font-family:var(--font-display);font-size:18px;">监控室</h3>
+                <button type="button" class="ghost-btn" onclick="openEntityPeek('监控室','location')">打开 Side Peek</button>
+              </div>
+              <p style="margin:0;font-size:13.5px;color:var(--c-text-soft);">周野与老崔夜间值班处，配有监控屏幕与折叠椅；三号摄像头多次精准避开灰衣人正脸。</p>
+            </div>
+          </div>
+
+          <div id="wikiEditsPanel" style="display:none;padding:36px;border:1px dashed var(--c-border-strong);border-radius:10px;text-align:center;color:var(--c-text-mute);font-size:13px;">
+            暂无人工合并、改名或拆出记录；可在人物档案或百科 Side Peek 中调整实体归属。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ VIEW 5 & 6：全书概览 & 作品大纲（精简整合示例） ═══ -->
+    <section class="view-page" data-view="overview">
+      <div class="sub-page-wrap">
+        <div class="wide-inner">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h2 style="margin:0;font-family:var(--font-display);font-size:22px;">全书概览（已并入文风画像，去掉右栏重复目录）</h2>
+            <span class="dossier-role-tag" style="background:var(--c-ok-bg);color:var(--c-ok);">已分析 3 / 3 章 · 100%</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1.25fr 0.75fr;gap:24px;">
+            <div style="border:1px solid var(--c-border);border-radius:12px;padding:22px;background:var(--c-surface);display:grid;gap:14px;">
+              <h3 style="margin:0;font-family:var(--font-display);font-size:18px;">故事圣经</h3>
+              <p style="margin:0;font-size:13.5px;line-height:1.75;color:var(--c-text-soft);">
+                末班公交车的监控录像里，第三排永远多出一个灰衣人。周野是车队里唯一注意到这个细节的调度员，锁入备份卡后第二天却同时收到调岗通知与考勤异常单……
+              </p>
+              <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding-top:10px;border-top:1px solid var(--c-border);">
+                <div style="text-align:center;padding:8px;background:var(--c-surface-soft);border-radius:8px;"><strong style="font-size:18px;font-family:var(--font-display);">4</strong><div style="font-size:11px;color:var(--c-text-mute);">人物</div></div>
+                <div style="text-align:center;padding:8px;background:var(--c-surface-soft);border-radius:8px;"><strong style="font-size:18px;font-family:var(--font-display);">6</strong><div style="font-size:11px;color:var(--c-text-mute);">地点</div></div>
+                <div style="text-align:center;padding:8px;background:var(--c-surface-soft);border-radius:8px;"><strong style="font-size:18px;font-family:var(--font-display);">6</strong><div style="font-size:11px;color:var(--c-text-mute);">物品</div></div>
+                <div style="text-align:center;padding:8px;background:var(--c-surface-soft);border-radius:8px;"><strong style="font-size:18px;font-family:var(--font-display);">0</strong><div style="font-size:11px;color:var(--c-text-mute);">组织</div></div>
+                <div style="text-align:center;padding:8px;background:var(--c-surface-soft);border-radius:8px;"><strong style="font-size:18px;font-family:var(--font-display);">4</strong><div style="font-size:11px;color:var(--c-text-mute);">概念</div></div>
+              </div>
+            </div>
+            <div style="border:1px solid var(--c-border);border-radius:12px;padding:22px;background:var(--c-surface-soft);display:grid;gap:12px;">
+              <h3 style="margin:0;font-family:var(--font-display);font-size:17px;">文风指纹（整合自原独立空页）</h3>
+              <p style="margin:0;font-size:13px;color:var(--c-text-soft);">不再单独占用左栏或独立空页，直接随全书分析结果联动保存：</p>
+              <div style="font-size:13px;display:grid;gap:6px;">
+                <div><b>语调：</b>冷峻悬疑 · 克制写实</div>
+                <div><b>句式：</b>短句快推、少空泛形容词</div>
+                <div><b>视角：</b>第三人称限知视角（周野）</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view-page" data-view="outline">
+      <div class="sub-page-wrap">
+        <div class="wide-inner">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <h2 style="margin:0;font-family:var(--font-display);font-size:22px;">作品大纲（主写书驾驶舱 · 每章按需下钻场景）</h2>
+              <p style="margin:4px 0 0;font-size:13px;color:var(--c-text-soft);">保留作品大纲顶层直达，把原独立的「场景剧本」并入章行右侧，百章长篇也不用翻百项下拉框。</p>
+            </div>
+          </div>
+          <div style="display:grid;gap:10px;">
+            <div class="rel-card" style="background:var(--c-surface);display:flex;align-items:center;justify-content:space-between;gap:16px;">
+              <div><strong>第 1 章 · 值班室多出一人</strong><p class="rel-quote" style="margin-top:4px;">监控室、宿舍楼客厅 · 周野留存 3 号备份卡，门前初遇灰衣人。</p></div>
+              <div style="display:flex;gap:8px;flex-shrink:0;">
+                <button type="button" class="ghost-btn" onclick="openPeek({type:'scene',name:'第 1 章 · 剧本场景拆解',sub:'共 3 个场景 · 规则版已就绪',sections:[{title:'场景 1 · 安检机房监控室',items:['人物：周野、老崔 · 冲突：老崔拒绝调闸门记录。']},{title:'场景 2 · 宿舍楼四层',items:['人物：周野 · 触发：门口发现信封与灰衣身影。']}]})">场景 / AI精修</button>
+                <button type="button" class="write-btn" onclick="alert('去写/修改第1章')">继续写作</button>
+              </div>
+            </div>
+            <div class="rel-card" style="background:var(--c-surface);display:flex;align-items:center;justify-content:space-between;gap:16px;">
+              <div><strong>第 2 章 · 调岗通知单</strong><p class="rel-quote" style="margin-top:4px;">三号线夜班调令与异常考勤记录出现，母亲手术费压力加剧。</p></div>
+              <div style="display:flex;gap:8px;flex-shrink:0;">
+                <button type="button" class="ghost-btn" onclick="openPeek({type:'scene',name:'第 2 章 · 剧本场景拆解',sub:'共 2 个场景 · 规则版已就绪',sections:[{title:'场景 1 · 车队办公室',items:['人物：周野、老崔 · 拿到带红章调岗通知。']}]})">场景 / AI精修</button>
+                <button type="button" class="write-btn" onclick="alert('去写/修改第2章')">继续写作</button>
+              </div>
+            </div>
+            <div class="rel-card" style="background:var(--c-surface);display:flex;align-items:center;justify-content:space-between;gap:16px;">
+              <div><strong>第 3 章 · 2011 年旧车票</strong><p class="rel-quote" style="margin-top:4px;">夜班登上暗红座套末班车，灰衣人现身递出十一年前线路首日车票。</p></div>
+              <div style="display:flex;gap:8px;flex-shrink:0;">
+                <button type="button" class="ghost-btn" onclick="openPeek({type:'scene',name:'第 3 章 · 剧本场景拆解',sub:'共 2 个场景 · 规则版已就绪',sections:[{title:'场景 1 · 末班车车厢与驾驶室',items:['人物：周野、灰衣人 · 挡板玻璃倒影与空座点数。']}]})">场景 / AI精修</button>
+                <button type="button" class="write-btn" onclick="alert('去写/修改第3章')">继续写作</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 统一 Side Peek 右侧抽屉（Esc 可关闭） -->
+<div class="side-peek-mask" id="sidePeekMask" role="dialog" aria-modal="true" aria-labelledby="sidePeekTitle">
+  <div class="side-peek-panel" id="sidePeekPanel" tabindex="-1">
+    <header class="side-peek-head">
+      <div>
+        <div id="sidePeekSub" style="font-size:12px;color:var(--c-brand);font-weight:600;margin-bottom:4px;"></div>
+        <h2 id="sidePeekTitle" style="margin:0;font-family:var(--font-display);font-size:21px;"></h2>
+      </div>
+      <button type="button" class="ghost-btn" id="closePeekBtn" aria-label="关闭 Side Peek">关闭 (Esc)</button>
+    </header>
+    <div class="side-peek-body" id="sidePeekBody"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  /* ─── 真实书目《末班车第十三人》数据 + 长篇多角色压测示例 ─── */
+  const PERSONS = [
+    {
+      name: "周野",
+      role: "主角",
+      group: "interval",
+      chapters: "第 1–3 章 · 3 章",
+      metaLine: "第 1–3 章出场 · 关系 1 人 · 伏笔 9 条",
+      persona: [
+        { label: "核心恐惧", value: "被停职后断了收入，影响母亲后续治疗。" },
+        { label: "内心渴望", value: "尽快攒够母亲手术费，同时弄清末班车录像死角的真相。" },
+        { label: "说话节奏", value: "短句克制，少用修饰语，面对试探习惯用反问挡回。", full: true }
+      ],
+      latestState: "站在末班车车厢过道里，手里攥着 2011 年旧票根，工牌背面有一道划痕（第 3 章）。",
+      experiences: [
+        { ch: 3, text: "站在末班车暗红座椅过道清点第一节三人、第二节二人，从挡板玻璃倒影盯紧驾驶室。", loc: "末班车车厢" },
+        { ch: 3, text: "宿舍门口接过灰衣人递来的 2011 年旧车票——正是十一年前线路开通当天。", loc: "宿舍楼" },
+        { ch: 2, text: "发现桌上同时放着公司红章调岗通知（安检机房调后勤仓库）与考勤异常单。", loc: "宿舍客厅" },
+        { ch: 1, text: "将三号摄像头回放存进值班室最下层备份卡，贴标签塞进外套内袋。", loc: "监控室" }
+      ],
+      items: [
+        { name: "3 号备份卡", note: "存有第三排灰衣人回放" },
+        { name: "调岗通知书", note: "盖人事部红章，第 1–2 章" },
+        { name: "2011 年旧车票", note: "第 3 章灰衣人递交" }
+      ],
+      relations: [
+        { person: "老崔", rel: "同事（前辈）", span: "第 1–2 章", quote: "“老崔慢吞吞地走过来，弯腰凑向屏幕，左手按着腰间的钥匙串。”" }
+      ]
+    },
+    {
+      name: "老崔",
+      role: "重要",
+      group: "interval",
+      chapters: "第 1–2 章 · 2 章",
+      metaLine: "第 1–2 章出场 · 关系 1 人",
+      persona: [],
+      latestState: "端着搪瓷缸凑到监控台前看完回放后回避闸门日志，只提起去年冬天的同款旧事，随后脚步声上楼离开。",
+      experiences: [
+        { ch: 2, text: "在监控台旁拒绝调取去年冬天末班车闸门进出记录，劝周野别深究。", loc: "监控室" },
+        { ch: 1, text: "提及去年冬天也有一趟末班车监控里莫名多出一位乘客。", loc: "监控室" }
+      ],
+      items: [{ name: "搪瓷茶缸与钥匙串", note: "标志随身物" }],
+      relations: [
+        { person: "周野", rel: "同事", span: "第 1–2 章", quote: "“老崔走到监控台边上，茶色玻璃杯底泡着半杯茶叶。”" }
+      ]
+    },
+    {
+      name: "灰衣人",
+      role: "重要",
+      group: "interval",
+      chapters: "第 1–3 章 · 1 章正面",
+      metaLine: "第 1–3 章出现 · 关键悬疑人物（暂未建立直接边）",
+      persona: [],
+      latestState: "穿灰外套、帽檐压低、嘴角有疤，在监控死角中始终避开正脸；第 3 章现身宿舍门前递出旧车票。",
+      experiences: [
+        { ch: 3, text: "现身宿舍门前递给周野一张 2011 年三号线开通当天的车票。", loc: "宿舍楼" },
+        { ch: 1, text: "屡次出现在末班车第三排录像中，且每次画面都避开正脸拍录。", loc: "末班车车厢" }
+      ],
+      items: [{ name: "皱巴巴的纸与 2011 旧票", note: "第 1–3 章关键线索" }],
+      relations: []
+    },
+    {
+      name: "周野的母亲",
+      role: "记忆人物",
+      group: "memory",
+      chapters: "第 2 章提及 · 未正面出场",
+      metaLine: "书库记忆 · 驱动主角核心动机",
+      persona: [],
+      latestState: "尚无正面物理描写，作为周野急于攒钱完成手术的家庭羁绊出现于第 2 章。",
+      experiences: [
+        { ch: 2, text: "急需手术费用，成为周野忌惮停职调岗通知的直接现实压力源。", loc: "提及" }
+      ],
+      items: [],
+      relations: []
+    }
+  ];
+
+  const WIKI_ENTRIES = [
+    { name: "周野", type: "人物", span: "第 1–3 章", def: "核心恐惧：被停职后断了收入；内心渴望：攒够钱给母亲做手术；说话节奏：短句，少用形容词", key: "周野", entityType: "person" },
+    { name: "监控室", type: "地点", span: "第 1–2 章", def: "周野与老崔值班的安检机房监控室，配备多路屏幕与三号摄像头死角。", key: "监控室", entityType: "location" },
+    { name: "备份卡", type: "物品", span: "第 1–2 章", def: "存储卡：值班室抽屉三张卡中最下面那张，录有第三排多出乘客画面。", key: "备份卡", entityType: "item" },
+    { name: "四号位空座规则", type: "概念", span: "第 3 章", def: "末班车第三排始终空留或异变的座位秩序，挡板反光成为唯一验证视角。", key: "四号位空座规则", entityType: "concept" },
+    { name: "末班车车厢", type: "地点", span: "第 3 章", def: "暗红色老式座椅套，第一节三名乘客、第二节两名乘客，与驾驶室隔挡板玻璃相连。", key: "末班车车厢", entityType: "location" }
+  ];
+
+  /* ─── 图谱两套数据：短篇真实 4 人 vs 长篇多角色/势力压测 ─── */
+  const GRAPH_DATASETS = {
+    short: {
+      maxChapter: 3,
+      nodes: [
+        { id: "周野", role: "核心主角", tier: "core", ch: 3, firstCh: 1, x: 350, y: 295, org: "安检机房", summary: "监控室调度员，留存备份卡并被调往后勤。" },
+        { id: "老崔", role: "重要", tier: "major", ch: 2, firstCh: 1, x: 590, y: 270, org: "安检机房", summary: "熟知去年冬天末班车旧案却三缄其口。" },
+        { id: "灰衣人", role: "重要", tier: "major", ch: 3, firstCh: 1, x: 470, y: 125, org: "三号线旧客", summary: "第三排未刷卡乘客；3章递出2011旧票。" },
+        { id: "周野的母亲", role: "记忆人物", tier: "minor", ch: 1, firstCh: 2, x: 185, y: 450, org: "家庭", summary: "手术费需求驱动周野死守收入底线。" }
+      ],
+      edges: [
+        {
+          id: "e1", source: "周野", target: "老崔", label: "同事 · 2章", cat: "ally",
+          chapters: [1, 2], firstCh: 1,
+          allTypes: ["同班前辈 (1章)", "讳莫如深/劝退 (2章)"],
+          quote: "“老崔慢吞吞地走过来，弯腰凑向屏幕，左手按着腰间的钥匙串。”"
+        }
+      ],
+      factions: [
+        { id: "安检机房", members: ["周野", "老崔"], note: "夜班调度值守组（2人）" },
+        { id: "三号线旧事关联方", members: ["灰衣人"], note: "2011年开通首日线索方（1人）" }
+      ]
+    },
+    epic: {
+      maxChapter: 80,
+      nodes: [
+        { id: "周砚", role: "主角", tier: "core", ch: 78, firstCh: 1, x: 460, y: 280, org: "潮汐档案科", summary: "档案主查员，逐步逼近海港旧案。" },
+        { id: "林渡", role: "核心", tier: "core", ch: 64, firstCh: 3, x: 280, y: 185, org: "潮汐档案科", summary: "搭档文书，曾隐瞒三年前调阅记录。" },
+        { id: "苏荷", role: "重要", tier: "major", ch: 45, firstCh: 12, x: 250, y: 390, org: "港区督查局", summary: "暗中传递海关封条情报的联络人。" },
+        { id: "赵贵", role: "重要", tier: "major", ch: 39, firstCh: 18, x: 640, y: 180, org: "远洋商会", summary: "垄断三号码头仓储的黑手套。" },
+        { id: "沈长风", role: "核心", tier: "core", ch: 52, firstCh: 20, x: 680, y: 365, org: "港区督查局", summary: "表面庇护周砚，实为远洋商会幕后人。" },
+        { id: "顾医生", role: "重要", tier: "major", ch: 28, firstCh: 8, x: 465, y: 455, org: "教会医院", summary: "掌握失踪船员体检伪造档案。" },
+        { id: "老港长", role: "配角", tier: "minor", ch: 14, firstCh: 35, x: 810, y: 245, org: "远洋商会", summary: "退休前交出关键钥匙。" },
+        { id: "阿九", role: "配角", tier: "minor", ch: 19, firstCh: 42, x: 140, y: 285, org: "三号码头", summary: "夜班驳船少年。" }
+      ],
+      edges: [
+        { id: "x1", source: "周砚", target: "林渡", label: "搭档 → 猜忌", cat: "bond", chapters: [3, 45, 70], firstCh: 3, allTypes: ["同科搭档", "互相隐瞒", "再度联手"], quote: "“林渡将三年前那本蓝皮册子推过桌面：‘别再查船号了。’”" },
+        { id: "x2", source: "周砚", target: "赵贵", label: "追查对峙", cat: "foe", chapters: [18, 52], firstCh: 18, allTypes: ["暗访", "仓库正面交锋"], quote: "“赵贵踢翻铁桶，冷笑：档案科管不到三号码头来。”" },
+        { id: "x3", source: "林渡", target: "苏荷", label: "线人暗线", cat: "ally", chapters: [15, 38], firstCh: 15, allTypes: ["密信传递"], quote: "“苏荷只在雨夜站牌下递来半页海关清关单。”" },
+        { id: "x4", source: "赵贵", target: "沈长风", label: "秘密依附", cat: "hier", chapters: [25, 68], firstCh: 25, allTypes: ["幕后主从"], quote: "“账册末页的签字笔迹与督查局批文如出一辙。”" },
+        { id: "x5", source: "周砚", target: "沈长风", label: "上下级", cat: "hier", chapters: [20, 74], firstCh: 20, allTypes: ["督导下属", "暗中反水"], quote: "“沈长风拍了拍他肩头：有些案子结掉比掀开体面。”" },
+        { id: "x6", source: "周砚", target: "顾医生", label: "同盟取证", cat: "ally", chapters: [10, 61], firstCh: 10, allTypes: ["调取体检单"], quote: "“顾医生摘下眼镜：这批人的血型压根对不上。”" },
+        { id: "x7", source: "赵贵", target: "老港长", label: "利害同乡", cat: "kin", chapters: [35], firstCh: 35, allTypes: ["旧识"], quote: "“老港长摇摇头：二十年前那船货我就劝过他。”" }
+      ],
+      factions: [
+        { id: "潮汐档案科", members: ["周砚", "林渡"], note: "核心调查阵营（2人）" },
+        { id: "港区督查局", members: ["沈长风", "苏荷"], note: "内部双面分裂（2人）" },
+        { id: "远洋商会", members: ["赵贵", "老港长"], note: "港口垄断资本阵营（2人）" }
+      ]
+    }
+  };
+
+  const CAT_LABELS = {
+    kin: { label: "亲属", css: "--viz-kin" },
+    bond: { label: "挚交/纠葛", css: "--viz-bond" },
+    hier: { label: "主从", css: "--viz-hier" },
+    ally: { label: "同事/盟友", css: "--viz-ally" },
+    foe: { label: "敌对", css: "--viz-foe" }
+  };
+
+  /* ─── State ─── */
+  let selectedPerson = "周野";
+  let graphDatasetKey = "short";
+  let graphMode = "relations"; // relations | factions
+  let graphScope = "all"; // all | ego
+  let graphSelectedNode = "周野";
+  let graphSelectedEdge = null;
+  let graphChapterCap = 3;
+  let hiddenCats = new Set();
+  let activePathIds = [];
+
+  /* ─── 皮肤切换 ─── */
+  document.querySelectorAll('[data-skin-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sk = btn.getAttribute('data-skin-pick');
+      document.documentElement.setAttribute('data-skin', sk);
+      document.querySelectorAll('[data-skin-pick]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderGraph(); // SVG 使用 CSS 变量无需重算，刷新状态即可
+    });
+  });
+
+  /* ─── 顶栏 6 模块切换 ─── */
+  function switchStudioTab(key) {
+    document.querySelectorAll('[data-nav]').forEach((t) => t.classList.toggle('active', t.getAttribute('data-nav') === key));
+    document.querySelectorAll('[data-view]').forEach((v) => v.classList.toggle('active', v.getAttribute('data-view') === key));
+    if (key === 'graph') renderGraph();
+  }
+  document.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => switchStudioTab(btn.getAttribute('data-nav')));
+  });
+
+  let lastPeekTrigger = null;
+
+  /* ─── Side Peek ─── */
+  window.openPeek = function (payload) {
+    lastPeekTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.getElementById('sidePeekSub').textContent = payload.sub || payload.type || '档案详情';
+    document.getElementById('sidePeekTitle').textContent = payload.name;
+    const body = document.getElementById('sidePeekBody');
+    body.innerHTML = (payload.sections || []).map((sec) => `
+      <div style="border-top:1px solid var(--c-border);padding-top:14px;">
+        <h4 style="margin:0 0 8px;font-size:12.5px;color:var(--c-brand);font-weight:600;">${sec.title}</h4>
+        <div style="display:grid;gap:8px;font-size:13.5px;line-height:1.65;color:var(--c-text-soft);">
+          ${sec.items.map((txt) => `<div>${txt}</div>`).join('')}
+        </div>
+      </div>
+    `).join('');
+    document.getElementById('sidePeekMask').classList.add('open');
+    document.getElementById('sidePeekPanel').focus({ preventScroll: true });
+  };
+
+  window.openEntityPeek = function (name, type) {
+    const p = PERSONS.find((x) => x.name === name);
+    if (p) {
+      openPeek({
+        type: '人物完整核对',
+        name: p.name,
+        sub: `${p.role} · ${p.chapters}`,
+        sections: [
+          { title: '正文经历证据 (' + p.experiences.length + ' 段)', items: p.experiences.map((e) => `<b>第 ${e.ch} 章（${e.loc}）：</b>${e.text}`) },
+          p.relations.length ? { title: '关联原句', items: p.relations.map((r) => `<b>对 ${r.person}：</b>${r.quote}`) } : { title: '来源状态', items: ['本书正文中暂无直接双人互动连线。'] }
+        ]
+      });
+      return;
+    }
+    const w = WIKI_ENTRIES.find((x) => x.name === name);
+    openPeek({
+      type: type || (w && w.type) || '词条',
+      name,
+      sub: `${(w && w.type) || '百科'} · ${(w && w.span) || '第 1–3 章'}`,
+      sections: [
+        { title: '核心定义', items: [w ? w.def : '已同步进世界观空间数据库，支持查看上下文引用。'] },
+        { title: '原文上下文', items: ['可在正文与大纲节点中快速核对出现章节。'] }
+      ]
+    });
+  };
+
+  function closePeek() {
+    const mask = document.getElementById('sidePeekMask');
+    if (!mask.classList.contains('open')) return;
+    mask.classList.remove('open');
+    if (lastPeekTrigger && lastPeekTrigger.isConnected) {
+      lastPeekTrigger.focus({ preventScroll: true });
+    }
+    lastPeekTrigger = null;
+  }
+  document.getElementById('closePeekBtn').addEventListener('click', closePeek);
+  document.getElementById('sidePeekMask').addEventListener('click', (e) => {
+    if (e.target.id === 'sidePeekMask') closePeek();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.getElementById('sidePeekMask').classList.contains('open')) {
+      e.preventDefault();
+      closePeek();
+    }
+  }, true);
+
+  /* ─── Render View 1: 人物档案 ─── */
+  function renderCastList() {
+    const q = (document.getElementById('castSearchInput').value || '').trim().toLowerCase();
+    const matched = PERSONS.filter((p) => !q || p.name.includes(q) || p.role.includes(q));
+    const intervalList = matched.filter((p) => p.group === 'interval');
+    const memoryList = matched.filter((p) => p.group === 'memory');
+
+    const groupHtml = (title, list) => !list.length ? '' : `
+      <div>
+        <div class="cast-group-label"><span>${title}</span><span>${list.length} 人</span></div>
+        ${list.map((p) => `
+          <button type="button" class="cast-item ${selectedPerson === p.name ? 'selected' : ''}" data-pick-person="${p.name}">
+            <span class="cast-avatar">${p.name.slice(0, 1)}</span>
+            <span class="cast-info"><strong>${p.name}</strong><small>${p.role} · ${p.chapters}</small></span>
+          </button>
+        `).join('')}
+      </div>
+    `;
+
+    document.getElementById('castList').innerHTML = groupHtml('区间出场（第 1–3 章）', intervalList) + groupHtml('书库记忆（不串栏）', memoryList);
+    document.querySelectorAll('[data-pick-person]').forEach((b) => {
+      b.addEventListener('click', () => {
+        selectedPerson = b.getAttribute('data-pick-person');
+        renderCastList();
+        renderDossier();
+      });
+    });
+  }
+
+  function renderDossier() {
+    const p = PERSONS.find((x) => x.name === selectedPerson) || PERSONS[0];
+    const hasPersona = p.persona && p.persona.length > 0;
+    document.getElementById('dossierRoot').innerHTML = `
+      <header class="dossier-header">
+        <div class="dossier-id">
+          <div class="dossier-seal">${p.name.slice(0, 1)}</div>
+          <div class="dossier-title-wrap">
+            <h1>${p.name}</h1>
+            <div class="dossier-meta-line">
+              <span class="dossier-role-tag">${p.role}</span>
+              <span>${p.metaLine}</span>
+            </div>
+          </div>
+        </div>
+        <div class="dossier-actions">
+          <button type="button" class="ghost-btn" data-jump-graph="${p.name}">在关系图谱查看</button>
+          <button type="button" class="ghost-btn" data-open-peek="${p.name}" data-open-type="person">全部原文证据 (${p.experiences.length})</button>
+        </div>
+      </header>
+
+      <div class="dossier-body-grid">
+        <div>
+          ${hasPersona ? `
+            <section class="sec-block">
+              <div class="sec-head">
+                <h3>核心设定与说话习惯</h3>
+                <span>已自动读出第 0 章规划字段（修复旧版读丢 bug）</span>
+              </div>
+              <div class="persona-grid">
+                ${p.persona.map((f) => `<div class="persona-field ${f.full ? 'full' : ''}"><label>${f.label}</label><p>${f.value}</p></div>`).join('')}
+              </div>
+            </section>
+          ` : ''}
+
+          <section class="sec-block">
+            <div class="sec-head">
+              <h3>近期经历轨迹（直出主屏，不再关进弹窗）</h3>
+              <span>共 ${p.experiences.length} 段</span>
+            </div>
+            <div class="xp-timeline">
+              ${p.experiences.map((e) => `
+                <div class="xp-row">
+                  <span class="xp-ch">第 ${e.ch} 章</span>
+                  <div>${e.text}<span class="xp-loc">${e.loc}</span></div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          ${p.items.length ? `
+            <section class="sec-block">
+              <div class="sec-head"><h3>随身与关键物品</h3><span>${p.items.length} 件</span></div>
+              <div class="item-chips">
+                ${p.items.map((it) => `<button type="button" class="item-chip" data-open-peek="${it.name}" data-open-type="item"><strong>${it.name}</strong><small>${it.note}</small></button>`).join('')}
+              </div>
+            </section>
+          ` : ''}
+        </div>
+
+        <div>
+          <section class="sec-block">
+            <div class="sec-head"><h3>最新状态与出场写照</h3></div>
+            <div class="snapshot-row">${p.latestState}</div>
+          </section>
+
+          <section class="sec-block">
+            <div class="sec-head"><h3>关键关系</h3><span>${p.relations.length} 人</span></div>
+            ${p.relations.length ? p.relations.map((r) => `
+              <div class="rel-card" data-jump-person="${r.person}">
+                <div class="rel-top"><strong>${r.person} · ${r.rel}</strong><span style="font-size:11.5px;color:var(--c-text-mute);">${r.span}</span></div>
+                <p class="rel-quote">${r.quote}</p>
+              </div>
+            `).join('') : `<p style="margin:0;font-size:13px;color:var(--c-text-mute);">正文中暂无直接互动连线，待后续章节展开。</p>`}
+          </section>
+
+          <div>
+            <button type="button" class="audit-link" data-open-peek="${p.name}" data-open-type="person">
+              核对全部正文证据与别名编辑（Side Peek）›
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  document.getElementById('castSearchInput').addEventListener('input', renderCastList);
+
+  /* ─── Render View 2: 关系与势力图谱 ─── */
+  function syncGraphSelectors() {
+    const ds = GRAPH_DATASETS[graphDatasetKey];
+    const scrub = document.getElementById('chapterScrub');
+    scrub.max = ds.maxChapter;
+    if (graphChapterCap > ds.maxChapter) graphChapterCap = ds.maxChapter;
+    scrub.value = graphChapterCap;
+    document.getElementById('chapterScrubLabel').textContent = `第 ${graphChapterCap} 章`;
+
+    const opts = ds.nodes.map((n) => `<option value="${n.id}">${n.id}</option>`).join('');
+    const ps = document.getElementById('pathStart');
+    const pe = document.getElementById('pathEnd');
+    ps.innerHTML = `<option value="">选择起点</option>${opts}`;
+    pe.innerHTML = `<option value="">选择终点</option>${opts}`;
+  }
+
+  function computeBfs(nodes, edges, startId, endId) {
+    if (!startId || !endId || startId === endId) return [];
+    const adj = new Map();
+    nodes.forEach((n) => adj.set(n.id, []));
+    edges.forEach((e) => {
+      if (adj.has(e.source) && adj.has(e.target)) {
+        adj.get(e.source).push(e.target);
+        adj.get(e.target).push(e.source);
+      }
+    });
+    const q = [startId];
+    const vis = new Set([startId]);
+    const prev = new Map();
+    while (q.length) {
+      const cur = q.shift();
+      if (cur === endId) {
+        const path = [];
+        for (let at = endId; at != null; at = prev.get(at)) path.unshift(at);
+        return path;
+      }
+      for (const nxt of (adj.get(cur) || [])) {
+        if (!vis.has(nxt)) { vis.add(nxt); prev.set(nxt, cur); q.push(nxt); }
+      }
+    }
+    return [];
+  }
+
+  function renderGraph() {
+    const ds = GRAPH_DATASETS[graphDatasetKey];
+    const svg = document.getElementById('graphSvg');
+    const style = getComputedStyle(document.documentElement);
+    const col = (varName) => style.getPropertyValue(varName).trim() || '#8a5a32';
+
+    if (graphMode === 'factions') {
+      document.getElementById('graphFilterBar').innerHTML = '';
+      document.getElementById('unlinkedTray').innerHTML = '<span style="color:var(--c-text-mute);">势力阵营视图与人物关系共享同一画布壳 · 点击成员胶囊切入个人关系</span>';
+      document.getElementById('graphStatusHint').textContent = `${ds.factions.length} 个阵营势力`;
+      const totalFac = ds.factions.length;
+      const span = totalFac === 2 ? 320 : 275;
+      const startX = 460 - ((totalFac - 1) * span) / 2;
+      svg.innerHTML = ds.factions.map((fac, idx) => {
+        const cx = startX + idx * span;
+        const cy = 285;
+        const r = 98;
+        return `
+          <g>
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="var(--c-surface)" stroke="var(--c-brand)" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <text x="${cx}" y="${cy - 48}" text-anchor="middle" font-size="14.5" font-weight="700" fill="var(--c-brand)" font-family="var(--font-display)">${fac.id}</text>
+            ${fac.members.map((m, mi) => {
+              const mx = cx + (mi - (fac.members.length - 1) / 2) * 90;
+              const my = cy + 16;
+              return `
+                <g style="cursor:pointer" data-faction-member="${m}">
+                  <rect x="${mx - 39}" y="${my - 17}" width="78" height="34" rx="17" fill="var(--c-surface-soft)" stroke="var(--c-text-soft)" stroke-width="1.4"/>
+                  <text x="${mx}" y="${my + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--c-text)">${m}</text>
+                </g>
+              `;
+            }).join('')}
+            <text x="${cx}" y="${cy + r + 24}" text-anchor="middle" font-size="12" fill="var(--c-text-mute)">${fac.note}</text>
+          </g>
+        `;
+      }).join('');
+      renderGraphInspector(ds);
+      return;
+    }
+
+    // Filter nodes & edges up to graphChapterCap
+    const visNodes = ds.nodes.filter((n) => n.firstCh <= graphChapterCap);
+    const visIds = new Set(visNodes.map((n) => n.id));
+    const rawEdges = ds.edges.filter((e) => visIds.has(e.source) && visIds.has(e.target) && e.firstCh <= graphChapterCap);
+    const visEdges = rawEdges.filter((e) => !hiddenCats.has(e.cat));
+
+    // Relation categories actually present in dataset (no zero-count spam!)
+    const presentCats = [...new Set(rawEdges.map((e) => e.cat))];
+    document.getElementById('graphFilterBar').innerHTML = presentCats.map((c) => {
+      const meta = CAT_LABELS[c];
+      const cnt = rawEdges.filter((e) => e.cat === c).length;
+      const off = hiddenCats.has(c);
+      return `<button type="button" class="rel-filter-pill ${off ? 'off' : ''}" data-rcat="${c}">
+        <span class="rel-dot" style="background:${col(meta.css)}"></span>${meta.label} (${cnt})
+      </button>`;
+    }).join('');
+    document.querySelectorAll('[data-rcat]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const c = b.getAttribute('data-rcat');
+        if (hiddenCats.has(c)) hiddenCats.delete(c); else hiddenCats.add(c);
+        renderGraph();
+      });
+    });
+
+    // Connected degrees & unlinked tray
+    const degMap = new Map();
+    visNodes.forEach((n) => degMap.set(n.id, 0));
+    visEdges.forEach((e) => { degMap.set(e.source, (degMap.get(e.source) || 0) + 1); degMap.set(e.target, (degMap.get(e.target) || 0) + 1); });
+    const unlinked = visNodes.filter((n) => degMap.get(n.id) === 0);
+    document.getElementById('unlinkedTray').innerHTML = unlinked.length
+      ? `<span style="color:var(--c-text-mute);">待连线人物（清晰展示不隐身）：</span>` + unlinked.map((u) => `<button type="button" class="unlinked-chip" data-focus-node="${u.id}">${u.id} · ${u.role}</button>`).join('')
+      : `<span style="color:var(--c-text-mute);">当前范围所有人物已建立关系连线</span>`;
+
+    // Focus 1-hop neighbors if scope === 'ego'
+    const egoSet = new Set();
+    if (graphScope === 'ego' && graphSelectedNode) {
+      egoSet.add(graphSelectedNode);
+      visEdges.forEach((e) => {
+        if (e.source === graphSelectedNode) egoSet.add(e.target);
+        if (e.target === graphSelectedNode) egoSet.add(e.source);
+      });
+    }
+
+    const pathPairs = new Set();
+    for (let i = 0; i < activePathIds.length - 1; i++) {
+      pathPairs.add(activePathIds[i] + '|' + activePathIds[i + 1]);
+      pathPairs.add(activePathIds[i + 1] + '|' + activePathIds[i]);
+    }
+    const pathNodes = new Set(activePathIds);
+
+    document.getElementById('graphStatusHint').textContent = `${visNodes.length} 位人物 · ${visEdges.length} 段连线${activePathIds.length ? ` · 高亮路径 ${activePathIds.join(' → ')}` : ''}`;
+
+    // Draw Edges first
+    const byId = new Map(visNodes.map((n) => [n.id, n]));
+    const edgesSvg = visEdges.map((e) => {
+      const a = byId.get(e.source), b = byId.get(e.target);
+      if (!a || !b) return '';
+      const color = col(CAT_LABELS[e.cat]?.css || '--viz-neutral');
+      const isEdgeSel = graphSelectedEdge === e.id;
+      const inPath = pathPairs.has(a.id + '|' + b.id);
+      const dimmed = (activePathIds.length && !inPath) || (graphScope === 'ego' && !(egoSet.has(a.id) && egoSet.has(b.id)));
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      return `
+        <g style="cursor:pointer;opacity:${dimmed ? 0.22 : 1}" data-pick-edge="${e.id}">
+          <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${isEdgeSel || inPath ? col('--c-brand') : color}" stroke-width="${isEdgeSel || inPath ? 3.5 : 2}" />
+          <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="transparent" stroke-width="18" />
+          <rect x="${mx - 38}" y="${my - 11}" width="76" height="22" rx="11" fill="${col('--c-surface')}" stroke="${isEdgeSel ? col('--c-brand') : col('--c-border-strong')}" stroke-width="1"/>
+          <text x="${mx}" y="${my + 4}" text-anchor="middle" font-size="11" font-weight="600" fill="${col('--c-text')}">${e.label}</text>
+        </g>
+      `;
+    }).join('');
+
+    // Draw Nodes (center focused, crisp non-ghost visibility with 1-char seal + full label below)
+    const nodesSvg = visNodes.map((n) => {
+      const r = n.tier === 'core' ? 24 : n.tier === 'major' ? 19 : 16;
+      const isSel = graphSelectedNode === n.id && !graphSelectedEdge;
+      const inPath = pathNodes.has(n.id);
+      const dimmed = (activePathIds.length && !inPath) || (graphScope === 'ego' && !egoSet.has(n.id));
+      const fill = isSel || inPath ? col('--c-brand') : col('--c-surface');
+      const stroke = isSel || inPath ? col('--c-brand') : degMap.get(n.id) === 0 ? col('--c-border-strong') : col('--c-text-soft');
+      const dash = degMap.get(n.id) === 0 ? 'stroke-dasharray="4 3"' : '';
+      return `
+        <g style="cursor:pointer;opacity:${dimmed ? 0.28 : 1}" data-focus-node="${n.id}">
+          ${n.tier === 'core' ? `<circle cx="${n.x}" cy="${n.y}" r="${r + 6}" fill="none" stroke="${col('--c-brand')}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.65"/>` : ''}
+          <circle cx="${n.x}" cy="${n.y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${isSel ? 2.5 : 1.5}" ${dash}/>
+          <text x="${n.x}" y="${n.y + 5}" text-anchor="middle" font-family="var(--font-display)" font-size="${n.tier === 'core' ? 15 : 13}" font-weight="700" fill="${isSel || inPath ? col('--c-brand-on') : col('--c-brand')}">${n.id.slice(0, 1)}</text>
+          <text x="${n.x}" y="${n.y + r + 17}" text-anchor="middle" font-size="12" font-weight="600" fill="${col('--c-text')}">${n.id} <tspan fill="${col('--c-text-mute')}" font-size="10.5">${n.ch}章</tspan></text>
+        </g>
+      `;
+    }).join('');
+
+    svg.innerHTML = edgesSvg + nodesSvg;
+
+    document.querySelectorAll('[data-focus-node]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        graphSelectedEdge = null;
+        graphSelectedNode = el.getAttribute('data-focus-node');
+        renderGraph();
+      });
+    });
+    document.querySelectorAll('[data-pick-edge]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        graphSelectedEdge = el.getAttribute('data-pick-edge');
+        renderGraph();
+      });
+    });
+
+    renderGraphInspector(ds);
+  }
+
+  function renderGraphInspector(ds) {
+    const box = document.getElementById('graphInspector');
+    if (graphMode === 'factions') {
+      box.innerHTML = `<h3 style="margin:0;font-family:var(--font-display);font-size:18px;">势力阵营总览</h3>` + ds.factions.map((f) => `
+        <div class="rel-card">
+          <strong>${f.id}</strong>
+          <p class="rel-quote" style="margin-top:4px;">${f.note}</p>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+            ${f.members.map((m) => `<button type="button" class="unlinked-chip" data-faction-member="${m}">${m}</button>`).join('')}
+          </div>
+        </div>
+      `).join('');
+      return;
+    }
+
+    if (graphSelectedEdge) {
+      const e = ds.edges.find((x) => x.id === graphSelectedEdge);
+      if (e) {
+        box.innerHTML = `
+          <div>
+            <span class="dossier-role-tag">双人关系演进</span>
+            <h3 style="margin:8px 0 4px;font-family:var(--font-display);font-size:20px;">${e.source} ↔ ${e.target}</h3>
+            <p style="margin:0;font-size:12.5px;color:var(--c-text-mute);">交集章节：第 ${e.chapters.join('、')} 章</p>
+          </div>
+          <div style="border-top:1px solid var(--c-border);padding-top:12px;">
+            <strong style="font-size:12px;color:var(--c-text-mute);display:block;margin-bottom:6px;">关系变化阶段</strong>
+            ${e.allTypes.map((t) => `<div style="font-size:13px;padding:4px 0;">• ${t}</div>`).join('')}
+          </div>
+          <div style="border-top:1px solid var(--c-border);padding-top:12px;">
+            <strong style="font-size:12px;color:var(--c-text-mute);display:block;margin-bottom:6px;">原文支撑</strong>
+            <div class="snapshot-row">${e.quote}</div>
+          </div>
+          <button type="button" class="ghost-btn" data-back-node-inspector="1">返回当前人物简档</button>
+        `;
+        return;
+      }
+    }
+
+    const n = ds.nodes.find((x) => x.id === graphSelectedNode) || ds.nodes[0];
+    const rels = ds.edges.filter((e) => e.source === n.id || e.target === n.id);
+    box.innerHTML = `
+      <div>
+        <span class="dossier-role-tag">${n.role} · ${n.org}</span>
+        <h3 style="margin:8px 0 4px;font-family:var(--font-display);font-size:22px;">${n.id}</h3>
+        <p style="margin:0;font-size:12.5px;color:var(--c-text-mute);">已出场 ${n.ch} 章 · 点击画布保留原地浏览，不踢回列表页</p>
+      </div>
+      <div class="snapshot-row">${n.summary}</div>
+      <div style="border-top:1px solid var(--c-border);padding-top:12px;display:grid;gap:8px;">
+        <strong style="font-size:12px;color:var(--c-text-mute);">相连关系 (${rels.length}) — 点击连线可查原文</strong>
+        ${rels.length ? rels.map((e) => {
+          const other = e.source === n.id ? e.target : e.source;
+          return `<div class="rel-card" data-inspect-edge="${e.id}"><div class="rel-top"><strong>→ ${other}</strong><span style="font-size:11.5px;color:var(--c-brand);">${e.label}</span></div><p class="rel-quote">${e.quote}</p></div>`;
+        }).join('') : `<p style="margin:0;font-size:12.5px;color:var(--c-text-mute);">本书正文暂未建立直接互动边，已在画布独立清晰标识。</p>`}
+      </div>
+      <div style="margin-top:auto;display:flex;gap:8px;">
+        <button type="button" class="write-btn" style="flex:1;justify-content:center;" data-jump-person-from-graph="${n.id}">打开完整档案</button>
+      </div>
+    `;
+  }
+
+  document.querySelectorAll('[data-gmode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      graphMode = btn.getAttribute('data-gmode');
+      document.querySelectorAll('[data-gmode]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderGraph();
+    });
+  });
+
+  document.querySelectorAll('[data-dataset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      graphDatasetKey = btn.getAttribute('data-dataset');
+      document.querySelectorAll('[data-dataset]').forEach((b) => b.classList.toggle('active', b === btn));
+      const ds = GRAPH_DATASETS[graphDatasetKey];
+      graphChapterCap = ds.maxChapter;
+      graphSelectedNode = ds.nodes[0].id;
+      graphSelectedEdge = null;
+      activePathIds = [];
+      document.getElementById('clearPathBtn').style.display = 'none';
+      hiddenCats.clear();
+      syncGraphSelectors();
+      renderGraph();
+    });
+  });
+
+  document.querySelectorAll('[data-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      graphScope = btn.getAttribute('data-scope');
+      document.querySelectorAll('[data-scope]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderGraph();
+    });
+  });
+
+  function updatePathLookup() {
+    const s = document.getElementById('pathStart').value;
+    const e = document.getElementById('pathEnd').value;
+    const ds = GRAPH_DATASETS[graphDatasetKey];
+    const visNodes = ds.nodes.filter((n) => n.firstCh <= graphChapterCap);
+    const visEdges = ds.edges.filter((ed) => ed.firstCh <= graphChapterCap && !hiddenCats.has(ed.cat));
+    activePathIds = computeBfs(visNodes, visEdges, s, e);
+    document.getElementById('clearPathBtn').style.display = (s || e) ? 'inline-block' : 'none';
+    renderGraph();
+  }
+  document.getElementById('pathStart').addEventListener('change', updatePathLookup);
+  document.getElementById('pathEnd').addEventListener('change', updatePathLookup);
+  document.getElementById('clearPathBtn').addEventListener('click', () => {
+    document.getElementById('pathStart').value = '';
+    document.getElementById('pathEnd').value = '';
+    activePathIds = [];
+    document.getElementById('clearPathBtn').style.display = 'none';
+    renderGraph();
+  });
+
+  document.getElementById('chapterScrub').addEventListener('input', (ev) => {
+    graphChapterCap = Number(ev.target.value);
+    document.getElementById('chapterScrubLabel').textContent = `第 ${graphChapterCap} 章`;
+    renderGraph();
+  });
+
+  document.getElementById('resetGraphViewBtn').addEventListener('click', () => {
+    graphSelectedEdge = null;
+    activePathIds = [];
+    graphScope = 'all';
+    document.querySelectorAll('[data-scope]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-scope') === 'all'));
+    renderGraph();
+  });
+
+  /* ─── Render View 4: 世界百科 ─── */
+  function renderWikiTable() {
+    document.getElementById('wikiTbody').innerHTML = WIKI_ENTRIES.map((w) => {
+      const parts = w.def.split('；').map((s) => {
+        const idx = s.indexOf('：');
+        return idx > 0 ? `<span class="attr-tag"><b>${s.slice(0, idx)}</b>${s.slice(idx + 1)}</span>` : `<span>${s}</span>`;
+      }).join('');
+      return `
+        <tr onclick="openEntityPeek('${w.name}','${w.entityType}')">
+          <td style="font-family:var(--font-display);font-weight:700;font-size:14px;">${w.name}</td>
+          <td><span class="dossier-role-tag">${w.type}</span></td>
+          <td style="font-size:12px;color:var(--c-text-mute);font-variant-numeric:tabular-nums;">${w.span}</td>
+          <td>${parts}</td>
+          <td style="text-align:right;color:var(--c-brand);font-size:12px;">侧览 ›</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  document.querySelectorAll('[data-wtab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wtab = btn.getAttribute('data-wtab');
+      document.querySelectorAll('[data-wtab]').forEach((b) => b.classList.toggle('active', b === btn));
+      document.getElementById('wikiEntriesPanel').style.display = wtab === 'entries' ? 'block' : 'none';
+      document.getElementById('wikiLocationsPanel').style.display = wtab === 'locations' ? 'grid' : 'none';
+      document.getElementById('wikiEditsPanel').style.display = wtab === 'edits' ? 'block' : 'none';
+    });
+  });
+
+  /* ─── Unified event delegation for dynamic DOM ─── */
+  document.addEventListener('click', (ev) => {
+    const jumpGraphBtn = ev.target.closest('[data-jump-graph]');
+    if (jumpGraphBtn) {
+      graphDatasetKey = 'short';
+      graphMode = 'relations';
+      graphChapterCap = GRAPH_DATASETS.short.maxChapter;
+      document.querySelectorAll('[data-dataset]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-dataset') === 'short'));
+      document.querySelectorAll('[data-gmode]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-gmode') === 'relations'));
+      syncGraphSelectors();
+      graphSelectedNode = jumpGraphBtn.getAttribute('data-jump-graph');
+      graphSelectedEdge = null;
+      switchStudioTab('graph');
+      return;
+    }
+    const openPeekBtn = ev.target.closest('[data-open-peek]');
+    if (openPeekBtn) {
+      openEntityPeek(openPeekBtn.getAttribute('data-open-peek'), openPeekBtn.getAttribute('data-open-type'));
+      return;
+    }
+    const jumpPersonCard = ev.target.closest('[data-jump-person]');
+    if (jumpPersonCard) {
+      selectedPerson = jumpPersonCard.getAttribute('data-jump-person');
+      renderCastList();
+      renderDossier();
+      return;
+    }
+    const facMember = ev.target.closest('[data-faction-member]');
+    if (facMember) {
+      graphSelectedNode = facMember.getAttribute('data-faction-member');
+      graphMode = 'relations';
+      document.querySelectorAll('[data-gmode]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-gmode') === 'relations'));
+      renderGraph();
+      return;
+    }
+    if (ev.target.closest('[data-back-node-inspector]')) {
+      graphSelectedEdge = null;
+      renderGraph();
+      return;
+    }
+    const inspectEdgeCard = ev.target.closest('[data-inspect-edge]');
+    if (inspectEdgeCard) {
+      graphSelectedEdge = inspectEdgeCard.getAttribute('data-inspect-edge');
+      renderGraph();
+      return;
+    }
+    const jumpPersonFromGraph = ev.target.closest('[data-jump-person-from-graph]');
+    if (jumpPersonFromGraph) {
+      const targetName = jumpPersonFromGraph.getAttribute('data-jump-person-from-graph');
+      if (PERSONS.some((x) => x.name === targetName)) {
+        selectedPerson = targetName;
+        renderCastList();
+        renderDossier();
+        switchStudioTab('persons');
+      } else {
+        const node = GRAPH_DATASETS[graphDatasetKey].nodes.find((x) => x.id === targetName);
+        const rels = GRAPH_DATASETS[graphDatasetKey].edges.filter((e) => e.source === targetName || e.target === targetName);
+        openPeek({
+          type: '长篇压测示例档案',
+          name: targetName,
+          sub: `${(node && node.role) || '角色'} · ${(node && node.org) || ''} · 已出场 ${(node && node.ch) || 0} 章`,
+          sections: [
+            { title: '角色定位', items: [(node && node.summary) || '示例角色。'] },
+            { title: '关系证据 (' + rels.length + ' 条)', items: rels.length ? rels.map((r) => `<b>对 ${r.source === targetName ? r.target : r.source}（${r.label}）：</b>${r.quote}`) : ['暂无直接连线。'] },
+            { title: '提示', items: ['当前处于《百章多角色示例》演示数据集；切回顶部《末班车第十三人》即可直达真实左栏完整档案页。'] }
+          ]
+        });
+      }
+      return;
+    }
+  });
+
+  /* ─── Boot ─── */
+  renderCastList();
+  renderDossier();
+  syncGraphSelectors();
+  renderWikiTable();
+})();
+</script>
+</body>
+</html>

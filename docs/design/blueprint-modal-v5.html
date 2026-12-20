@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>《第十一次钟响》创作蓝图 · 真实材料预览</title>
+<style>
+  :root {
+    --c-bg: #f6f2e9; --c-surface: #fdfcf7; --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf; --c-border-strong: #d5ccb6;
+    --c-text: #23211d; --c-text-soft: #6b6557; --c-text-mute: #a49d8c;
+    --c-brand: #10b981; --c-brand-hover: #059669; --c-brand-soft: #d1fae5; --c-brand-faint: #ecfdf5;
+    --c-warning: #f59e0b;
+    --font-display: 'Source Han Serif SC','Noto Serif SC','Songti SC','STSong',serif;
+    --font-sans: -apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #e9e4d7; font-family: var(--font-sans); color: var(--c-text); padding: 40px 24px; -webkit-font-smoothing: antialiased; }
+  .page-wrap { max-width: 960px; margin: 0 auto; }
+  .hint { position: sticky; top: 12px; z-index: 20; background: var(--c-text); color: var(--c-surface); font-size: 12px; letter-spacing: .02em; padding: 10px 16px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 8px 24px rgb(35 33 29/.18); }
+
+  .cover { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 16px; padding: 26px 30px; margin-bottom: 18px; }
+  .cover .kicker { font-size: 10px; font-weight: 600; letter-spacing: .16em; color: var(--c-text-mute); text-transform: uppercase; }
+  .cover h1 { font-family: var(--font-display); font-size: 30px; font-weight: 600; letter-spacing: .04em; line-height: 1.4; margin-top: 6px; }
+  .cover .sub { font-size: 12.5px; color: var(--c-text-soft); margin-top: 8px; line-height: 1.9; }
+  .cover .stats { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .cover .stat { font-size: 11.5px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--c-border); color: var(--c-text-soft); background: var(--c-surface-soft); }
+  .cover .stat b { color: var(--c-text); font-weight: 600; }
+
+  .modal { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 16px; box-shadow: 0 24px 64px rgb(35 33 29/.22), 0 2px 8px rgb(35 33 29/.08); overflow: hidden; }
+  .modal-bar { display: flex; align-items: center; gap: 12px; padding: 13px 20px; border-bottom: 1px solid var(--c-border); }
+  .modal-bar .title { font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: .04em; }
+  .modal-bar .sub { font-size: 11px; color: var(--c-text-mute); letter-spacing: .03em; }
+
+  .split { display: grid; grid-template-columns: 178px 1fr; min-height: 520px; }
+  .side { border-right: 1px solid var(--c-border); background: var(--c-surface-soft); padding: 10px 8px; }
+  .group-label { font-size: 10px; font-weight: 600; letter-spacing: .12em; color: var(--c-text-mute); padding: 6px 12px 8px; }
+  .nav-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; border: none; background: transparent; border-radius: 9px; font-size: 12.5px; color: var(--c-text-soft); cursor: pointer; letter-spacing: .02em; text-align: left; }
+  .nav-item svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--c-text-mute); }
+  .nav-item:hover { background: rgb(35 33 29/.05); color: var(--c-text); }
+  .nav-item.on { background: var(--c-surface); color: var(--c-text); font-weight: 600; box-shadow: 0 1px 3px rgb(35 33 29/.08); }
+  .nav-item.on svg { color: var(--c-text); }
+  .nav-item .count { margin-left: auto; font-size: 10px; color: var(--c-text-mute); font-variant-numeric: tabular-nums; }
+  .nav-item.on .count { color: var(--c-brand); font-weight: 700; }
+
+  .content { padding: 22px 26px 26px; overflow-y: auto; max-height: 600px; }
+  .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--c-border); }
+  .card-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .05em; }
+  .card-note { font-size: 11px; color: var(--c-text-mute); letter-spacing: .04em; }
+  .legend { display: inline-flex; gap: 14px; margin-left: auto; font-size: 10.5px; color: var(--c-text-mute); }
+  .lg-dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 5px; }
+  .lg-dot.done { background: var(--c-brand); }
+  .lg-dot.future { background: var(--c-surface); border: 1px solid var(--c-border-strong); }
+
+  .rm-track { position: relative; display: flex; margin-top: 16px; }
+  .rm-track::before { content: ''; position: absolute; left: 0; right: 0; top: 9px; height: 2px; background: var(--c-border-strong); }
+  .rm-track::after { content: ''; position: absolute; left: 0; top: 9px; height: 2px; width: 22%; background: var(--c-brand); }
+  .rm-node { position: relative; flex: 1; text-align: center; }
+  .rm-node .dot { width: 20px; height: 20px; border-radius: 50%; margin: 0 auto; background: var(--c-surface); border: 2px solid var(--c-border-strong); position: relative; z-index: 1; }
+  .rm-node.done .dot { background: var(--c-brand); border-color: var(--c-brand); }
+  .rm-node.cur .dot { background: var(--c-text); border-color: var(--c-text); box-shadow: 0 0 0 4px var(--c-border); }
+  .rm-node .label { margin-top: 8px; font-size: 11px; color: var(--c-text-mute); letter-spacing: .03em; line-height: 1.5; }
+  .rm-node.cur .label { color: var(--c-text); font-weight: 700; }
+
+  .progress-card { display: flex; gap: 16px; align-items: flex-start; margin-top: 20px; }
+  .progress-num { flex-shrink: 0; text-align: center; padding: 14px 20px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); }
+  .progress-num .n { font-family: var(--font-display); font-size: 30px; font-weight: 600; line-height: 1.3; }
+  .progress-num .u { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .06em; }
+  .progress-info { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .p-label { font-size: 11px; color: var(--c-text-mute); letter-spacing: .06em; }
+  .p-value { font-size: 13px; color: var(--c-text); line-height: 1.75; }
+  .p-value b { font-weight: 600; color: var(--c-brand-hover); }
+
+  .plan-table { width: 100%; border-collapse: collapse; }
+  .plan-table th { text-align: left; font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); white-space: nowrap; }
+  .plan-table td { padding: 10px 10px; font-size: 12px; border-bottom: 1px solid var(--c-border); vertical-align: top; line-height: 1.7; color: var(--c-text-soft); }
+  .plan-table tr:last-child td { border-bottom: none; }
+  .vol-name { font-family: var(--font-display); font-size: 13px; font-weight: 600; color: var(--c-text); letter-spacing: .02em; white-space: nowrap; }
+  .badge { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 999px; letter-spacing: .05em; vertical-align: middle; margin-top: 3px; }
+  .badge-done { background: var(--c-brand-soft); color: var(--c-brand-hover); }
+  .badge-cur { background: var(--c-text); color: var(--c-surface); }
+  .badge-future { border: 1px solid var(--c-border-strong); color: var(--c-text-mute); }
+  .vol-theme { max-width: 220px; }
+  .climax { color: #92600a; }
+
+  .beat-table { width: 100%; border-collapse: collapse; }
+  .beat-table th { text-align: left; font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--c-border); }
+  .beat-table td { padding: 9px 10px; font-size: 12px; border-bottom: 1px solid var(--c-border); line-height: 1.7; color: var(--c-text-soft); }
+  .beat-stage { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; letter-spacing: .05em; border: 1px solid var(--c-border-strong); color: var(--c-text-soft); white-space: nowrap; }
+  .beat-stage.cur { background: var(--c-text); color: var(--c-surface); border-color: var(--c-text); }
+  .intensity { font-weight: 600; color: var(--c-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .fs-table { border: 1px solid var(--c-border); border-radius: 12px; overflow: hidden; }
+  .fs-row { display: grid; grid-template-columns: 44px 1fr 56px 56px 1fr; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--c-border); font-size: 12px; }
+  .fs-row:last-child { border-bottom: none; }
+  .fs-row.head { background: var(--c-surface-soft); font-size: 10.5px; letter-spacing: .1em; color: var(--c-text-mute); font-weight: 600; }
+  .fs-status { font-size: 10.5px; text-align: center; font-weight: 600; letter-spacing: .05em; }
+  .fs-live { color: var(--c-brand); } .fs-pending { color: var(--c-warning); } .fs-plan { color: var(--c-text-mute); }
+  .fs-seed { color: var(--c-text); } .fs-ch { color: var(--c-text-mute); }
+  .fs-plan { font-size: 11px; line-height: 1.6; }
+
+  .premise { padding: 16px 18px; border-radius: 12px; background: var(--c-surface-soft); border: 1px solid var(--c-border); font-family: var(--font-display); font-size: 14.5px; line-height: 2; letter-spacing: .02em; }
+  .mysteries { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .mystery { display: flex; gap: 10px; font-size: 13px; line-height: 1.8; color: var(--c-text-soft); }
+  .mystery .idx { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--c-border-strong); color: var(--c-text-mute); font-size: 10px; display: grid; place-items: center; margin-top: 2px; }
+  .mystery .plan { color: var(--c-text-mute); font-size: 11.5px; }
+
+  .rules { display: flex; flex-direction: column; gap: 6px; }
+  .rule { display: flex; gap: 10px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--c-border); background: var(--c-surface); font-size: 12.5px; line-height: 1.8; color: var(--c-text-soft); }
+  .rule .no { flex-shrink: 0; font-family: var(--font-display); font-size: 11px; font-weight: 600; color: var(--c-text-mute); margin-top: 2px; }
+
+  .char { padding: 12px 14px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-surface); margin-bottom: 8px; }
+  .char .name-row { display: flex; align-items: baseline; gap: 8px; }
+  .char .name { font-family: var(--font-display); font-size: 14px; font-weight: 600; }
+  .char .role { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .05em; }
+  .char .evo { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 11px; flex-wrap: wrap; }
+  .char .step { padding: 2px 8px; border-radius: 999px; background: var(--c-surface-soft); border: 1px solid var(--c-border); color: var(--c-text-mute); }
+  .char .step.cur { border-color: var(--c-brand-soft); background: var(--c-brand-faint); color: var(--c-brand-hover); font-weight: 600; }
+  .char .arrow { color: var(--c-text-mute); font-size: 10px; }
+  .char .state { margin-top: 6px; font-size: 12px; line-height: 1.75; color: var(--c-text-soft); }
+  .char .fun { margin-top: 5px; font-size: 11px; color: var(--c-text-mute); line-height: 1.7; }
+  .char .fun b { color: var(--c-text-soft); font-weight: 600; }
+
+  .ability { padding: 14px 16px; border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface); }
+  .ability .name { font-family: var(--font-display); font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .ability .name .tag { font-size: 10px; font-weight: 600; color: var(--c-brand-hover); border: 1px solid var(--c-brand-soft); background: var(--c-brand-faint); padding: 1px 7px; border-radius: 999px; }
+  .ability .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .ability .cell { padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 9px; background: var(--c-surface-soft); }
+  .ability .cell .label { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 3px; }
+  .ability .cell .value { font-size: 12.5px; line-height: 1.7; color: var(--c-text-soft); }
+  .ability .plan { margin-top: 10px; font-size: 12px; color: var(--c-text-soft); line-height: 1.8; }
+  .ability .plan b { color: var(--c-brand-hover); font-weight: 600; }
+
+  .forbidden { border: 1px solid rgb(245 158 11/.5); background: rgb(245 158 11/.06); border-radius: 12px; padding: 12px 16px; }
+  .forbidden .list { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
+  .forbidden .item { display: flex; gap: 9px; font-size: 12.5px; line-height: 1.75; color: #92600a; }
+  .forbidden .item::before { content: ''; flex-shrink: 0; width: 6px; height: 6px; margin-top: 8px; border-radius: 50%; background: var(--c-warning); }
+  .disc { display: flex; flex-direction: column; gap: 7px; }
+  .disc .item { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.75; color: var(--c-text-soft); }
+  .disc .item::before { content: ''; flex-shrink: 0; width: 5px; height: 5px; margin-top: 9px; border-radius: 50%; background: var(--c-border-strong); }
+
+  .sensory { border: 1px solid var(--c-border); border-radius: 12px; background: var(--c-surface-soft); padding: 12px 16px; }
+  .sensory .label { font-size: 10.5px; color: var(--c-text-mute); letter-spacing: .08em; margin-bottom: 6px; }
+  .sensory .item { font-size: 12px; line-height: 1.85; color: var(--c-text-soft); }
+  .sensory .item::before { content: '◈'; color: var(--c-text-mute); margin-right: 8px; font-size: 10px; }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+
+  <div class="hint">v5 · 用《第十一次钟响》真实创作材料生成的蓝图预览：总体结构 + 一卷50章大纲 + 节拍表 + 角色DNA + 进度汇总（已写1~10章）。左侧点卡切换。这就是蓝图未来该有的样子。</div>
+
+  <!-- 封面 -->
+  <div class="cover">
+    <div class="kicker">Creation Blueprint · 真实材料</div>
+    <h1>《第十一次钟响》创作蓝图</h1>
+    <div class="sub">失去十一分钟的事故重建师陆沉，被带进一座不属于任何年代的城市；为了离开，他必须找回自己的时间——却逐渐发现，这座城市正在执行的规则，正是他在那十一分钟里亲手设计的。</div>
+    <div class="stats">
+      <span class="stat">规格 <b>1000章 · 2800字/章 · 280万字</b></span>
+      <span class="stat">结构 <b>20卷 × 50章</b></span>
+      <span class="stat">视角 <b>第三人称限知 · 陆沉</b></span>
+      <span class="stat">进度 <b>10 / 1000 章 · 第1卷进行中</b></span>
+    </div>
+  </div>
+
+  <div class="modal">
+    <div class="modal-bar">
+      <span class="title">创作蓝图</span>
+      <span class="sub">未来规划 · 写作时注入 · 卷末自动滚动</span>
+    </div>
+    <div class="split">
+      <div class="side">
+        <div class="group-label">规划</div>
+        <button class="nav-item on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"/><path d="M12 8v4l2.5 2.5"/></svg>进度<span class="count">10/1000</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>篇纲<span class="count">20卷</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>节拍<span class="count">第1卷</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>伏笔<span class="count">7</span></button>
+        <div class="group-label" style="margin-top:12px">设定</div>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3L13 14l-4 1 1-4 8.4-8.4z"/></svg>主线</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>规则<span class="count">6</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>人物<span class="count">6</span></button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>能力<span class="count">1</span></button>
+        <div class="group-label" style="margin-top:12px">约束</div>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>禁止提前</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>纪律</button>
+      </div>
+
+      <div class="content" id="content"><!-- 默认进度，JS 渲染 --></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const CONTENT = {
+  '进度': `
+    <div class="card-head"><span class="card-title">进度</span><span class="card-note">已写 10章 · 目标 1000章 · 第1卷进行中</span></div>
+    <div class="rm-track" style="margin-top:18px">
+      <div class="rm-node"><div class="dot"></div><div class="label">第1卷<br>无时车站</div></div>
+      <div class="rm-node"><div class="dot"></div><div class="label">第2卷<br>逆行街区</div></div>
+      <div class="rm-node"><div class="dot"></div><div class="label">第3卷<br>借来的昨天</div></div>
+      <div class="rm-node"><div class="dot"></div><div class="label">……</div></div>
+      <div class="rm-node"><div class="dot"></div><div class="label">第20卷<br>第十一次钟响</div></div>
+    </div>
+    <div class="progress-card">
+      <div class="progress-num"><div class="n">10</div><div class="u">已写章 / 1000</div></div>
+      <div class="progress-info">
+        <div><div class="p-label">当前卷</div><div class="p-value">第一卷 无时车站（第1~50章）· 已完成 1/10 小篇</div></div>
+        <div><div class="p-label">续写入口 · 下一章</div><div class="p-value"><b>第11章《不能验证的过去》</b> —— 顾槐要求每人说出进入前的最后物件，陆沉发现规则禁止的不是谎言，而是无法验证的时间归属</div></div>
+        <div><div class="p-label">本章要完成的</div><div class="p-value">推进「不能验证的过去」；第12章白脸孩子正式现身（替换被删事实中的一个词）</div></div>
+        <div><div class="p-label">第一章后待验证</div><div class="p-value">第8章「顾槐不说过去」待继续验证；第9章「地图少一条安全通道」待埋设</div></div>
+      </div>
+    </div>`,
+  '篇纲': `
+    <div class="card-head"><span class="card-title">篇纲 · 20卷长线规划</span>
+      <span class="legend"><span class="lg-dot done"></span>已写/当前 <span class="lg-dot future"></span>未来</span></div>
+    <table class="plan-table">
+      <tr><th>卷</th><th>场域与核心命题</th><th>主要对手</th><th>主角代价</th><th>卷末爆点与入口</th></tr>
+      <tr><td><span class="vol-name">第一卷 无时车站</span><span class="badge badge-cur">当前</span></td><td class="vol-theme">车站没有列车，死者的死亡时间不断变化</td><td>站务长顾槐、伪证者周弥</td><td>失去母亲最后一段语音记忆</td><td class="climax">陆沉证明「凶手」不是杀人者，零号车票却写着他的名字</td></tr>
+      <tr><td><span class="vol-name">第二卷 逆行街区</span><span class="badge badge-future">未来</span></td><td class="vol-theme">每条街只允许一种方向的真实</td><td>巡街人、借名商会</td><td>失去自己的姓名来源</td><td class="climax">城市地图由陆沉童年画过，出口通往一座不存在的学校</td></tr>
+      <tr><td><span class="vol-name">第三卷 借来的昨天</span><span class="badge badge-future">未来</span></td><td class="vol-theme">记忆可以借用，但借记忆的人会继承债务</td><td>记忆经纪人白砚</td><td>失去一段与父亲有关的记忆</td><td class="climax">白砚指出陆沉曾主动把十一分钟交给阈城</td></tr>
+      <tr><td><span class="vol-name">第四卷 四号病院</span><span class="badge badge-future">未来</span></td><td class="vol-theme">医嘱会变成病情，诊断顺序决定生死</td><td>院长梁迟</td><td>失去痛觉判断能力的一部分</td><td class="climax">病历显示陆沉进入阈城前已死过一次</td></tr>
+      <tr><td><span class="vol-name">第五卷 黑雨剧场</span><span class="badge badge-future">未来</span></td><td class="vol-theme">观众投票让舞台角色暂时成真</td><td>导演「无面」、观众席的孩子</td><td>被迫牺牲一名盟友的公开身份</td><td class="climax">观众席坐着现实中的陆沉本人</td></tr>
+      <tr><td><span class="vol-name">第六卷 失踪的第零日</span><span class="badge badge-future">未来</span></td><td class="vol-theme">城市历史缺少真正的零日</td><td>档案抹除员</td><td>失去一卷完整的调查笔记</td><td class="climax">零日录像：阈城第一次钟响由陆沉按下</td></tr>
+      <tr><td><span class="vol-name">第七卷 影子公证所</span><span class="badge badge-future">未来</span></td><td class="vol-theme">同一身份可被两个人合法拥有</td><td>双生公证师</td><td>承认一个替身拥有自己的权利</td><td class="climax">替身说出只有陆沉失忆前才知道的密码</td></tr>
+      <tr><td><span class="vol-name">第八卷 盲区海关</span><span class="badge badge-future">未来</span></td><td class="vol-theme">跨过门槛交换一项身体或社会属性</td><td>海关总管许沉舟</td><td>失去对某位伙伴的信任证据</td><td class="climax">阈城外存在一片被现实承认的街区</td></tr>
+      <tr><td><span class="vol-name">第九卷 旧王庭</span><span class="badge badge-future">未来</span></td><td class="vol-theme">规则由人制定，制定者也须服从旧规则</td><td>末代城主、十二名誓约者</td><td>欠下整个城市一次承诺</td><td class="climax">城主承认陆沉是第一任「记录官」</td></tr>
+      <tr><td><span class="vol-name">第十卷 十一封遗书</span><span class="badge badge-future">未来</span></td><td class="vol-theme">每封遗书描述一种不同的未来</td><td>遗书收集者</td><td>必须销毁一封能救自己的遗书</td><td class="climax">第十一封遗书来自尚未出生的人</td></tr>
+      <tr><td><span class="vol-name">第十一卷 空白议会</span><span class="badge badge-future">未来</span></td><td class="vol-theme">没有身份的人可凭多数票获得权力</td><td>议长程见山</td><td>亲手让沈绮成为议会替罪羊</td><td class="climax">沈绮的弟弟站在规则另一侧</td></tr>
+      <tr><td><span class="vol-name">第十二卷 伪神塔</span><span class="badge badge-future">未来</span></td><td class="vol-theme">人们把无法解释的规则称为神谕</td><td>伪神「校钟人」</td><td>断时重构每次使用双倍失忆</td><td class="climax">阈城没有神，只有一台会学习的机器</td></tr>
+      <tr><td><span class="vol-name">第十三卷 时间盗窃案</span><span class="badge badge-future">未来</span></td><td class="vol-theme">现实中的人开始失去十一分钟</td><td>现实世界调查组</td><td>被迫回到现实并留下伙伴</td><td class="climax">第一桩时间盗窃案的受害者是陆沉本人</td></tr>
+      <tr><td><span class="vol-name">第十四卷 失控钟城</span><span class="badge badge-future">未来</span></td><td class="vol-theme">多条冲突规则同时生效</td><td>失控后的阈城系统</td><td>每个幸存者承担一条规则</td><td class="climax">顾槐恢复完整记忆，承认一直替陆沉守门</td></tr>
+      <tr><td><span class="vol-name">第十五卷 归零档案馆</span><span class="badge badge-future">未来</span></td><td class="vol-theme">被删除的事实以人的形式留下</td><td>档案馆管理员「空页」</td><td>必须删除自己的第一段记忆</td><td class="climax">阈城蓝图来自一场现实事故报告</td></tr>
+      <tr><td><span class="vol-name">第十六卷 反向试炼</span><span class="badge badge-future">未来</span></td><td class="vol-theme">阈城把规则投放到现实城市</td><td>现实中的伪装执行者</td><td>让现实知道真相造成群体恐慌</td><td class="climax">爱人与陌生人收到同一张零号车票</td></tr>
+      <tr><td><span class="vol-name">第十七卷 终点不在城内</span><span class="badge badge-future">未来</span></td><td class="vol-theme">出口只是另一种进入方式</td><td>出口管理局</td><td>失去回到原人生的资格</td><td class="climax">所有人发现自己在不同版本的现实中</td></tr>
+      <tr><td><span class="vol-name">第十八卷 复写战争</span><span class="badge badge-future">未来</span></td><td class="vol-theme">多个版本的阈城争夺唯一真实</td><td>另一位陆沉</td><td>杀死一个拥有完整记忆的自己</td><td class="climax">另一位陆沉证明当前世界也可能是伪造的</td></tr>
+      <tr><td><span class="vol-name">第十九卷 第十一种证词</span><span class="badge badge-future">未来</span></td><td class="vol-theme">真实由承担后果的人决定</td><td>终审记录官</td><td>公开承认自己设计了第一条规则</td><td class="climax">只有陆沉的证词能让阈城停下</td></tr>
+      <tr><td><span class="vol-name">第二十卷 第十一次钟响</span><span class="badge badge-future">未来</span></td><td class="vol-theme">保留真相，还是归还每个人被夺走的时间</td><td>阈城自身与所有幸存者</td><td>放弃恢复自己的完整人生</td><td class="climax">现实多出十一分钟，陆沉却不在任何人的记忆里</td></tr>
+    </table>`,
+  '节拍': `
+    <div class="card-head"><span class="card-title">节拍 · 第一卷 无时车站</span><span class="card-note">情绪节拍表 · 卷级生成 · 写章锚点</span></div>
+    <table class="beat-table">
+      <tr><th>章节段</th><th>强度</th><th>主情绪</th><th>价值转折</th><th>代价与信息变化</th></tr>
+      <tr><td><span class="beat-stage">1-5</span></td><td class="intensity">8 → 8</td><td>恐惧、受辱、求生</td><td>被指认者 → 问题重定义者</td><td>得知车站按证词执行；第一次使用能力</td></tr>
+      <tr><td><span class="beat-stage">6-10</span></td><td class="intensity">6 → 8</td><td>追索、怀疑、失真</td><td>无车列车证明车站能制造诱导</td><td>沈绮隐瞒弟弟线索；站内时间倒退</td></tr>
+      <tr><td><span class="beat-stage cur">11-15</span></td><td class="intensity">7 → 9</td><td>争辩、反证、疼痛</td><td>伪造证据者不等于杀人者</td><td>陆沉失去母亲语音音色；周弥被规则标记</td></tr>
+      <tr><td><span class="beat-stage">16-20</span></td><td class="intensity">7 → 8</td><td>惊疑、身份恐惧</td><td>尸体可能是被保存的结果</td><td>众人脸被替换；沈绮童谣成为身份证据</td></tr>
+      <tr><td><span class="beat-stage">21-25</span></td><td class="intensity">6 → 8</td><td>分裂、交易、孤立</td><td>队伍无法互相作证</td><td>唐尧获得规则解释权；陆沉与沈绮登记为陌生人</td></tr>
+      <tr><td><span class="beat-stage">26-30</span></td><td class="intensity">7 → 9</td><td>探险、诱惑、争夺</td><td>零号站台确实存在</td><td>沈绮交出车票；假日志指向顾槐</td></tr>
+      <tr><td><span class="beat-stage">31-35</span></td><td class="intensity">8 → 9</td><td>记忆震荡、审判、失控</td><td>陆沉曾参与封站命令</td><td>第二次失去关键工作记忆；贺九被判定不存在</td></tr>
+      <tr><td><span class="beat-stage">36-40</span></td><td class="intensity">7 → 9</td><td>救援、怀疑、自我侵蚀</td><td>车站抹除的是证明成本</td><td>陆沉怀疑失忆在喂养车站；沈绮看见疑似弟弟</td></tr>
+      <tr><td><span class="beat-stage">41-45</span></td><td class="intensity">8 → 10</td><td>选择、牺牲、绝望</td><td>复制品是否值得被救</td><td>陆沉失去母亲脸部记忆；周弥被列车带走</td></tr>
+      <tr><td><span class="beat-stage">46-50</span></td><td class="intensity">9 → 10</td><td>终局推理、背叛、余震</td><td>死者不是被杀，而是被规则提前判死</td><td>顾槐交出零号车票；另一个陆沉出现</td></tr>
+    </table>
+    <div class="sensory" style="margin-top:12px">
+      <div class="label">第一卷必须保留的感官锚点</div>
+      <div class="item">车站空气有旧铁、湿纸和过热电线的味道</div>
+      <div class="item">每次钟响前，陆沉左手表带先收紧，像有人从表内侧拽住手腕</div>
+      <div class="item">无车列车经过时没有风，只有耳膜先被压住</div>
+      <div class="item">纸张、墨水、血液和灰尘都必须承担证据功能，不能只做装饰</div>
+    </div>`,
+  '伏笔': `
+    <div class="card-head"><span class="card-title">伏笔账本</span><span class="card-note">埋设 → 计划回收 · 按章埋收</span></div>
+    <div class="fs-table">
+      <div class="fs-row head"><span>状态</span><span>伏笔</span><span>埋设</span><span>回收</span><span>作用</span></div>
+      <div class="fs-row"><span class="fs-status fs-live">已埋</span><span class="fs-seed">零号车票上的陆沉姓名</span><span class="fs-ch">第1章</span><span class="fs-ch">50/600/1000</span><span class="fs-plan">证明主角与阈城的主动关系；第1章已落地，背面暂写死亡时间00:11</span></div>
+      <div class="fs-row"><span class="fs-status fs-live">已埋</span><span class="fs-seed">母亲语音里缺失的十一秒</span><span class="fs-ch">第3章</span><span class="fs-ch">150/750/990</span><span class="fs-plan">连接私人记忆与城市规则；已落地，只记得「如果你看见时间对不上…」</span></div>
+      <div class="fs-row"><span class="fs-status fs-live">已埋</span><span class="fs-seed">陆沉左手表停在00:11</span><span class="fs-ch">第1章</span><span class="fs-ch">300/650/1000</span><span class="fs-plan">标记多版本现实分界点；第3章曾短暂跳动一格</span></div>
+      <div class="fs-row"><span class="fs-status fs-live">验证中</span><span class="fs-seed">顾槐从不说「过去」</span><span class="fs-ch">第8章</span><span class="fs-ch">450/700</span><span class="fs-plan">暗示他是被规则重写过的人；待后续章继续验证</span></div>
+      <div class="fs-row"><span class="fs-status fs-live">验证中</span><span class="fs-seed">站内地图少一条安全通道</span><span class="fs-ch">第9章</span><span class="fs-ch">49/300</span><span class="fs-plan">导向阈城零日入口；第9章已发现，待正式埋设</span></div>
+      <div class="fs-row"><span class="fs-status fs-pending">未埋</span><span class="fs-seed">沈绮寻找的弟弟编号</span><span class="fs-ch">第6章</span><span class="fs-ch">550/800</span><span class="fs-plan">揭示规则执行者并非纯粹反派</span></div>
+      <div class="fs-row"><span class="fs-status fs-pending">未埋</span><span class="fs-seed">每卷出现一次的无脸孩子</span><span class="fs-ch">第12章</span><span class="fs-ch">500/750/1000</span><span class="fs-plan">代表被删除的第一位证人；第12章正式出场</span></div>
+    </div>`,
+  '主线': `
+    <div class="card-head"><span class="card-title">主线</span><span class="card-note">一句话主线 · 长线谜团</span></div>
+    <p class="premise">失去人生中关键十一分钟的事故重建师陆沉，被带进一座不属于任何年代的城市；为了离开，他必须找回自己的时间，却逐渐发现这座城市正在执行的规则，正是他在那十一分钟里亲手设计的。</p>
+    <div class="mysteries">
+      <div class="mystery"><span class="idx">1</span><span>陆沉失去的十一分钟到底发生了什么？<span class="plan">→ 第1~19卷渐进，第20卷终局</span></span></div>
+      <div class="mystery"><span class="idx">2</span><span>阈城是自然形成的异世界、某种实验，还是一套被人执行的「证词机器」？<span class="plan">→ 第12卷确认：没有神，只有会学习的机器</span></span></div>
+      <div class="mystery"><span class="idx">3</span><span>为什么每一名进入者都与一桩现实中的时间事故有关？<span class="plan">→ 第13卷：第一桩时间盗窃案受害者是陆沉</span></span></div>
+      <div class="mystery"><span class="idx">4</span><span>陆沉是被选中的受害者，还是阈城的第一位设计者？<span class="plan">→ 第9卷：第一任「记录官」；第19卷公开承认</span></span></div>
+      <div class="mystery"><span class="idx">5</span><span>如果离开会把规则带回现实，「逃出去」是否仍是正确答案？<span class="plan">→ 第16卷反转投放现实；第20卷终局抉择</span></span></div>
+    </div>`,
+  '规则': `
+    <div class="card-head"><span class="card-title">规则</span><span class="card-note">世界核心规则 · 6条铁律 · 写章注入</span></div>
+    <div class="rules">
+      <div class="rule"><span class="no">01</span>阈城只在现实世界的「空白分钟」出现，进入者都曾失去过一段无法解释的时间</div>
+      <div class="rule"><span class="no">02</span>城内每次钟响激活一条城市条款，条款必须被满足、钻空或证明自相矛盾，不能靠破坏钟楼解决</div>
+      <div class="rule"><span class="no">03</span>事实、证词和记忆不是同一层级。三名互不串通的人重复同一证词，只能改变低层级事实，不能直接改写人的动机</div>
+      <div class="rule"><span class="no">04</span>「断时重构」只能根据物证、空间和行动后果重建缺失的十一分钟；每重建一次失去一段与线索等价的私人记忆</div>
+      <div class="rule"><span class="no">05</span>能力不是答案机。错误重构会生成对他本人真实、对世界却危险的假记忆，让后续推理更困难</div>
+      <div class="rule"><span class="no">06</span>钟响不是倒计时，而是审判阶段切换。第十一次钟响后，所有未解决的条款会回溯到进入者原本的现实</div>
+    </div>`,
+  '人物': `
+    <div class="card-head"><span class="card-title">人物状态</span><span class="card-note">初始 → 当前（第10章结束）→ 本章推进</span></div>
+    <div class="char">
+      <div class="name-row"><span class="name">陆沉</span><span class="role">主角 · 事故重建师 · 29岁</span></div>
+      <div class="evo"><span class="step">初始：醒来</span><span class="arrow">→</span><span class="step cur">当前：确认顾槐是第一谎言者</span><span class="arrow">→</span><span class="step">第11章：追查顾槐可验证过去</span></div>
+      <div class="state">手表停在00:11；尚未使用断时重构（监控显示他曾在众人醒来前坐起并对轨道说话）；零号车票被取走；紧张时表带勒进皮肤</div>
+      <div class="fun"><b>角色弧线：</b>从「只相信可验证事实」走向承认人的选择和承诺也是事实的一部分。</div>
+    </div>
+    <div class="char">
+      <div class="name-row"><span class="name">沈绮</span><span class="role">旧档案修复员 · 27岁</span></div>
+      <div class="evo"><span class="step">初始：隐瞒编号</span><span class="arrow">→</span><span class="step cur">当前：持有R-011冲突记录与沈砚照片</span><span class="arrow">→</span><span class="step">第11章：封锁通道前等待开门</span></div>
+      <div class="state">已公开转乘单（盖章00:18），隐瞒其背面与沈砚有关的编号后半段；激动时折纸边；说谎不看脸而看对方手上的物件</div>
+      <div class="fun"><b>反馈功能：</b>识别伪证、拆穿主角过快的自信、在关键推理处提出第二种解释。</div>
+    </div>
+    <div class="char">
+      <div class="name-row"><span class="name">顾槐</span><span class="role">站务长 · 外表42岁 · 第一卷主要对手</span></div>
+      <div class="evo"><span class="step">初始：公布条款</span><span class="arrow">→</span><span class="step cur">当前：第一句被车站判定为谎言</span><span class="arrow">→</span><span class="step">第11章：继续隐藏旧命令</span></div>
+      <div class="state">整理袖扣动作与广播确认同步（等待远程授权）；不说「你错了」，只说「这条解释暂时没有资格成立」；越接近真相句子越短</div>
+      <div class="fun"><b>真实功能：</b>不是纯反派——他用规则阻止陆沉提前知道自己曾是设计者。</div>
+    </div>
+    <div class="char">
+      <div class="name-row"><span class="name">唐尧</span><span class="role">前合同仲裁员 · 34岁</span></div>
+      <div class="evo"><span class="step">初始：谋求解释权</span><span class="arrow">→</span><span class="step cur">当前：获得临时见证资格</span><span class="arrow">→</span><span class="step">第11章：收集规则解释权</span></div>
+      <div class="state">喜欢补充限定条件，让一句话同时保留两种解释；曾把集体事故写成个人过失</div>
+      <div class="fun"><b>功能：</b>与陆沉竞争推理成果，偶尔提供有效解法，也把正确事实包装成对自己有利的版本。</div>
+    </div>
+    <div class="char">
+      <div class="name-row"><span class="name">贺九</span><span class="role">急救员 · 31岁 · 情绪代理人</span></div>
+      <div class="evo"><span class="step">初始：携带急救包</span><span class="arrow">→</span><span class="step cur">当前：处理周弥身体伤害</span><span class="arrow">→</span><span class="step">第11章：继续守护现实伤势</span></div>
+      <div class="state">曾在一场隧道事故中只救一人；句子短，把复杂判断翻译成「先救谁、谁会死」</div>
+      <div class="fun"><b>反馈功能：</b>把高智商争论拉回身体伤势、时间和现实后果；不追求真相优先级，只要求说清谁承担伤害。</div>
+    </div>
+    <div class="char">
+      <div class="name-row"><span class="name">零（白脸孩子）</span><span class="role">失物招领处的孩子 · 约十岁</span></div>
+      <div class="evo"><span class="step">初始：未现身</span><span class="arrow">→</span><span class="step cur">当前：在地图空白处留下「零号站台」</span><span class="arrow">→</span><span class="step">第12章：正式现身</span></div>
+      <div class="state">只在监控死角和钟响前后出现；只说别人说过的话但替换其中一个词；可能被城市删掉，可能只是系统观察者</div>
+      <div class="fun"><b>功能：</b>把读者注意力引向语言细节与被删除的事实，不负责直接解释世界观。</div>
+    </div>`,
+  '能力': `
+    <div class="card-head"><span class="card-title">能力状态</span><span class="card-note">断时重构 · 限制与代价</span></div>
+    <div class="ability">
+      <div class="name">断时重构 <span class="tag">已确认存在 · 尚未使用</span></div>
+      <div class="row">
+        <div class="cell"><div class="label">机制</div><div class="value">根据物证、空间和行动后果，重建缺失的十一分钟</div></div>
+        <div class="cell"><div class="label">限制</div><div class="value">只能处理与物证/空间/行动后果有关的缺失；不是答案机——错误重构会生成危险的假记忆</div></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div class="cell"><div class="label">代价</div><div class="value">每次重构失去一段与当前线索等价的私人记忆（本卷：语音音色 → 关键钢梁形状 → 母亲的脸）</div></div>
+        <div class="cell"><div class="label">计划</div><div class="value"><b>第15章第一次使用</b>：为救周弥，代价是忘记母亲语音的音色</div></div>
+      </div>
+      <div class="plan">能力只提供<b>重建路径</b>，不直接提供动机、凶手和最终答案——这是创作纪律，也是角色弧线的燃料。</div>
+    </div>`,
+  '禁止提前': `
+    <div class="card-head"><span class="card-title">禁止提前</span><span class="card-note">写章锚点 · 最高约束</span></div>
+    <div class="forbidden"><div class="list">
+      <div class="item">不提前解释「另一个陆沉」的身份</div>
+      <div class="item">不在第一卷直接揭示主角是设计者</div>
+      <div class="item">不让顾槐无理由放过主角——每次保护必须有旧命令或现实限制</div>
+      <div class="item">不提前解释零号车票背面的「你已经来过这里两次」</div>
+      <div class="item">能力不直接给出凶手和最终答案</div>
+    </div></div>`,
+  '纪律': `
+    <div class="card-head"><span class="card-title">创作纪律</span><span class="card-note">写章锚点注入</span></div>
+    <div class="disc">
+      <div class="item">每章至少改变行动、信息、关系、资源或情绪中的一项</div>
+      <div class="item">每5章一次小反转；每10章一次明确的局势重排；每50章完成一个区域问题并抛出更大的问题</div>
+      <div class="item">推理必须给读者可回看的证据，不能只靠主角临场宣布答案</div>
+      <div class="item">反派的每次放过都必须有利益、规则或信息限制作为原因</div>
+      <div class="item">陆沉的能力只提供重建路径，不直接提供动机、凶手和最终答案</div>
+      <div class="item">黑暗来自选择的代价，不靠连续堆砌尸体或无意义猎奇</div>
+      <div class="item">每5章更新进度记录：人物位置、伤势、资源、关系、已知信息、能力代价、下一章最后动作</div>
+      <div class="item">每章结尾均为具体事件，不用「他不知道的是」式旁白悬念</div>
+    </div>`
+};
+document.querySelectorAll('.nav-item').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item').forEach((b) => b.classList.remove('on'));
+    btn.classList.add('on');
+    const t = btn.textContent.trim();
+    const key = Object.keys(CONTENT).find((k) => t.includes(k)) || '进度';
+    document.getElementById('content').innerHTML = CONTENT[key];
+  });
+});
+document.getElementById('content').innerHTML = CONTENT['进度'];
+</script>
+</body>
+</html>

@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>市场扫榜 · 生成规划整页接管 — 交互原型 v1</title>
+<style>
+  /* ── 与应用一致的设计 token（index.css / home-v2.css / market-v2.css） ── */
+  :root {
+    --hv2-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --hv2-amber: #b45309;
+    --hv2-amber-faint: #fdf3e3;
+    --c-bg: #f6f2e9;
+    --c-surface: #fdfcf7;
+    --c-surface-soft: #f4efe4;
+    --c-border: #e6dfcf;
+    --c-border-strong: #d5ccb6;
+    --c-text: #23211d;
+    --c-text-soft: #6b6557;
+    --c-text-mute: #a49d8c;
+    --c-brand: #10b981;
+    --c-brand-hover: #059669;
+    --c-brand-faint: #ecfdf5;
+    --c-brand-brown: #8a5a32;
+    --font-display: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+    --font-body: -apple-system, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: var(--font-body);
+    background: linear-gradient(180deg, var(--c-bg) 0%, var(--c-surface-soft) 100%);
+    color: var(--c-text);
+    min-height: 100vh;
+  }
+  button { font-family: inherit; cursor: pointer; }
+
+  .shell { max-width: 1180px; margin: 0 auto; padding: 34px 40px 90px; }
+
+  /* ── 原型提示条 + 控制条（评审用，非产品 UI） ── */
+  .proto-bar {
+    position: fixed; bottom: 20px; right: 20px; z-index: 90;
+    display: flex; gap: 8px; align-items: center;
+    background: rgb(35 33 29 / 0.92); color: #f6f2e9;
+    border-radius: 12px; padding: 9px 12px;
+    font-size: 12px; box-shadow: 0 6px 24px rgb(35 33 29 / 0.25);
+  }
+  .proto-bar b { font-weight: 600; margin-right: 2px; color: #cfc8b6; }
+  .proto-bar button {
+    border: 1px solid rgb(246 242 233 / 0.25); background: transparent; color: #f6f2e9;
+    border-radius: 8px; padding: 5px 12px; font-size: 12px; transition: all .18s var(--hv2-ease);
+  }
+  .proto-bar button.on, .proto-bar button:hover { background: #f6f2e9; color: #23211d; }
+
+  /* ── 刊头 ── */
+  .mast { padding-bottom: 18px; border-bottom: 1px solid var(--c-border); margin-bottom: 26px; }
+  .mast-kicker { font-size: 11px; letter-spacing: 0.32em; color: var(--c-brand-brown); }
+  .mast-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
+  .mast-title { font-family: var(--font-display); font-size: 30px; font-weight: 900; letter-spacing: 0.04em; margin-top: 6px; }
+  .mast-sub { margin-top: 8px; font-size: 13px; color: var(--c-text-soft); }
+  .mast-sub b { color: var(--hv2-amber); font-weight: 700; }
+
+  /* 流程刻度 */
+  .steps { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--c-text-mute); white-space: nowrap; }
+  .steps i { font-style: normal; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border); background: var(--c-surface); transition: all .3s var(--hv2-ease); }
+  .steps i.now { color: var(--c-brand-hover); border-color: var(--c-brand); background: var(--c-brand-faint); font-weight: 700; }
+  .steps i.done { color: var(--c-text-soft); border-color: var(--c-border-strong); }
+  .steps i.done::before { content: '✓ '; color: var(--c-brand-hover); }
+  .steps s { text-decoration: none; color: var(--c-text-mute); }
+
+  /* ── 通用卡片 ── */
+  .card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 14px; padding: 18px 20px; box-shadow: 0 1px 2px rgb(35 33 29 / 0.04); }
+  .h3 { font-family: var(--font-display); font-size: 14px; font-weight: 900; display: flex; align-items: center; gap: 7px; }
+  .h3 .tag { font-family: var(--font-body); font-size: 11px; font-weight: 500; color: var(--c-text-mute); }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .cell .k { font-size: 11.5px; font-weight: 700; color: var(--hv2-amber); margin-bottom: 7px; }
+  .cell .v { font-size: 12.5px; line-height: 1.8; color: var(--c-text-soft); }
+
+  .params { margin-top: 14px; border: 1px solid rgb(5 150 105 / 0.28); background: var(--c-brand-faint); border-radius: 14px; padding: 14px 16px; position: relative; }
+  .params .badge-new { position: absolute; top: -10px; right: 12px; background: var(--c-brand); color: #fff; font-size: 10px; padding: 2px 8px; border-radius: 6px; letter-spacing: 0.08em; }
+  .params .t { font-family: var(--font-display); font-size: 13px; font-weight: 900; color: var(--c-brand-hover); }
+  .params .row { display: flex; gap: 10px; margin-top: 11px; flex-wrap: wrap; }
+  .params .p { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 9px; padding: 7px 12px; font-size: 12px; color: var(--c-text-soft); }
+  .params .p b { color: var(--c-text); font-weight: 700; }
+  .params .note { margin-top: 10px; font-size: 11.5px; color: var(--c-text-mute); }
+
+  .btn-primary {
+    display: inline-flex; align-items: center; gap: 8px; border: none; border-radius: 11px;
+    padding: 11px 22px; font-size: 13.5px; font-weight: 700; color: #fff;
+    background: linear-gradient(150deg, var(--c-brand-hover), var(--c-brand));
+    box-shadow: 0 2px 8px rgb(5 150 105 / 0.3);
+    transition: transform .22s var(--hv2-ease), box-shadow .22s var(--hv2-ease);
+  }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 5px 16px rgb(5 150 105 / 0.35); }
+  .btn-primary:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+  .btn-ghost {
+    display: inline-flex; align-items: center; gap: 8px; border-radius: 11px; padding: 11px 20px;
+    font-size: 13px; font-weight: 600; color: var(--c-text-soft);
+    background: var(--c-surface); border: 1px solid var(--c-border); transition: all .2s var(--hv2-ease);
+  }
+  .btn-ghost:hover { color: var(--c-text); border-color: var(--c-border-strong); transform: translateY(-1px); }
+
+  /* ── 状态切换动画 ── */
+  .view { animation: viewin .5s var(--hv2-ease) both; }
+  @keyframes viewin { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+  [hidden] { display: none !important; }
+
+  /* ══ 方案A：生成中 · 整页接管 ══ */
+  .gen-wrap { display: grid; grid-template-columns: 380px 1fr; gap: 20px; align-items: stretch; }
+  .gen-stage-card { padding: 22px 22px 18px; display: flex; flex-direction: column; }
+  .gen-stages { margin-top: 18px; display: flex; flex-direction: column; gap: 4px; }
+  .gstage { display: flex; gap: 12px; padding: 11px 10px; border-radius: 11px; transition: background .3s var(--hv2-ease); align-items: flex-start; }
+  .gstage .ic {
+    flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 12px; border: 1.5px solid var(--c-border-strong); color: var(--c-text-mute); background: var(--c-surface);
+    transition: all .3s var(--hv2-ease);
+  }
+  .gstage .tx b { display: block; font-size: 13px; font-weight: 700; color: var(--c-text-mute); transition: color .3s var(--hv2-ease); }
+  .gstage .tx span { font-size: 11.5px; color: var(--c-text-mute); }
+  .gstage.on { background: var(--c-brand-faint); }
+  .gstage.on .ic { border-color: var(--c-brand); color: var(--c-brand-hover); font-weight: 900; }
+  .gstage.on .tx b { color: var(--c-brand-hover); }
+  .gstage.ok .ic { border-color: var(--c-brand); background: var(--c-brand); color: #fff; }
+  .gstage.ok .tx b { color: var(--c-text-soft); }
+  .spin { width: 13px; height: 13px; border: 2px solid rgb(5 150 105 / 0.25); border-top-color: var(--c-brand-hover); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .gen-live { padding: 22px 24px 18px; display: flex; flex-direction: column; }
+  .gen-counts { display: flex; gap: 34px; align-items: baseline; }
+  .gnum .v { font-family: var(--font-display); font-size: 42px; font-weight: 900; color: var(--hv2-amber); font-variant-numeric: tabular-nums; line-height: 1.05; }
+  .gnum .v small { font-size: 15px; font-weight: 700; margin-left: 3px; color: var(--hv2-amber); }
+  .gnum .k, .gen-live .k { font-size: 11.5px; color: var(--c-text-mute); margin-top: 5px; }
+  .bar { margin-top: 20px; height: 7px; border-radius: 99px; background: var(--c-surface-soft); border: 1px solid var(--c-border); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, var(--c-brand), var(--c-brand-hover)); transition: width .8s var(--hv2-ease); }
+  /* 排版中的"墨行"：示意文字正在落纸 */
+  .ink { margin-top: 20px; display: flex; flex-direction: column; gap: 9px; }
+  .ink i { display: block; height: 9px; border-radius: 5px; background: linear-gradient(90deg, rgb(35 33 29 / 0.07), rgb(35 33 29 / 0.13), rgb(35 33 29 / 0.07)); background-size: 200% 100%; animation: inkmove 1.6s linear infinite; }
+  .ink i:nth-child(1) { width: 92%; animation-delay: 0s; }
+  .ink i:nth-child(2) { width: 78%; animation-delay: .12s; }
+  .ink i:nth-child(3) { width: 85%; animation-delay: .24s; }
+  .ink i:nth-child(4) { width: 55%; animation-delay: .36s; }
+  @keyframes inkmove { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .gen-foot { margin-top: auto; padding-top: 18px; display: flex; align-items: center; justify-content: space-between; }
+  .gen-hint { font-size: 11.5px; color: var(--c-text-mute); line-height: 1.7; }
+
+  /* ══ 方案B：弹窗变体 ══ */
+  .modal-mask { position: fixed; inset: 0; z-index: 60; background: rgb(35 33 29 / 0.42); display: grid; place-items: center; animation: fadein .3s var(--hv2-ease) both; }
+  @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+  .modal {
+    width: min(620px, calc(100vw - 60px)); background: var(--c-surface); border-radius: 18px;
+    border: 1px solid var(--c-border); box-shadow: 0 24px 70px rgb(35 33 29 / 0.35);
+    padding: 24px 26px 20px; animation: viewin .4s var(--hv2-ease) both;
+  }
+  .modal .mhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .modal .mtitle { font-family: var(--font-display); font-size: 18px; font-weight: 900; }
+  .modal .msub { margin-top: 4px; font-size: 12px; color: var(--c-text-mute); }
+  .modal .gen-stages { margin-top: 12px; }
+  .modal .gnum .v { font-size: 34px; }
+
+  /* ══ 结果页：成样 ══ */
+  .result-head-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: var(--c-brand-faint); border: 1px solid rgb(5 150 105 / 0.3); color: var(--c-brand-hover); font-size: 11.5px; font-weight: 700; }
+  .rgrid { display: grid; grid-template-columns: 1.15fr 1fr 1.15fr; gap: 14px; }
+  .rcard .h3 { margin-bottom: 12px; }
+  .rcard.lead { grid-row: span 2; }
+  .r-text { font-family: var(--font-display); font-size: 13.5px; line-height: 2.05; color: var(--c-text-soft); text-align: justify; }
+  .bible-row { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px dashed var(--c-border); font-size: 12.5px; line-height: 1.75; }
+  .bible-row:last-child { border-bottom: none; }
+  .bible-row .k { flex-shrink: 0; color: var(--hv2-amber); font-weight: 700; width: 64px; }
+  .bible-row .v { color: var(--c-text-soft); }
+  .vol { border: 1px solid var(--c-border); border-radius: 11px; background: var(--c-surface); margin-bottom: 8px; overflow: hidden; }
+  .vol summary { list-style: none; cursor: pointer; padding: 11px 14px; display: flex; align-items: center; gap: 10px; font-size: 12.5px; transition: background .18s var(--hv2-ease); }
+  .vol summary::-webkit-details-marker { display: none; }
+  .vol summary:hover { background: var(--c-brand-faint); }
+  .vol summary .vn { font-family: var(--font-display); font-weight: 900; color: var(--c-text); }
+  .vol summary .rng { color: var(--c-text-mute); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+  .vol summary .cnt { margin-left: auto; font-size: 11px; color: var(--c-brand-hover); background: var(--c-brand-faint); border: 1px solid rgb(5 150 105 / 0.25); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+  .vol .rails { padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 7px; }
+  .vol .rail { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--c-text-soft); }
+  .vol .rail em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--c-text-mute); width: 42px; }
+  .vol .rail .phase { background: var(--c-surface-soft); border: 1px solid var(--c-border); border-radius: 6px; padding: 1px 8px; font-size: 10.5px; }
+  .cta-bar { margin-top: 20px; display: flex; align-items: center; gap: 12px; }
+  .cta-bar .sp { flex: 1; }
+  .cta-note { font-size: 11.5px; color: var(--c-text-mute); }
+
+  /* toast */
+  .toast { position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); z-index: 99; background: rgb(35 33 29 / 0.94); color: #f6f2e9; font-size: 12.5px; padding: 10px 18px; border-radius: 10px; box-shadow: 0 8px 30px rgb(35 33 29 / 0.3); animation: viewin .3s var(--hv2-ease) both; }
+
+  @media (max-width: 980px) { .gen-wrap, .rgrid, .grid-4 { grid-template-columns: 1fr; } .shell { padding: 24px 20px 90px; } }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <!-- ═══════════ 刊头（三个状态共用，随状态变化） ═══════════ -->
+  <header class="mast">
+    <div class="mast-kicker" id="mKicker">清样台 · 付印前最后一眼</div>
+    <div class="mast-row">
+      <div>
+        <div class="mast-title" id="mTitle">新书设定候选</div>
+        <div class="mast-sub" id="mSub">对标 <b>《诗仙，诗圣，镇国公！》</b>：爽感骨架保留，世界观 / 身份 / 金手指全部换掉</div>
+      </div>
+      <div class="steps" id="mSteps">
+        <i class="done">扫榜</i><s>→</s><i class="done">拆解</i><s>→</s><i class="now">拍板</i><s>→</s><i>生成规划</i>
+      </div>
+    </div>
+  </header>
+
+  <!-- ═══════════ 状态1：拍板页（简化复刻，作为流程起点） ═══════════ -->
+  <section id="view-proof" class="view">
+    <div class="card">
+      <div class="h3">清样确认单 · 律政之王：开局反杀天价索赔 <span class="tag">看一眼完整设定，确认后直接生成全书规划</span></div>
+      <div class="grid-4" style="margin-top:14px;">
+        <div class="cell"><div class="k">一句话钩子</div><div class="v">被资本天价索赔逼到绝境，反手一条法条让对方倒赔。</div></div>
+        <div class="cell"><div class="k">主角反差</div><div class="v">外卖骑手，前世是民商法教授，底层身份与法学大佬反差</div></div>
+        <div class="cell"><div class="k">金手指 · 机制 / 限制 / 代价</div><div class="v">过目不忘所有现行法律、判例和合同漏洞，可即时援引反杀</div></div>
+        <div class="cell"><div class="k">关键人物</div><div class="v">对方法务总监，被驳倒后暗主角成为亦敌亦友</div></div>
+      </div>
+      <div style="margin-top:14px;">
+        <div class="cell"><div class="k">前 3 章钩子</div>
+          <div class="v">第1章 暴雨夜送餐迟到，被写字楼白领当众羞辱并索赔十万<br>第2章 当众背出民法典条款，反诉对方精神损害，法务脸绿<br>第3章 判赢小赔偿，对方集团法务部发来公开辩论挑战函</div>
+        </div>
+      </div>
+      <div class="params">
+        <span class="badge-new">改版新增</span>
+        <div class="t">规划参数 <span style="font-family:var(--font-body);font-size:11.5px;font-weight:500;color:var(--c-text-mute)">每项均为系统推荐值，拍板前可微调 —— 改参数不影响已拍板的设定</span></div>
+        <div class="row">
+          <span class="p">作品类型 <b>长篇</b></span>
+          <span class="p">章节规划 <b>500 章 × 2200字</b></span>
+          <span class="p">平台 / 赛道 <b>番茄</b></span>
+          <span class="p">题材 <b>都市</b></span>
+          <span class="p">读者 <b>全频</b></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新增的显眼付印位：粘在确认单底部，不再"点了没反应" -->
+    <div class="card" style="margin-top:14px; display:flex; align-items:center; gap:16px; border-color: rgb(5 150 105 / 0.35); background: linear-gradient(165deg, var(--c-surface) 55%, var(--c-brand-faint));">
+      <div style="flex:1">
+        <div style="font-family:var(--font-display); font-size:15px; font-weight:900;">确认无误，付印生成全书规划</div>
+        <div style="font-size:12px; color:var(--c-text-mute); margin-top:4px;">预计 1–3 分钟 · 全程无需再填表 · 生成中整页展示进度，完成后直接在上方查看</div>
+      </div>
+      <button class="btn-primary" onclick="startGen()">✦ 确认生成规划</button>
+    </div>
+  </section>
+
+  <!-- ═══════════ 状态2A：生成中 · 整页接管（方案A） ═══════════ -->
+  <section id="view-generating" class="view" hidden>
+    <div class="gen-wrap">
+      <div class="card gen-stage-card">
+        <div class="h3">排印进度 <span class="tag">三阶段自动推进</span></div>
+        <div class="gen-stages">
+          <div class="gstage on" id="st0">
+            <div class="ic" id="ic0">1</div>
+            <div class="tx"><b>吸收对标拆解的爽感骨架</b><span>节奏结构 · 打脸点位 · 追读钩子</span></div>
+          </div>
+          <div class="gstage" id="st1">
+            <div class="ic" id="ic1">2</div>
+            <div class="tx"><b>套用避坑结论校准节奏</b><span>拆解里「要避开的问题」逐条过筛</span></div>
+          </div>
+          <div class="gstage" id="st2">
+            <div class="ic" id="ic2">3</div>
+            <div class="tx"><b>编排概要 → 圣经 → 大纲</b><span>500 章卷章切分 · 伏笔布点</span></div>
+          </div>
+        </div>
+        <div class="gen-foot">
+          <div class="gen-hint">生成结果：<b style="color:var(--c-text)">《律政之王：开局反杀天价索赔》</b><br>依据你拍板的清样设定 + 左上规划参数</div>
+          <button class="btn-ghost" onclick="cancelGen()">取消</button>
+        </div>
+      </div>
+      <div class="card gen-live">
+        <div class="gen-counts">
+          <div class="gnum"><div class="v"><span id="chars">0</span><small>字</small></div><div class="k">已生成字数</div></div>
+          <div class="gnum"><div class="v" style="color:var(--c-text)"><span id="clock">00:00</span></div><div class="k">已用时</div></div>
+          <div class="gnum"><div class="v" style="color:var(--c-text); font-size:22px;" id="eta">约 2 分钟</div><div class="k">预计剩余</div></div>
+        </div>
+        <div class="bar"><i id="barFill"></i></div>
+        <div class="ink" id="inkLines"><i></i><i></i><i></i><i></i></div>
+        <div class="gen-foot">
+          <div class="gen-hint">💡 正在流式生成 JSON 策划案，字数实时累计；<br>完成后本页自动切换为「成样 · 全书规划」，无需滚动查找。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 状态3：结果 · 全书规划成样页 ═══════════ -->
+  <section id="view-result" class="view" hidden>
+    <div class="card" style="border-color: rgb(5 150 105 / 0.35); background: linear-gradient(165deg, var(--c-surface) 55%, var(--c-brand-faint)); margin-bottom:14px;">
+      <div class="h3" style="font-size:16px;"><span style="color:var(--c-brand-hover)">✓</span> 全书规划已生成 <span class="tag">由清样设定 + 规划参数直接生成，可调整后再建书</span></div>
+      <div style="display:flex; gap:14px; margin-top:14px; flex-wrap:wrap;">
+        <button class="btn-primary" onclick="toast('原型示意：实际将跳转 /story/:id?chapter=1')">📖 进入写作页 →</button>
+        <button class="btn-ghost" onclick="startGen()">↻ 调整参数重新生成</button>
+        <button class="btn-ghost" onclick="showView('proof')">← 返回拍板</button>
+      </div>
+    </div>
+    <div class="rgrid">
+      <div class="card rcard lead">
+        <div class="h3">概要</div>
+        <div class="r-text">外卖骑手陈律被平台承包商刘大江以一次配送失误为由，索赔48.8万，面临倾家荡产。仲裁庭上，他当庭自辩，援引三条法条反让刘大江倒赔18.6万。没人知道，他脑子里住着一个民商法教授的灵魂，过目不忘所有法律、判例和合同漏洞。陈律反手起诉平台连带责任，当晚，一个加密硬盘从前世冤案中浮出。</div>
+      </div>
+      <div class="card rcard">
+        <div class="h3">圣经 <span class="tag">人设 · 金手指规则 · 世界规则</span></div>
+        <div class="bible-row"><span class="k">主角</span><span class="v">陈律：冷静犀利，藏锋于拙，嘴上不饶人；致命弱点是共情力过盛，容易替弱势者强行出头。</span></div>
+        <div class="bible-row"><span class="k">金手指</span><span class="v">过目不忘所有现行法律、判例、合同漏洞；代价：每次援引高阶判例会招致「法理反噬」头痛。</span></div>
+        <div class="bible-row"><span class="k">世界规则</span><span class="v">仲裁与诉讼程序必须合规；舆论审判可左右阶段胜负。</span></div>
+      </div>
+      <div class="card rcard">
+        <div class="h3">大纲 <span class="tag">卷 / 章框架 · 按规划参数自动切分</span></div>
+        <details class="vol" open><summary><span class="vn">第一卷 律政觉醒</span><span class="rng">第1-100章</span><span class="cnt">20 章</span></summary>
+          <div class="rails">
+            <div class="rail"><em>第1章</em><span>暴雨夜送餐迟到被当众羞辱并索赔十万</span><span class="phase">黄金开局</span></div>
+            <div class="rail"><em>第2章</em><span>当众背出民法典条款反诉精神损害</span><span class="phase">冲突爆发</span></div>
+            <div class="rail"><em>第3章</em><span>判赢小赔偿，收到公开辩论挑战函</span><span class="phase">钩子</span></div>
+          </div>
+        </details>
+        <details class="vol"><summary><span class="vn">第二卷 资本反扑</span><span class="rng">第101-200章</span><span class="cnt">11 章</span></summary></details>
+        <details class="vol"><summary><span class="vn">第三卷 联盟围剿</span><span class="rng">第201-300章</span><span class="cnt">11 章</span></summary></details>
+        <details class="vol"><summary><span class="vn">第四卷 真相浮现</span><span class="rng">第301-400章</span><span class="cnt">11 章</span></summary></details>
+        <details class="vol"><summary><span class="vn">第五卷 法槌终局</span><span class="rng">第401-500章</span><span class="cnt">11 章</span></summary></details>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ═══════════ 方案B：弹窗变体（叠在拍板页上） ═══════════ -->
+<div class="modal-mask" id="modalMask" hidden>
+  <div class="modal">
+    <div class="mhead">
+      <div>
+        <div class="mtitle">正在排印《律政之王》</div>
+        <div class="msub">清样设定 + 规划参数 → 全书规划 · 预计 1–3 分钟</div>
+      </div>
+      <button class="btn-ghost" style="padding:7px 14px; font-size:12px;" onclick="cancelGen()">取消</button>
+    </div>
+    <div class="gen-stages">
+      <div class="gstage on" id="mst0"><div class="ic" id="mic0">1</div><div class="tx"><b>吸收对标拆解的爽感骨架</b></div></div>
+      <div class="gstage" id="mst1"><div class="ic" id="mic1">2</div><div class="tx"><b>套用避坑结论校准节奏</b></div></div>
+      <div class="gstage" id="mst2"><div class="ic" id="mic2">3</div><div class="tx"><b>编排概要 → 圣经 → 大纲</b></div></div>
+    </div>
+    <div class="gen-counts" style="margin-top:14px;">
+      <div class="gnum"><div class="v"><span id="mchars">0</span><small>字</small></div><div class="k">已生成字数</div></div>
+      <div class="gnum"><div class="v" style="color:var(--c-text)"><span id="mclock">00:00</span></div><div class="k">已用时</div></div>
+      <div class="gnum"><div class="v" style="color:var(--c-text); font-size:20px;" id="meta">约 2 分钟</div><div class="k">预计剩余</div></div>
+    </div>
+    <div class="bar"><i id="mbarFill"></i></div>
+  </div>
+</div>
+
+<div class="proto-bar">
+  <b>原型控制</b>
+  <button id="btnA" class="on" onclick="setVariant('A')">方案A 整页接管</button>
+  <button id="btnB" onclick="setVariant('B')">方案B 弹窗</button>
+  <button onclick="resetFlow()">↺ 重放</button>
+</div>
+
+<script>
+  // ── 演示用模拟状态机：proof → generating(3阶段) → result ──
+  const $ = (id) => document.getElementById(id);
+  let variant = 'A';
+  let timer = null, clockTimer = null, t0 = 0;
+
+  const STAGES = [
+    { dur: 3200, label: '正在吸收对标拆解的爽感骨架…' },
+    { dur: 3200, label: '正在套用避坑结论校准节奏…' },
+    { dur: 4200, label: '正在编排概要 → 圣经 → 大纲…' },
+  ];
+  const TOTAL = STAGES.reduce((s, x) => s + x.dur, 0);
+  const TARGET_CHARS = 8600;
+
+  function setVariant(v) {
+    variant = v;
+    $('btnA').classList.toggle('on', v === 'A');
+    $('btnB').classList.toggle('on', v === 'B');
+    resetFlow();
+  }
+
+  function resetFlow() {
+    stopTimers();
+    $('modalMask').hidden = true;
+    showView('proof');
+  }
+
+  function showView(name) {
+    $('view-proof').hidden = name !== 'proof';
+    $('view-generating').hidden = name !== 'generating';
+    $('view-result').hidden = name !== 'result';
+    // 刊头随状态更新
+    const kicker = { proof: '清样台 · 付印前最后一眼', generating: '清样台 · 付印中', result: '清样台 · 成样' };
+    const title = { proof: '新书设定候选', generating: '正在排印《律政之王》', result: '全书规划已生成' };
+    const sub = {
+      proof: '对标 <b>《诗仙，诗圣，镇国公！》</b>：爽感骨架保留，世界观 / 身份 / 金手指全部换掉',
+      generating: '已锁定清样设定，正在按规划参数排印全书骨架',
+      result: '对标 <b>《诗仙，诗圣，镇国公！》</b> 的爽感骨架 · 设定原创',
+    };
+    $('mKicker').textContent = kicker[name];
+    $('mTitle').textContent = title[name];
+    $('mSub').innerHTML = sub[name];
+    const steps = $('mSteps').children;
+    const marks = { proof: [1, 1, 2, 0], generating: [2, 2, 2, 1], result: [2, 2, 2, 2] }; // 0待 1当前 2完成
+    [...marks[name]].forEach((m, i) => { steps[i * 2].className = m === 1 ? 'now' : m === 2 ? 'done' : ''; });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function startGen() {
+    stopTimers();
+    if (variant === 'A') {
+      showView('generating');
+    } else {
+      showView('proof');
+      $('modalMask').hidden = false;
+    }
+    ['st0','st1','st2'].forEach((s, i) => { $(s).className = 'gstage' + (i === 0 ? ' on' : ''); $(('ic'+i)).textContent = i + 1; });
+    ['mst0','mst1','mst2'].forEach((s, i) => { $(s).className = 'gstage' + (i === 0 ? ' on' : ''); $(('mic'+i)).textContent = i + 1; });
+    ['chars','mchars'].forEach(c => $(c).textContent = '0');
+    t0 = performance.now();
+    clockTimer = setInterval(tickClock, 500);
+    timer = requestAnimationFrame(tickChars);
+    // 阶段推进
+    let acc = 0;
+    STAGES.forEach((st, i) => {
+      setTimeout(() => setStage(i), acc);
+      acc += st.dur;
+    });
+    setTimeout(finishGen, acc + 400);
+  }
+
+  function setStage(i) {
+    for (let k = 0; k < 3; k++) {
+      const el = $('st' + k), ic = $('ic' + k), m1 = $('mst' + k), ic1 = $('mic' + k);
+      const cls = k < i ? 'gstage ok' : k === i ? 'gstage on' : 'gstage';
+      el.className = cls; m1.className = cls;
+      ic.innerHTML = k < i ? '✓' : k + 1; ic1.innerHTML = k < i ? '✓' : k + 1;
+    }
+    const pct = Math.round(((i + 0.6) / 3) * 100);
+    $('barFill').style.width = pct + '%';
+    $('mbarFill').style.width = pct + '%';
+    $('eta').textContent = i === 2 ? '即将完成' : '约 ' + (2 - i) + ' 分钟';
+    $('meta').textContent = i === 2 ? '即将完成' : '约 ' + (2 - i) + ' 分钟';
+  }
+
+  function tickChars() {
+    const p = Math.min(1, (performance.now() - t0) / (TOTAL + 400));
+    const eased = 1 - Math.pow(1 - p, 2);
+    const n = Math.round(TARGET_CHARS * eased);
+    $('chars').textContent = n.toLocaleString();
+    $('mchars').textContent = n.toLocaleString();
+    if (p < 1) timer = requestAnimationFrame(tickChars);
+  }
+
+  function tickClock() {
+    const s = Math.floor((performance.now() - t0) / 1000);
+    const mm = String(Math.floor(s / 60)).padStart(2, '0'), ss = String(s % 60).padStart(2, '0');
+    $('clock').textContent = mm + ':' + ss;
+    $('mclock').textContent = mm + ':' + ss;
+  }
+
+  function finishGen() {
+    stopTimers();
+    ['barFill','mbarFill'].forEach(b => $(b).style.width = '100%');
+    setTimeout(() => { $('modalMask').hidden = true; showView('result'); }, 450);
+  }
+
+  function cancelGen() {
+    stopTimers();
+    $('modalMask').hidden = true;
+    toast('已取消生成（未扣费的流已中止）');
+  }
+
+  function stopTimers() {
+    if (timer) cancelAnimationFrame(timer);
+    if (clockTimer) clearInterval(clockTimer);
+    timer = clockTimer = null;
+  }
+
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast'; t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 2600);
+  }
+</script>
+</body>
+</html>

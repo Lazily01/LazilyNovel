@@ -1,0 +1,77 @@
+"""Encyclopedia endpoints: category stats, entry list, concept detail."""
+
+from __future__ import annotations  # PEP 563: 注解延迟求值(拆包模块防漏导)
+from fastapi import APIRouter, Query
+from shared.exceptions import NotFound
+
+from src.db import novel_store
+from src.services import encyclopedia_service
+
+router = APIRouter(prefix="/novels/{novel_id}/encyclopedia", tags=["encyclopedia"])
+
+
+@router.get("")
+async def get_stats(novel_id: str):
+    """Get category statistics for the encyclopedia."""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise NotFound("小说不存在")
+    stats = await encyclopedia_service.get_category_stats(novel_id)
+    return stats
+
+
+@router.get("/entries")
+async def get_entries(
+    novel_id: str,
+    category: str | None = Query(None, description="Category filter: person/location/item/org/concept or sub-category"),
+    sort: str = Query("name", description="Sort by: name or chapter"),
+    chapter_start: int | None = Query(None, description="只显示该章节及之后出场的实体"),
+    chapter_end: int | None = Query(None, description="只显示该章节及之前出场的实体"),
+):
+    """Get encyclopedia entries, optionally filtered by category and chapter range."""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise NotFound("小说不存在")
+    entries = await encyclopedia_service.get_encyclopedia_entries(
+        novel_id, category, sort, chapter_start, chapter_end,
+    )
+    return {"entries": entries}
+
+
+@router.get("/location-conflicts")
+async def get_location_conflicts(novel_id: str):
+    """Get location hierarchy conflicts grouped by location name."""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise NotFound("小说不存在")
+    return await encyclopedia_service.get_location_conflicts_summary(novel_id)
+
+
+@router.get("/{name}")
+async def get_concept(novel_id: str, name: str):
+    """Get concept detail by name."""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise NotFound("小说不存在")
+    detail = await encyclopedia_service.get_concept_detail(novel_id, name)
+    if detail is None:
+        raise NotFound("概念不存在")
+    return detail
+
+
+@router.get("/{name}/spatial")
+async def get_spatial_summary(novel_id: str, name: str):
+    """Get spatial relationships for a location."""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise NotFound("小说不存在")
+    return await encyclopedia_service.get_location_spatial_summary(novel_id, name)
+
+
+@router.get("/{name}/scenes")
+async def get_entity_scenes(novel_id: str, name: str):
+    """Get scenes involving an entity."""
+    novel = await novel_store.get_novel(novel_id)
+    if not novel:
+        raise NotFound("小说不存在")
+    return await encyclopedia_service.get_entity_scenes(novel_id, name)

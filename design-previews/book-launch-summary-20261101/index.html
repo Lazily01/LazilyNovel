@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>开书完成 · 懒人写作</title>
+  <style>
+    :root {
+      --paper: #f5f3ee;
+      --surface: #fffefa;
+      --warm: #faf7f0;
+      --soft: #f2eee5;
+      --ink: #342f29;
+      --ink-soft: #6e665d;
+      --mute: #8a8176;
+      --line: #e4dfd5;
+      --line-strong: #d5ccb6;
+      --brown: #725039;
+      --brown-deep: #593e2b;
+      --brown-soft: #f0e4d6;
+      --green: #257857;
+      --green-soft: #eaf4ef;
+      --gold: #b87c28;
+      --gold-soft: #fbf3e6;
+      --red: #9d4238;
+      --red-soft: #fbf0ee;
+      --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, serif;
+      --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 8% 0%, rgba(255,255,255,.85), transparent 30%),
+        radial-gradient(circle at 90% 100%, rgba(230,218,195,.35), transparent 34%),
+        var(--paper);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    button { font: inherit; color: inherit; }
+    .app { min-height: 100vh; display: grid; grid-template-columns: 210px minmax(0, 1fr); }
+    .rail {
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+      padding: 24px 18px;
+      border-right: 1px solid var(--line);
+      background: rgba(255,254,250,.52);
+    }
+    .brand { display: flex; gap: 10px; align-items: center; padding: 0 8px; }
+    .brand-mark {
+      width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center;
+      background: var(--brown); color: #fff; font-family: var(--serif); font-size: 20px; font-weight: 700;
+    }
+    .brand-name { font-family: var(--serif); font-size: 18px; font-weight: 700; letter-spacing: .04em; }
+    .brand-sub { color: var(--mute); font-size: 9px; letter-spacing: .14em; }
+    .rail-label { padding: 0 9px; color: var(--mute); font-size: 10px; letter-spacing: .14em; }
+    .rail-nav { display: grid; gap: 4px; margin-top: 8px; }
+    .rail-nav button {
+      width: 100%; border: 0; border-radius: 9px; padding: 10px 11px; text-align: left;
+      background: transparent; color: var(--ink-soft); cursor: pointer;
+    }
+    .rail-nav button:hover { background: var(--warm); }
+    .rail-nav button.active { background: var(--brown-soft); color: var(--brown); font-weight: 650; }
+    .rail-note {
+      margin-top: auto; padding: 13px 12px; border: 1px solid var(--line); border-radius: 12px;
+      background: rgba(255,254,250,.7); color: var(--ink-soft); font-size: 11px; line-height: 1.8;
+    }
+    .rail-note strong { display: block; margin-bottom: 4px; color: var(--ink); }
+    .workspace { min-width: 0; padding: 25px 32px 42px; }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      padding-bottom: 17px; border-bottom: 1px solid var(--line);
+    }
+    .crumbs { color: var(--mute); font-size: 11px; }
+    .top-actions { display: flex; gap: 8px; align-items: center; }
+    .icon-button, .ghost-button, .primary-button {
+      height: 34px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface);
+      color: var(--ink-soft); display: inline-flex; align-items: center; justify-content: center;
+      gap: 7px; padding: 0 12px; white-space: nowrap; cursor: pointer;
+    }
+    .icon-button { width: 34px; padding: 0; }
+    .ghost-button:hover, .icon-button:hover { background: var(--warm); border-color: var(--line-strong); color: var(--ink); }
+    .primary-button { border-color: var(--brown); background: var(--brown); color: #fff; font-weight: 650; }
+    .primary-button:hover { background: var(--brown-deep); }
+    .hero { padding: 29px 0 21px; display: flex; align-items: flex-end; justify-content: space-between; gap: 22px; }
+    .eyebrow { color: var(--brown); font-size: 10px; letter-spacing: .16em; }
+    .hero h1 { margin: 7px 0 7px; font-family: var(--serif); font-size: 30px; line-height: 1.2; font-weight: 700; }
+    .hero p { margin: 0; max-width: 680px; color: var(--ink-soft); line-height: 1.9; }
+    .hero-facts { display: flex; flex-wrap: wrap; gap: 7px; justify-content: flex-end; }
+    .fact {
+      min-height: 27px; display: inline-flex; align-items: center; padding: 0 10px;
+      border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
+      color: var(--ink-soft); font-size: 10.5px; white-space: nowrap;
+    }
+    .fact b { color: var(--ink); font-weight: 650; }
+    .summary {
+      border: 1px solid var(--line); border-radius: 16px; background: rgba(255,254,250,.85);
+      overflow: hidden; box-shadow: 0 1px 0 rgba(255,255,255,.8);
+    }
+    .promise {
+      padding: 26px 30px 24px; border-bottom: 1px solid var(--line);
+      background: linear-gradient(115deg, rgba(250,247,240,.95), rgba(255,254,250,.6));
+    }
+    .promise-label, .section-label { color: var(--mute); font-size: 10px; letter-spacing: .13em; }
+    .promise h2 {
+      margin: 9px 0 0; max-width: 900px; font-family: var(--serif); font-size: 27px;
+      line-height: 1.65; font-weight: 600;
+    }
+    .promise p { margin: 13px 0 0; max-width: 850px; color: var(--ink-soft); font-size: 13px; line-height: 2; }
+    .summary-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 0; }
+    .cast-summary { padding: 23px 30px 26px; }
+    .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 13px; }
+    .section-head h3 { margin: 0; font-family: var(--serif); font-size: 19px; font-weight: 700; }
+    .section-head span { color: var(--mute); font-size: 10px; }
+    .mini-cast { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+    .mini-card {
+      display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 10px; align-items: start;
+      min-height: 105px; padding: 12px; border: 1px solid var(--line); border-radius: 11px;
+      background: var(--surface);
+    }
+    .avatar {
+      width: 42px; height: 52px; display: grid; place-items: center; border-radius: 9px 9px 13px 9px;
+      background: linear-gradient(145deg, #f5eadc, #e8d5bf); color: var(--brown);
+      font-family: var(--serif); font-size: 21px; font-weight: 700;
+    }
+    .mini-card:nth-child(2) .avatar { background: linear-gradient(145deg, #eef3f2, #dfe9e7); color: #4e5f60; }
+    .mini-card:nth-child(3) .avatar { background: linear-gradient(145deg, #f3e5e0, #e8d2cb); color: #8d5145; }
+    .mini-name { font-size: 13px; font-weight: 700; }
+    .mini-role { color: var(--mute); font-size: 10px; margin-top: 1px; }
+    .mini-desc { margin-top: 8px; color: var(--ink-soft); font-size: 11px; line-height: 1.7; }
+    .next-step {
+      display: flex; flex-direction: column; justify-content: center; gap: 12px;
+      padding: 23px 22px; border-left: 1px solid var(--line); background: var(--warm);
+    }
+    .next-step h3 { margin: 0; font-family: var(--serif); font-size: 19px; }
+    .next-step p { margin: 0; color: var(--ink-soft); font-size: 11px; line-height: 1.8; }
+    .next-step .primary-button { width: 100%; height: 39px; }
+    .expand-button {
+      width: 100%; height: 36px; border: 1px solid var(--line); border-radius: 9px;
+      background: var(--surface); color: var(--ink-soft); cursor: pointer;
+    }
+    .expand-button:hover { border-color: var(--line-strong); background: var(--surface); color: var(--ink); }
+    .summary-foot {
+      display: flex; align-items: center; gap: 9px; padding: 12px 30px;
+      border-top: 1px solid var(--line); background: rgba(250,247,240,.55);
+      color: var(--mute); font-size: 10.5px;
+    }
+    .summary-foot::before {
+      width: 6px; height: 6px; border-radius: 50%; content: ""; background: var(--green);
+      box-shadow: 0 0 0 3px var(--green-soft);
+    }
+    .full-plan {
+      margin-top: 18px; border: 1px solid var(--line); border-radius: 16px;
+      background: rgba(255,254,250,.82); overflow: hidden;
+    }
+    .full-plan[hidden] { display: none; }
+    .plan-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 20px 24px 15px; border-bottom: 1px solid var(--line); }
+    .plan-head h2 { margin: 0; font-family: var(--serif); font-size: 22px; }
+    .plan-head p { margin: 4px 0 0; color: var(--ink-soft); font-size: 11px; }
+    .plan-head button { height: 31px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-soft); padding: 0 10px; cursor: pointer; }
+    .plan-tabs { display: flex; gap: 22px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+    .plan-tab {
+      position: relative; border: 0; padding: 13px 0 12px; background: transparent;
+      color: var(--mute); font-size: 12px; cursor: pointer;
+    }
+    .plan-tab.active { color: var(--brown); font-weight: 650; }
+    .plan-tab.active::after { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; content: ""; border-radius: 2px 2px 0 0; background: var(--brown); }
+    .plan-body { min-height: 310px; padding: 21px 24px 25px; }
+    .tab-panel[hidden] { display: none; }
+    .two-col { display: grid; grid-template-columns: 1.05fr .95fr; gap: 18px; }
+    .card-block { padding: 15px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+    .card-block h4 { margin: 0 0 10px; font-family: var(--serif); font-size: 16px; }
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field { padding: 10px 11px; border-radius: 8px; background: var(--warm); }
+    .field-label { color: var(--mute); font-size: 10px; }
+    .field-value { margin-top: 4px; font-size: 12px; line-height: 1.75; }
+    .rule-list, .beat-list, .foreshadow-list, .chapter-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .rule-list li, .beat-list li, .foreshadow-list li, .chapter-list li {
+      padding: 10px 11px; border: 1px solid var(--line); border-radius: 9px;
+      background: var(--surface); font-size: 11.5px; line-height: 1.7;
+    }
+    .chapter-list li { display: grid; grid-template-columns: 28px minmax(0,1fr); gap: 9px; }
+    .chapter-no { color: var(--brown); font-family: var(--serif); font-weight: 700; }
+    .chapter-name { font-weight: 650; }
+    .chapter-summary { margin-top: 3px; color: var(--ink-soft); font-size: 11px; }
+    .foreshadow-list li { display: flex; justify-content: space-between; gap: 12px; }
+    .foreshadow-status { color: var(--gold); white-space: nowrap; font-size: 10px; }
+    .character-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+    .character-card { padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+    .character-head { display: flex; gap: 9px; align-items: center; }
+    .character-head .avatar { width: 34px; height: 42px; font-size: 17px; }
+    .character-name { font-weight: 700; }
+    .character-role { color: var(--mute); font-size: 10px; }
+    .character-card p { margin: 10px 0 0; color: var(--ink-soft); font-size: 11px; line-height: 1.75; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+    .tag { padding: 3px 7px; border-radius: 999px; background: var(--brown-soft); color: var(--brown); font-size: 9.5px; }
+    .beats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .beat { min-height: 110px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+    .beat strong { display: block; color: var(--brown); font-size: 11px; }
+    .beat span { display: block; margin-top: 6px; color: var(--ink-soft); font-size: 10.5px; line-height: 1.65; }
+    .notice {
+      margin-top: 12px; padding: 10px 12px; border-left: 2px solid var(--gold);
+      background: var(--gold-soft); color: var(--ink-soft); font-size: 11px; line-height: 1.7;
+    }
+    .toast {
+      position: fixed; right: 26px; bottom: 24px; z-index: 20; display: flex; align-items: center; gap: 9px;
+      max-width: 360px; padding: 11px 14px; border: 1px solid #c9e2d6; border-radius: 10px;
+      background: var(--green-soft); color: var(--green); box-shadow: 0 12px 30px rgba(52,47,41,.1);
+      font-size: 11px; opacity: 0; transform: translateY(8px); pointer-events: none; transition: 180ms ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    @media (max-width: 1000px) {
+      .summary-grid { grid-template-columns: 1fr; }
+      .next-step { border-left: 0; border-top: 1px solid var(--line); }
+      .two-col { grid-template-columns: 1fr; }
+      .character-grid { grid-template-columns: 1fr; }
+      .beats { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 760px) {
+      .app { grid-template-columns: 1fr; }
+      .rail { display: none; }
+      .workspace { padding: 18px 14px 30px; }
+      .hero { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .hero h1 { font-size: 26px; }
+      .hero-facts { justify-content: flex-start; }
+      .promise, .cast-summary, .next-step { padding-left: 18px; padding-right: 18px; }
+      .promise h2 { font-size: 22px; }
+      .mini-cast { grid-template-columns: 1fr; }
+      .plan-tabs { overflow-x: auto; gap: 18px; }
+      .plan-tab { white-space: nowrap; }
+      .field-grid { grid-template-columns: 1fr; }
+      .beats { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div class="brand">
+        <div class="brand-mark">懒</div>
+        <div><div class="brand-name">懒人写作</div><div class="brand-sub">LAUNCH ROOM</div></div>
+      </div>
+      <div>
+        <div class="rail-label">这本书</div>
+        <nav class="rail-nav">
+          <button class="active">开书完成</button>
+          <button>作品规划</button>
+          <button>人物卡</button>
+          <button>章节正文</button>
+        </nav>
+      </div>
+      <div class="rail-note">
+        <strong>先让作者看见下一步</strong>
+        资料都在，但不在第一眼全部出现。开书页只回答：写什么、谁在场、现在做什么。
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="crumbs">《未电之墟》 / 开书完成</div>
+        <div class="top-actions">
+          <button class="icon-button" aria-label="关闭">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+          <button class="ghost-button">保存到作品</button>
+        </div>
+      </header>
+
+      <section class="hero">
+        <div>
+          <div class="eyebrow">LAUNCH COMPLETE · 先把下一步交给你</div>
+          <h1>开书完成</h1>
+          <p>规划已经准备好。先看这本短篇的核心承诺和三位核心演员，其他资料按需展开。</p>
+        </div>
+        <div class="hero-facts">
+          <span class="fact"><b>短篇</b> · 8 章</span>
+          <span class="fact">每章 <b>2000</b> 字</span>
+          <span class="fact"><b>玄幻</b> · 全频</span>
+          <span class="fact">视角 <b>第三人称</b></span>
+        </div>
+      </section>
+
+      <section class="summary">
+        <div class="promise">
+          <div class="promise-label">一句话承诺</div>
+          <h2>停电第七天，城市死寂，唯一还在响的广播电台，藏着地底钟声的秘密。</h2>
+          <p>前特种兵林策为寻找失踪的妹妹闯入电台，被迫成为“播报员”。他用声音操控幸存者的命运，却每播报一次，就失去一段自己的记忆。</p>
+        </div>
+
+        <div class="summary-grid">
+          <div class="cast-summary">
+            <div class="section-head"><h3>核心阵容</h3><span>先确认 3 人，其余随剧情补</span></div>
+            <div class="mini-cast">
+              <article class="mini-card">
+                <div class="avatar">林</div>
+                <div><div class="mini-name">林策</div><div class="mini-role">主角 · 前特种兵</div><div class="mini-desc">想找回妹妹，又害怕自己早已把她忘记。</div></div>
+              </article>
+              <article class="mini-card">
+                <div class="avatar">苏</div>
+                <div><div class="mini-name">苏禾</div><div class="mini-role">核心配角 · 电台主播</div><div class="mini-desc">知道钟声频率，却只说一半真话。</div></div>
+              </article>
+              <article class="mini-card">
+                <div class="avatar">鸦</div>
+                <div><div class="mini-name">鸦先生</div><div class="mini-role">对手 · 守夜人</div><div class="mini-desc">把城市遗忘当成秩序，用记忆做交易。</div></div>
+              </article>
+            </div>
+          </div>
+          <div class="next-step">
+            <div class="section-label">下一步</div>
+            <h3>写第 1 章</h3>
+            <p>用这份方案写开篇。人物档案、世界规则和伏笔账本会在写作时按需调用。</p>
+            <button class="primary-button" id="startWriting">
+              开始写第一章
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+            </button>
+            <button class="expand-button" id="togglePlan">展开完整规划</button>
+          </div>
+        </div>
+
+        <div class="summary-foot">完整规划里还有故事圣经、人物卡、章节大纲、情绪节拍和伏笔账本；不展开也能直接写第一章。</div>
+      </section>
+
+      <section class="full-plan" id="fullPlan" hidden>
+        <div class="plan-head">
+          <div><h2>完整规划</h2><p>资料已经生成，按需要展开查看；这里才是整本书的“后台”。</p></div>
+          <button id="collapsePlan">收起规划</button>
+        </div>
+        <div class="plan-tabs">
+          <button class="plan-tab active" data-panel="bible">故事圣经</button>
+          <button class="plan-tab" data-panel="characters">人物卡</button>
+          <button class="plan-tab" data-panel="chapters">章节大纲</button>
+          <button class="plan-tab" data-panel="beats">情绪节拍</button>
+          <button class="plan-tab" data-panel="foreshadow">伏笔账本</button>
+        </div>
+        <div class="plan-body">
+          <div class="tab-panel" data-panel="bible">
+            <div class="two-col">
+              <div class="card-block">
+                <h4>主角 · 林策</h4>
+                <div class="field-grid">
+                  <div class="field"><div class="field-label">核心欲望</div><div class="field-value">找回失踪的妹妹，确认自己失去的记忆不是谎言。</div></div>
+                  <div class="field"><div class="field-label">核心恐惧</div><div class="field-value">妹妹的失踪与自己有关，自己才是那个按下开关的人。</div></div>
+                  <div class="field"><div class="field-label">行为矛盾</div><div class="field-value">想相信别人，却总先隐瞒自己听见的钟声。</div></div>
+                  <div class="field"><div class="field-label">说话方式</div><div class="field-value">短句，少解释；被逼问时用反问拖时间。</div></div>
+                </div>
+              </div>
+              <div class="card-block">
+                <h4>世界规则</h4>
+                <ul class="rule-list">
+                  <li>地底钟声只有“被选中的人”能听见，听见者会逐渐失去记忆。</li>
+                  <li>电台是城市唯一稳定的声音通道，播报会改变幸存者的行动。</li>
+                  <li>每次播报都必须付出代价，代价由播报者本人承担。</li>
+                </ul>
+                <div class="notice">这些规则会进入每一章的写作约束，不会只停留在故事圣经里。</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" data-panel="characters" hidden>
+            <div class="character-grid">
+              <article class="character-card">
+                <div class="character-head"><div class="avatar">林</div><div><div class="character-name">林策</div><div class="character-role">主角 · 前特种兵</div></div></div>
+                <p>欲望：找回妹妹。恐惧：自己才是原因。声线：短句、反问、不解释。</p>
+                <div class="tag-row"><span class="tag">行动派</span><span class="tag">失忆</span><span class="tag">不可靠叙述</span></div>
+              </article>
+              <article class="character-card">
+                <div class="character-head"><div class="avatar">苏</div><div><div class="character-name">苏禾</div><div class="character-role">核心配角 · 电台主播</div></div></div>
+                <p>欲望：把真相播出去。恐惧：自己的声音会引发下一轮遗忘。她每次提供线索都保留一页。</p>
+                <div class="tag-row"><span class="tag">信息源</span><span class="tag">隐瞒</span><span class="tag">声音</span></div>
+              </article>
+              <article class="character-card">
+                <div class="character-head"><div class="avatar">鸦</div><div><div class="character-name">鸦先生</div><div class="character-role">对手 · 守夜人</div></div></div>
+                <p>欲望：让城市在没有记忆的情况下继续运转。恐惧：有人把钟声真相完整说出来。</p>
+                <div class="tag-row"><span class="tag">秩序派</span><span class="tag">交易</span><span class="tag">温和威胁</span></div>
+              </article>
+            </div>
+            <div class="notice">人物卡是“稳定档案 + 当前状态”的两层结构；这里展示稳定档案，写到相应章节后再更新状态。</div>
+          </div>
+
+          <div class="tab-panel" data-panel="chapters" hidden>
+            <ol class="chapter-list">
+              <li><span class="chapter-no">01</span><div><div class="chapter-name">最后一段广播</div><div class="chapter-summary">林策在停电后的城市听见地底钟声，闯入废弃电台，第一次看见苏禾的播报。</div></div></li>
+              <li><span class="chapter-no">02</span><div><div class="chapter-name">妹妹的名字</div><div class="chapter-summary">林策播报第一条消息，妹妹的名字从记忆里消失，他开始怀疑声音的代价。</div></div></li>
+              <li><span class="chapter-no">03</span><div><div class="chapter-name">守夜人</div><div class="chapter-summary">鸦先生出现，用一条关于妹妹的线索换取林策的下一次播报。</div></div></li>
+              <li><span class="chapter-no">04</span><div><div class="chapter-name">地底入口</div><div class="chapter-summary">林策找到钟声来源，却被守夜者围攻；苏禾第一次暴露自己知道路线。</div></div></li>
+              <li><span class="chapter-no">05</span><div><div class="chapter-name">一页播音稿</div><div class="chapter-summary">苏禾交出被撕掉的最后一页，林策发现妹妹可能还活着。</div></div></li>
+              <li><span class="chapter-no">06</span><div><div class="chapter-name">倒计时</div><div class="chapter-summary">城市开始第二轮遗忘，林策必须在失去自己之前做出选择。</div></div></li>
+              <li><span class="chapter-no">07</span><div><div class="chapter-name">播报者</div><div class="chapter-summary">林策用自己的记忆换取全城听见真相，鸦先生试图夺回电台。</div></div></li>
+              <li><span class="chapter-no">08</span><div><div class="chapter-name">灯亮之前</div><div class="chapter-summary">城市恢复供电，但林策必须决定：记住妹妹，还是让所有人忘记钟声。</div></div></li>
+            </ol>
+          </div>
+
+          <div class="tab-panel" data-panel="beats" hidden>
+            <div class="beats">
+              <div class="beat"><strong>第 1-2 章 · 入场</strong><span>建立停电城市、钟声规则和主角失去妹妹的代价。</span></div>
+              <div class="beat"><strong>第 3-4 章 · 交易</strong><span>鸦先生抛出线索，林策第一次主动用记忆交换情报。</span></div>
+              <div class="beat"><strong>第 5-6 章 · 反转</strong><span>苏禾的隐瞒被揭开，妹妹的失踪与林策自己有关。</span></div>
+              <div class="beat"><strong>第 7-8 章 · 结算</strong><span>林策用最后一次播报把真相还给城市，付出自己的记忆。</span></div>
+            </div>
+            <div class="notice">短篇节拍表只做整体情绪曲线，不拆成百万字长篇的多卷高潮。</div>
+          </div>
+
+          <div class="tab-panel" data-panel="foreshadow" hidden>
+            <ul class="foreshadow-list">
+              <li><span>旧表带扣环里刻着一个不属于林策的日期</span><span class="foreshadow-status">第 2 章埋 · 第 7 章收</span></li>
+              <li><span>苏禾每次播报前都会摸一下耳返</span><span class="foreshadow-status">第 2 章埋 · 第 5 章收</span></li>
+              <li><span>妹妹的名字在旧播音稿上被划掉</span><span class="foreshadow-status">第 3 章埋 · 第 6 章收</span></li>
+              <li><span>停电第七天的钟声比第一天少一次</span><span class="foreshadow-status">第 1 章埋 · 第 8 章收</span></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast">预览：这里会进入第 1 章写作页，人物卡和伏笔会按本章需要注入。</div>
+
+  <script>
+    const fullPlan = document.querySelector('#fullPlan');
+    const togglePlan = document.querySelector('#togglePlan');
+    const collapsePlan = document.querySelector('#collapsePlan');
+    const toast = document.querySelector('#toast');
+
+    function setPlan(open) {
+      fullPlan.hidden = !open;
+      togglePlan.textContent = open ? '收起完整规划' : '展开完整规划';
+      if (open) fullPlan.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    togglePlan.addEventListener('click', () => setPlan(fullPlan.hidden));
+    collapsePlan.addEventListener('click', () => setPlan(false));
+    document.querySelector('#startWriting').addEventListener('click', () => {
+      toast.classList.add('show');
+      window.clearTimeout(window.__toastTimer);
+      window.__toastTimer = window.setTimeout(() => toast.classList.remove('show'), 3200);
+    });
+
+    document.querySelectorAll('.plan-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.plan-tab').forEach((item) => item.classList.toggle('active', item === tab));
+        document.querySelectorAll('.tab-panel').forEach((panel) => {
+          panel.hidden = panel.dataset.panel !== tab.dataset.panel;
+        });
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,821 @@
+"""v2 章节写作流水线。
+
+设计要点：
+1. 写前短细纲：3~6 条可编辑要点（原目标 / 前文完成 / 时点约束 / 行动转折 / 结尾状态 / 避让提示），
+   替代刚性 16 字段 JSON 节拍卡作为主要写作计划；明确区分「计划 ≠ 已发生事实」。
+2. 精简规则单次直出：固定系统提示词控制在 1,000 字以内，移除机械百分比/比喻上限/强制拆段
+   等 Goodhart 指标；文风仅负责表达质感，不改动事实走向；附带后续章预告用于防剧透。
+3. 分阶段思考：尊重端点能力，在规划 / 初稿 / 审稿 / 修订环节默认允许端点按自身策略思考
+   （由 text_model._apply_thinking_policy 兜底兼容不支持思考参数的端点）。
+4. 举证式审稿与单段 Diff：仅排查事实/因果/状态/承接/重复回演等客观问题，强制附带原文引用
+   并做逐字校验；修订只生成目标段落的最小 before/after 候选，不自动覆盖作者正文。
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import AsyncGenerator, Callable
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.logging import get_logger
+from app.exceptions import BadRequest, UpstreamError
+from app.services.blueprint_service import (
+    extract_chapter_card,
+    format_chapter_card_for_prompt,
+    get_story_blueprint,
+)
+from app.services.blueprint_service._schema import _contract_chapters
+from app.services.chapter_text import (
+    count_draft_words,
+    dedup_repeated_paragraphs,
+)
+from app.services.chapter_writer import _strip_code_fence
+from app.services.outline_service import parse_outline
+from app.services.story_service import get_bible_word_count, get_story_bible
+from app.services.text_model import (
+    LONG_FORM_MAX_TOKENS,
+    EmptyModelResponse,
+    TextModelConfig,
+    complete_chat,
+    stream_with_system,
+)
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
+from shared.models.chapter import Chapter
+from shared.models.story import Story
+from shared.plain_text import html_to_plain
+
+logger = get_logger("services.chapter_v2_pipeline")
+
+SHORT_OUTLINE_TAGS = (
+    "原目标",
+    "前文完成",
+    "时点约束",
+    "行动转折",
+    "结尾状态",
+    "避让提示",
+)
+
+# 精简写手系统提示词（控制在 ~600 字，无硬百分比/强制拆段/机械句式配额）
+_SLIM_WRITER_SYSTEM = """你是一位成熟的中文长篇小说作者。请根据给定材料，一次性写出自然流畅、有画面感与人物呼吸感的完整章节正文。
+
+遵循顺序（冲突时前者优先）：
+1. 作者的明确要求与已发生的前文事实（不得推翻前文时间线、伤情、道具归属与已知信息）；
+2. 本章设计卡与写前短细纲（推进目标与必须避让的内容）；
+3. 人物设定、世界规则与主视角边界；
+4. 文风提示（仅影响叙述口吻、用词和节奏，不得改变情节走向、因果或人物选择）。
+
+边界要求：
+- 「后续章节预告」只用来控制节奏与防止提前剧透，绝不在本章提前揭底或抢写后章冲突。
+- 「写前短细纲」是写作计划，不等于已经发生过的前情；前文已完成的事不要换个说法再演一遍。
+
+写好小说的 5 条底线：
+1. 直接进入场景与行动，让人物的选择、停顿和具体细节带出情绪，少做旁白总结和说教式拔高。
+2. 对白贴合人物身份与当下算盘，用说话推进冲突或试探信息，不让角色站着背设定。
+3. 叙述自然克制，句子长短有变化；少堆砌刻意比喻，少重复同一生理反应或环境意象。
+4. 一章聚焦 1~2 个核心物件或动作线索呼应，不临时塞入功能重复的新道具；结尾落在一个具体动作、选择或未解悬念上，不画蛇添足另开新谜团。
+5. 严格守住本章主视角与信息权限，不要跳进别人心里替对方剧透秘密。
+6. 只输出小说正文：中文双引号“”，自然段落之间空一行，不要输出标题、小标题、字数统计或元说明。"""
+
+_SHORT_OUTLINE_SYSTEM = """你是长篇小说的章前策划编辑。请基于章节蓝图、前文正文、后续章防剧透预告与作者补充要求，拟定一份「写前短细纲」。
+
+只输出 JSON 对象，格式如下，不要 markdown 代码块或额外说明：
+{
+  "items": [
+    {"tag": "原目标", "text": "一句朴素具体的话"},
+    {"tag": "前文完成", "text": "前文已发生、本章勿重演或须承接的事"},
+    {"tag": "时点约束", "text": "本章起止时间、地点与在场人物限制"},
+    {"tag": "行动转折", "text": "本章核心冲突推进与关键转折"},
+    {"tag": "结尾状态", "text": "本章落点与人物处境变化"}
+  ]
+}
+
+规则：
+- 总条数 3~6 条，最多不超过 6 条；tag 只能从：原目标、前文完成、时点约束、行动转折、结尾状态、避让提示 中选择。
+- 每条 text 控制在 1 句具体表述内，直接写清要发生的动作、变化或边界；不写空泛创作口号。
+- 严格区分「计划」与「已发生事实」；没有前文（第 1 章）时可省略「前文完成」，改为「避让提示」提醒勿提前剧透后章。"""
+
+_EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。请只审查**客观问题**，绝对不要做纯文风打分，不要挑剔比喻数量、对话占比、句长或用词喜好。
+
+只检查以下 5 类客观问题：
+- continuity：与前文原文、时间线、地点、伤情、道具去向/归属相矛盾；
+- character：人物知情越界（知道了不该知道的事）或行为状态无依据突变；
+- blueprint：遗漏本章明确要求的核心目标，或触犯避让项/提前剧透后续章内容；
+- recap：把前文已经演完的动作/对话在本章又重新演了一遍；
+- logic：本章内部出现明显因果断裂、动作先后倒置或同一物品同时出现在两处。
+
+只输出 JSON 对象，不要 markdown 代码块或解释：
+{
+  "summary": "一句简短审稿结论",
+  "findings": [
+    {
+      "category": "continuity|character|blueprint|recap|logic",
+      "severity": "error|warning",
+      "title": "问题短标题（不超过 16 字）",
+      "quote": "从【待审正文】中逐字复制的连续原句（用于编辑器定位，必须原文存在）",
+      "description": "说明哪里矛盾或越界（引用前文依据时写明依据）",
+      "suggestion": "最小修改方向（不动其他段落）"
+    }
+  ]
+}
+
+严格要求：
+- 每条 finding 都必须给出能在【待审正文】里逐字找到的原句作为 quote；找不到确凿原文证据的问题不要编造。
+- 如果确实没有客观问题，findings 返回空数组 []。"""
+
+_REFINE_PARAGRAPH_SYSTEM = """你是中文小说修稿编辑。请根据审稿意见，只重写给出的【待修改段落】，修复其中指出的客观矛盾/越界/重复回演问题。
+
+要求：
+1. 尽量保持原段人物口吻、叙述节奏和篇幅，只做解决该问题所需的最小改动；
+2. 不得引入与前文或参考上下文冲突的新事实；
+3. 不要重写【前一段】或【后一段】；
+4. 只输出修改后的该段落纯文本，不要引号包裹说明、不要前缀、不要解释。"""
+
+
+def _bounded_thinking_extra(cfg: TextModelConfig, budget_tokens: int) -> dict | None:
+    """按已探测的端点能力下发有上限思考参数，绝不自动猜参数或升档。
+
+    优先使用 OpenAI 兼容的 ``reasoning_effort="low"``（实测在主流兼容网关上收敛更稳、
+    不易出现接受 budget_tokens 却仍无上限长思考的超时问题）。
+    """
+    caps = getattr(cfg, "capabilities", None)
+    if not isinstance(caps, dict):
+        return None
+    if caps.get("reasoning_effort_supported") is True:
+        return {"reasoning_effort": "low"}
+    if caps.get("thinking_enabled_ok") is True and caps.get("reasoning_budget_supported") is not False:
+        return {"thinking": {"type": "enabled", "budget_tokens": int(budget_tokens)}}
+    return None
+
+
+def _strip_quota_lines(style_text: str) -> str:
+    """剔除旧文风文本里的硬数值配额行（如 dialogue_ratio=...），只留自然语言表达指引。"""
+    if not style_text:
+        return ""
+    kept: list[str] = []
+    for raw_line in style_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if any(
+            marker in line
+            for marker in (
+                "dialogue_ratio=",
+                "simile_per_1000=",
+                "body_reaction_per_1000=",
+                "paragraph_len_median=",
+                "short_para_ratio=",
+                "唯一数值口径",
+                "【可核对参数】",
+                "【目标平台：",
+            )
+        ):
+            continue
+        kept.append(raw_line)
+    return "\n".join(kept).strip()
+
+
+def _extract_outline_leaf(story: Story, chapter_number: int) -> tuple[str, str]:
+    """从 Story.plots 提取指定章的 (标题, 摘要)。"""
+    try:
+        from app.services.conversation_tools.textutils import _leaf_texts, _split_chapter_node
+
+        leaves = _leaf_texts(parse_outline(story.plots))
+        node_text = leaves[chapter_number - 1] if 0 < chapter_number <= len(leaves) else ""
+        return _split_chapter_node(node_text)
+    except Exception:  # noqa: BLE001 大纲异常不阻塞写作
+        return "", ""
+
+
+def _find_blueprint_neighbors(bp: dict, chapter_number: int, length_type: str) -> tuple[dict, dict | None, list[dict]]:
+    """返回 (当前章节点, 上一章节点, 后 3 章节点列表)。"""
+    flat: list[dict] = []
+    for act in (bp or {}).get("acts") or []:
+        if not isinstance(act, dict):
+            continue
+        for node in _contract_chapters(act, length_type):
+            if isinstance(node, dict) and node.get("number") is not None:
+                flat.append(node)
+    flat.sort(key=lambda item: int(item.get("number") or 0))
+    cur = next((n for n in flat if int(n.get("number") or 0) == chapter_number), {})
+    prev_node = next((n for n in flat if int(n.get("number") or 0) == chapter_number - 1), None)
+    upcoming = [
+        n for n in flat
+        if chapter_number < int(n.get("number") or 0) <= chapter_number + 3
+    ]
+    return cur, prev_node, upcoming
+
+
+def _build_style_expression_note(db: Session, story: Story) -> str:
+    """组装仅用于表达质感（无硬百分比配额）的文风提示。"""
+    parts: list[str] = []
+    if story.style_template_id:
+        from app.models.prompt_template import PromptTemplate
+
+        tpl = db.get(PromptTemplate, story.style_template_id)
+        if tpl and (tpl.content or "").strip():
+            parts.append((tpl.content or "").strip()[:1200])
+    if story.style_constraint:
+        from app.services.style_constraint_schema import parse_constraint
+
+        parsed = parse_constraint(story.style_constraint) or {}
+        tone = str(parsed.get("tone") or "").strip()
+        if tone:
+            parts.append(f"基调：{tone}")
+        rules = parsed.get("rules") or []
+        if isinstance(rules, list) and rules:
+            cleaned = [str(r).strip() for r in rules if str(r).strip()][:5]
+            if cleaned:
+                parts.append("表达倾向：" + "；".join(cleaned))
+        tuning = parsed.get("tuning_rules") or []
+        if isinstance(tuning, list) and tuning:
+            cleaned_t = [str(r).strip() for r in tuning if str(r).strip()][:4]
+            if cleaned_t:
+                parts.append("作者微调：" + "；".join(cleaned_t))
+        profile = parsed.get("style_profile") or {}
+        if isinstance(profile, dict) and str(profile.get("recipe") or "").strip():
+            parts.append(_strip_quota_lines(str(profile["recipe"]))[:800])
+        sample = str(parsed.get("sample_excerpt") or "").strip()
+        if sample:
+            parts.append(f"声线参考（只学口吻与节奏，不抄情节）：\n{sample[:600]}")
+    raw = "\n".join(p for p in parts if p.strip())
+    return _strip_quota_lines(raw)[:2200]
+
+
+def _character_anchors(bp: dict, bible: dict) -> str:
+    """简洁列出主要角色与当前状态（<= 900 字）。"""
+    rows: list[str] = []
+    seen: set[str] = set()
+    for src in (bp.get("characters_state") or [], (bible.get("creation_contract") or {}).get("characters") or []):
+        if not isinstance(src, list):
+            continue
+        for c in src:
+            if not isinstance(c, dict):
+                continue
+            name = str(c.get("name") or "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            role = str(c.get("role") or c.get("role_type") or "").strip()
+            state = str(c.get("state") or c.get("current_state") or c.get("motivation") or "").strip()
+            desc = f"{name}"
+            if role:
+                desc += f"（{role}）"
+            if state:
+                desc += f"：{state[:120]}"
+            rows.append(f"- {desc}")
+            if len(rows) >= 10:
+                break
+        if len(rows) >= 10:
+            break
+    return "\n".join(rows)[:900]
+
+
+def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> dict[str, Any]:
+    """加载 v2 流水线所需的干净上下文（含厚蓝图卡、前文原文、后章防剧透预告）。"""
+    if chapter_number < 1:
+        raise BadRequest("章节号必须 ≥1")
+    story = db.get(Story, story_id)
+    if not story:
+        raise BadRequest("作品不存在")
+
+    chapter = (
+        db.query(Chapter)
+        .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number)
+        .first()
+    )
+    bp = get_story_blueprint(db, story_id) or {}
+    bible = get_story_bible(db, story_id) or {}
+    if not isinstance(bible, dict):
+        bible = {}
+    length_type = bp.get("length_type") or story.length_type or "long"
+    node, prev_node, upcoming_nodes = _find_blueprint_neighbors(bp, chapter_number, length_type)
+    node_title, node_summary = _extract_outline_leaf(story, chapter_number)
+
+    title = (chapter.title if chapter else "") or str(node.get("name") or "") or node_title or f"第{chapter_number}章"
+    summary = str(node.get("story") or "").strip() or str(node.get("summary") or "").strip() or node_summary
+    card = extract_chapter_card(node)
+    card_text = format_chapter_card_for_prompt(node)
+
+    prev_text = ""
+    if chapter_number > 1:
+        prev_ch = (
+            db.query(Chapter)
+            .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number - 1)
+            .first()
+        )
+        if prev_ch and prev_ch.novel_content:
+            plain = html_to_plain(prev_ch.novel_content)
+            prev_text = plain if len(plain) <= 6000 else plain[:2500] + "\n……（中段略）……\n" + plain[-3500:]
+
+    upcoming_lines: list[str] = []
+    for up in upcoming_nodes:
+        up_num = up.get("number")
+        up_name = str(up.get("name") or f"第{up_num}章").strip()
+        up_hint = str(up.get("purpose") or up.get("summary") or up.get("story") or "").strip()
+        if up_hint:
+            upcoming_lines.append(f"- 第{up_num}章《{up_name}》：{up_hint[:140]}")
+        else:
+            upcoming_lines.append(f"- 第{up_num}章《{up_name}》")
+    upcoming_preview = "\n".join(upcoming_lines)
+
+    raw_rules = bp.get("rules") if isinstance(bp.get("rules"), list) and bp.get("rules") else bible.get("world_rules")
+    rules_list = [str(r).strip() for r in (raw_rules or []) if str(r).strip()][:8]
+    target_words = get_bible_word_count(db, story_id) or int((bp.get("spec") or {}).get("target_words") or 0) or 2200
+
+    from app.services.writing_skills import VALID_STAGES, render_skills_for_stage
+
+    stage_skills = {
+        stage: render_skills_for_stage(story, stage)
+        for stage in VALID_STAGES
+    }
+
+    return {
+        "story_id": story_id,
+        "chapter_id": chapter.id if chapter else None,
+        "chapter_number": chapter_number,
+        "content_version": chapter.content_version if chapter else 0,
+        "title": title,
+        "genre": story.genre or "",
+        "perspective": story.perspective or "",
+        "premise": str(bp.get("premise") or story.description or "")[:600],
+        "summary": summary[:1200],
+        "card": card,
+        "card_text": card_text,
+        "prev_node_summary": str((prev_node or {}).get("summary") or (prev_node or {}).get("story") or "")[:300],
+        "prev_text": prev_text,
+        "upcoming_preview": upcoming_preview,
+        "characters_text": _character_anchors(bp, bible),
+        "world_rules": "\n".join(f"- {r[:160]}" for r in rules_list),
+        "style_note": _build_style_expression_note(db, story),
+        "stage_skills": stage_skills,
+        "target_words": target_words,
+        "canon_names": [
+            str(c.get("name") or "").strip()
+            for c in (bp.get("characters_state") or [])
+            if isinstance(c, dict) and str(c.get("name") or "").strip()
+        ],
+        "existing_body": html_to_plain(chapter.novel_content or "") if chapter and chapter.novel_content else "",
+    }
+
+
+def normalize_short_outline(items: object) -> list[dict[str, str]]:
+    """清洗短细纲列表：最多 6 条，tag 归一到合法集合。"""
+    if not isinstance(items, (list, tuple)):
+        return []
+    out: list[dict[str, str]] = []
+    for idx, raw in enumerate(items):
+        if not isinstance(raw, dict):
+            continue
+        text = " ".join(str(raw.get("text") or "").split())[:200]
+        if not text:
+            continue
+        tag = str(raw.get("tag") or "行动转折").strip()
+        if tag not in SHORT_OUTLINE_TAGS:
+            tag = "行动转折"
+        item_id = str(raw.get("id") or f"so-{idx + 1}-{uuid.uuid4().hex[:6]}")
+        out.append({"id": item_id, "tag": tag, "text": text})
+        if len(out) >= 6:
+            break
+    return out
+
+
+def format_short_outline(items: list[dict[str, str]] | None) -> str:
+    normalized = normalize_short_outline(items or [])
+    if not normalized:
+        return ""
+    return "\n".join(f"- [{it['tag']}] {it['text']}" for it in normalized)
+
+
+def _assemble_planning_payload(ctx: dict[str, Any], guidance: str = "") -> str:
+    blocks: list[str] = [f"【本章】第{ctx['chapter_number']}章《{ctx['title']}》"]
+    if ctx["summary"]:
+        blocks.append(f"【章纲/本章故事】\n{ctx['summary']}")
+    if ctx["card_text"]:
+        blocks.append(f"【章节设计卡】\n{ctx['card_text']}")
+    if ctx["characters_text"]:
+        blocks.append(f"【主要人物与状态】\n{ctx['characters_text']}")
+    if ctx["world_rules"]:
+        blocks.append(f"【世界规则】\n{ctx['world_rules']}")
+    if ctx["prev_text"]:
+        blocks.append(f"【上一章已保存正文（片段）】\n{ctx['prev_text'][-3200:]}")
+    elif ctx["prev_node_summary"]:
+        blocks.append(f"【上一章概要】\n{ctx['prev_node_summary']}")
+    if ctx["upcoming_preview"]:
+        blocks.append(f"【后续章节预告（仅防剧透，禁止提前写入）】\n{ctx['upcoming_preview']}")
+    planning_skill = str((ctx.get("stage_skills") or {}).get("planning") or "").strip()
+    if planning_skill:
+        blocks.append(f"【规划阶段写作技能】\n{planning_skill}")
+    if guidance.strip():
+        blocks.append(f"【作者本次补充要求】\n{guidance.strip()[:600]}")
+    return "\n\n".join(blocks)
+
+
+async def generate_short_outline(
+    ctx: dict[str, Any],
+    cfg: TextModelConfig,
+    *,
+    guidance: str = "",
+) -> list[dict[str, str]]:
+    """生成 3~6 条可编辑写前短细纲（planning 阶段使用有上限思考策略）。"""
+    user_prompt = _assemble_planning_payload(ctx, guidance=guidance)
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _SHORT_OUTLINE_SYSTEM},
+                {"role": "user", "content": user_prompt},
+            ],
+            cfg,
+            timeout=90,
+            max_tokens=2600,
+            extra_body=_bounded_thinking_extra(cfg, 1024),
+            disable_reasoning=False,
+        )
+    except EmptyModelResponse as exc:
+        raise UpstreamError("写前短细纲生成返回空内容，请重试") from exc
+    try:
+        parsed = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
+        logger.warning("短细纲 JSON 解析失败 ch=%s: %s", ctx["chapter_number"], exc)
+        raise UpstreamError("写前短细纲格式异常，请重试") from exc
+    items = normalize_short_outline(parsed.get("items"))
+    if not items:
+        raise UpstreamError("写前短细纲未生成有效要点，请重试")
+    return items
+
+
+def build_v2_draft_prompt(
+    ctx: dict[str, Any],
+    *,
+    short_outline: list[dict[str, str]] | None = None,
+    guidance: str = "",
+    target_words: int | None = None,
+) -> str:
+    """拼装精简、低噪音的单次直出用户提示词。"""
+    words = int(target_words or ctx["target_words"] or 2200)
+    lo = max(600, round(words * 0.85))
+    hi = round(words * 1.18)
+
+    parts: list[str] = [f"请撰写第{ctx['chapter_number']}章《{ctx['title']}》，目标约 {words} 字（建议 {lo}~{hi} 字）。"]
+    if ctx["premise"]:
+        parts.append(f"【作品背景】\n{ctx['premise']}")
+    if ctx["perspective"] and not (ctx["card"].get("pov_character")):
+        pov_map = {"first": "第一人称", "third": "第三人称限知", "omniscient": "全知视角"}
+        parts.append(f"【叙事视角】{pov_map.get(ctx['perspective'], ctx['perspective'])}")
+    if ctx["card_text"]:
+        parts.append(f"【本章设计卡】\n{ctx['card_text']}")
+    if ctx["summary"]:
+        parts.append(f"【本章剧情概要】\n{ctx['summary']}")
+    outline_block = format_short_outline(short_outline)
+    if outline_block:
+        parts.append(f"【写前短细纲（计划参考，非已发生事实）】\n{outline_block}")
+    if ctx["characters_text"]:
+        parts.append(f"【相关人物与当前状态】\n{ctx['characters_text']}")
+    if ctx["world_rules"]:
+        parts.append(f"【固定规则】\n{ctx['world_rules']}")
+    if ctx["prev_text"]:
+        parts.append(f"【上一章正文（衔接与连续性依据）】\n{ctx['prev_text']}")
+    if ctx["upcoming_preview"]:
+        parts.append(f"【后续章节预告（仅用于控制节奏和防剧透，禁止提前写出）】\n{ctx['upcoming_preview']}")
+    if ctx["style_note"]:
+        parts.append(f"【表达风格提示（只影响文气与口吻，不改动事实）】\n{ctx['style_note']}")
+    drafting_skill = str((ctx.get("stage_skills") or {}).get("drafting") or "").strip()
+    if drafting_skill:
+        parts.append(f"【起草阶段写作技能（仅影响表达与技法，不得改动事实或避让边界）】\n{drafting_skill}")
+    if guidance.strip():
+        parts.append(f"【作者本次要求（最高优先级）】\n{guidance.strip()[:800]}")
+    parts.append("请直接开始输出本章小说正文，只交正文。")
+    return "\n\n".join(parts)
+
+
+async def stream_chapter_single_pass(
+    ctx: dict[str, Any],
+    cfg: TextModelConfig,
+    *,
+    short_outline: list[dict[str, str]] | None = None,
+    guidance: str = "",
+    target_words: int | None = None,
+    disable_reasoning: bool = True,
+    on_chunk: Callable[[str], None] | None = None,
+) -> AsyncGenerator[str, None]:
+    """单次流式直出整章正文（默认关思考以保首字与节奏；不做三段硬拼/强拆段）。"""
+    words = int(target_words or ctx["target_words"] or 2200)
+    prompt = build_v2_draft_prompt(
+        ctx,
+        short_outline=short_outline,
+        guidance=guidance,
+        target_words=words,
+    )
+    max_tokens = min(LONG_FORM_MAX_TOKENS, max(4096, round(words * 2.6)))
+    async for delta in stream_with_system(
+        [{"role": "user", "content": prompt}],
+        cfg,
+        system_prompt=_SLIM_WRITER_SYSTEM,
+        timeout=300,
+        first_token_timeout=180,
+        max_tokens=max_tokens,
+        disable_reasoning=disable_reasoning,
+    ):
+        if on_chunk:
+            on_chunk(delta)
+        yield delta
+
+
+def clean_v2_draft_output(raw_body: str) -> str:
+    """只做零破坏的基础卫生清理（去代码块围栏、去完全重复段落），不做强制拆段。"""
+    cleaned = _strip_code_fence(raw_body or "").strip()
+    cleaned, _ = dedup_repeated_paragraphs(cleaned)
+    return cleaned.strip()
+
+
+def hygiene_warnings_for_v2(
+    body: str,
+    *,
+    target_words: int | None = None,
+    canon_names: list[str] | None = None,
+) -> list[dict[str, str]]:
+    """后台卫生提示（非阻塞、不自动篡改文风）：引号配对、重复块、长度提示、疑似错名。"""
+    warnings: list[dict[str, str]] = []
+    text = (body or "").strip()
+    if not text:
+        return [{"code": "empty", "message": "正文为空"}]
+
+    open_cn = text.count("“")
+    close_cn = text.count("”")
+    if open_cn != close_cn:
+        warnings.append({
+            "code": "unclosed_quote",
+            "message": f"中文双引号未完全配对（左 {open_cn} 个 / 右 {close_cn} 个）",
+        })
+    ascii_quotes = text.count('"')
+    if ascii_quotes % 2 == 1:
+        warnings.append({
+            "code": "unclosed_ascii_quote",
+            "message": f"半角双引号数量为奇数（{ascii_quotes} 个）",
+        })
+
+    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    seen: set[str] = set()
+    dup_count = 0
+    for p in paras:
+        if len(p) >= 24:
+            if p in seen:
+                dup_count += 1
+            seen.add(p)
+    if dup_count > 0:
+        warnings.append({
+            "code": "duplicate_block",
+            "message": f"存在 {dup_count} 段完全重复的内容",
+        })
+
+    if text and text[-1] not in "。！？!?…”」’\"』…—)":
+        warnings.append({
+            "code": "possible_truncation",
+            "message": "章末未以常见句末标点收尾，请确认是否被截断",
+        })
+
+    word_count = count_draft_words(text)
+    if target_words and target_words > 0:
+        if word_count < round(target_words * 0.72):
+            warnings.append({
+                "code": "short_draft",
+                "message": f"当前约 {word_count} 字，明显低于参考目标 {target_words} 字",
+            })
+        elif word_count > round(target_words * 1.45):
+            warnings.append({
+                "code": "long_draft",
+                "message": f"当前约 {word_count} 字，明显高于参考目标 {target_words} 字",
+            })
+
+    if canon_names:
+        # 轻量同姓同尾/单字差异提醒（零 LLM，仅做背景参考）
+        suspects: list[str] = []
+        for name in canon_names[:8]:
+            if len(name) < 2 or name in text:
+                continue
+            if len(name) == 2:
+                continue
+            if name[1:] in text and name not in text:
+                suspects.append(name)
+        if suspects:
+            warnings.append({
+                "code": "name_check",
+                "message": f"请核对规范人名写法：{'、'.join(suspects[:3])}",
+            })
+    return warnings
+
+
+def _locate_quote_in_text(body: str, quote: str) -> tuple[bool, int, int, str]:
+    """在正文中核验原文引用并返回 (是否命中, start, end, 规范引用文本)。"""
+    q = (quote or "").strip()
+    if not q or len(q) < 4:
+        return False, -1, -1, q
+    pos = body.find(q)
+    if pos != -1:
+        return True, pos, pos + len(q), q
+    # 兜底：忽略首尾引号/多余空白后再找一次
+    q_stripped = q.strip("「」“”\"' ")
+    if len(q_stripped) >= 4:
+        pos = body.find(q_stripped)
+        if pos != -1:
+            return True, pos, pos + len(q_stripped), q_stripped
+    return False, -1, -1, q
+
+
+async def review_chapter_evidence(
+    ctx: dict[str, Any],
+    chapter_text: str,
+    cfg: TextModelConfig,
+) -> dict[str, Any]:
+    """举证式客观一致性审稿（review 阶段允许思考，强制校验原文引用）。"""
+    body = (chapter_text or "").strip()
+    if len(body) < 40:
+        raise BadRequest("正文过短，无法进行审稿")
+
+    evidence_blocks: list[str] = [f"【待审章节】第{ctx['chapter_number']}章《{ctx['title']}》"]
+    if ctx["card_text"]:
+        evidence_blocks.append(f"【本章设计卡】\n{ctx['card_text']}")
+    if ctx["summary"]:
+        evidence_blocks.append(f"【章纲目标】\n{ctx['summary']}")
+    if ctx["characters_text"]:
+        evidence_blocks.append(f"【人物状态】\n{ctx['characters_text']}")
+    if ctx["world_rules"]:
+        evidence_blocks.append(f"【世界规则】\n{ctx['world_rules']}")
+    if ctx["prev_text"]:
+        evidence_blocks.append(f"【上一章已保存原文（依据）】\n{ctx['prev_text']}")
+    if ctx["upcoming_preview"]:
+        evidence_blocks.append(f"【后续章节预告（用于检查提前剧透）】\n{ctx['upcoming_preview']}")
+    review_skill = str((ctx.get("stage_skills") or {}).get("review") or "").strip()
+    if review_skill:
+        evidence_blocks.append(f"【审稿补充核查项（仅关注客观矛盾，不做文风打分）】\n{review_skill}")
+    evidence_blocks.append(f"【待审正文】\n{body[:18000]}")
+
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _EVIDENCE_REVIEW_SYSTEM},
+                {"role": "user", "content": "\n\n".join(evidence_blocks)},
+            ],
+            cfg,
+            timeout=120,
+            max_tokens=4096,
+            extra_body=_bounded_thinking_extra(cfg, 1024),
+            disable_reasoning=False,
+        )
+    except EmptyModelResponse as exc:
+        raise UpstreamError("举证审稿返回空内容，请重试") from exc
+    try:
+        parsed = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
+        logger.warning("举证审稿 JSON 解析失败 ch=%s: %s", ctx["chapter_number"], exc)
+        raise UpstreamError("举证审稿格式异常，请重试") from exc
+
+    allowed_cats = {"continuity", "character", "blueprint", "recap", "logic"}
+    findings: list[dict[str, Any]] = []
+    dropped_unverified = 0
+    for idx, item in enumerate(parsed.get("findings") or []):
+        if not isinstance(item, dict):
+            continue
+        cat = str(item.get("category") or "logic").strip().lower()
+        if cat not in allowed_cats:
+            cat = "logic"
+        sev = str(item.get("severity") or "warning").strip().lower()
+        if sev not in ("error", "warning"):
+            sev = "warning"
+        quote = str(item.get("quote") or "").strip()
+        desc = " ".join(str(item.get("description") or "").split())[:400]
+        suggestion = " ".join(str(item.get("suggestion") or "").split())[:260]
+        title = " ".join(str(item.get("title") or "").split())[:40] or "待核对问题"
+        if not desc:
+            continue
+        verified, start, end, matched_quote = _locate_quote_in_text(body, quote)
+        if not verified:
+            # 没在正文逐字命中的引用：蓝图遗漏类保留为待确认 warning，其余疑似幻觉直接过滤
+            if cat == "blueprint":
+                sev = "warning"
+                matched_quote = ""
+            else:
+                dropped_unverified += 1
+                continue
+        findings.append({
+            "id": f"ev-{idx + 1}-{uuid.uuid4().hex[:6]}",
+            "category": cat,
+            "severity": sev,
+            "title": title,
+            "quote": matched_quote,
+            "description": desc,
+            "suggestion": suggestion,
+            "verified": verified,
+            "start": start,
+            "end": end,
+        })
+
+    if not findings:
+        findings.append({
+            "id": f"ev-pass-{uuid.uuid4().hex[:6]}",
+            "category": "pass",
+            "severity": "pass",
+            "title": "未发现客观矛盾",
+            "quote": "",
+            "description": str(parsed.get("summary") or "对照前文、设计卡与人物状态，未检出有原文证据支持的客观冲突。").strip()[:260],
+            "suggestion": "",
+            "verified": True,
+            "start": -1,
+            "end": -1,
+        })
+
+    return {
+        "chapter": ctx["chapter_number"],
+        "summary": str(parsed.get("summary") or ("发现需核对的客观问题" if any(f["severity"] != "pass" for f in findings) else "未发现客观矛盾")).strip()[:200],
+        "findings": findings,
+        "dropped_unverified": dropped_unverified,
+        "hygiene": hygiene_warnings_for_v2(
+            body,
+            target_words=ctx["target_words"],
+            canon_names=ctx["canon_names"],
+        ),
+    }
+
+
+def _find_target_paragraph(body: str, quote: str) -> tuple[int, int, int, str, str, str]:
+    """返回 (para_index, start_offset, end_offset, before_para, prev_para, next_para)。"""
+    matches = list(re.finditer(r"[^\n]+(?:\n(?!\s*\n)[^\n]+)*", body))
+    if not matches:
+        raise BadRequest("正文为空，无法定位段落")
+    q = (quote or "").strip()
+    target_idx = -1
+    if q:
+        q_pos = body.find(q)
+        if q_pos == -1:
+            q_strip = q.strip("「」“”\"' ")
+            if len(q_strip) >= 4:
+                q_pos = body.find(q_strip)
+        if q_pos != -1:
+            for i, m in enumerate(matches):
+                if m.start() <= q_pos < m.end():
+                    target_idx = i
+                    break
+    if target_idx == -1:
+        raise BadRequest("未能在当前正文中定位该引用原句，请先刷新或核对正文是否已改动")
+    m = matches[target_idx]
+    prev_p = matches[target_idx - 1].group(0).strip() if target_idx > 0 else ""
+    next_p = matches[target_idx + 1].group(0).strip() if target_idx + 1 < len(matches) else ""
+    return target_idx, m.start(), m.end(), m.group(0), prev_p, next_p
+
+
+async def refine_paragraph_for_finding(
+    ctx: dict[str, Any],
+    chapter_text: str,
+    *,
+    quote: str,
+    description: str,
+    suggestion: str,
+    cfg: TextModelConfig,
+) -> dict[str, Any]:
+    """针对单条举证问题生成最小单段修改候选（绝不自动落库）。"""
+    body = chapter_text or ""
+    p_idx, start, end, before_para, prev_p, next_p = _find_target_paragraph(body, quote)
+
+    user_parts = [
+        f"【审稿问题】{description.strip()[:400]}",
+    ]
+    if suggestion.strip():
+        user_parts.append(f"【最小修改方向】{suggestion.strip()[:260]}")
+    if ctx["prev_text"]:
+        user_parts.append(f"【前文依据（片段，供核对）】\n{ctx['prev_text'][-1200:]}")
+    if prev_p:
+        user_parts.append(f"【前一段（只读，不要重写）】\n{prev_p}")
+    user_parts.append(f"【待修改段落（只输出本段改写结果）】\n{before_para}")
+    if next_p:
+        user_parts.append(f"【后一段（只读，不要重写）】\n{next_p}")
+    refine_skill = str((ctx.get("stage_skills") or {}).get("refine") or "").strip()
+    if refine_skill:
+        user_parts.append(f"【修稿阶段技能提示】\n{refine_skill}")
+
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _REFINE_PARAGRAPH_SYSTEM},
+                {"role": "user", "content": "\n\n".join(user_parts)},
+            ],
+            cfg,
+            timeout=90,
+            max_tokens=1600,
+            disable_reasoning=True,
+        )
+    except EmptyModelResponse as exc:
+        raise UpstreamError("单段修订返回空内容，请重试") from exc
+
+    after_para = _strip_code_fence(raw or "").strip()
+    if not after_para:
+        raise UpstreamError("单段修订结果为空，请重试")
+
+    return {
+        "paragraph_index": p_idx,
+        "start_offset": start,
+        "end_offset": end,
+        "quote": quote,
+        "before": before_para,
+        "after": after_para,
+    }

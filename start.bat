@@ -1,0 +1,41 @@
+@echo off
+chcp 65001 >nul
+title 懒人写作 Launcher
+cd /d "%~dp0"
+
+echo ==========================================
+echo    懒人写作 - Starting Backend + Frontend
+echo ==========================================
+echo.
+
+echo [1/3] Running database migrations (alembic upgrade head) ...
+cd /d "%~dp0backend"
+python -m alembic upgrade head
+if errorlevel 1 (
+    echo Migration failed! Check DATABASE_URL in .env
+    pause
+    exit /b 1
+)
+
+echo [2/3] Starting backend (FastAPI) ...
+start "懒人写作 Backend" /MIN cmd /c "cd /d %~dp0backend && python main.py"
+
+echo [3/3] Starting frontend (Vite) ...
+start "懒人写作 Frontend" /MIN cmd /c "cd /d %~dp0frontend && npm run dev"
+
+echo Waiting for frontend (4s) ...
+timeout /t 4 /nobreak >nul
+
+echo Opening browser ...
+start "" "http://localhost:5173"
+
+echo.
+echo ==========================================
+echo    Running!
+echo    Backend : http://localhost:8000
+echo    Frontend: http://localhost:5173
+echo ==========================================
+echo.
+echo Press any key to close this launcher window.
+echo (Backend/Frontend windows will keep running)
+pause >nul

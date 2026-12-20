@@ -1,0 +1,43 @@
+# LazilyNovel 后端镜像构建忽略
+# 减小构建上下文，加快 docker build
+.venv/
+node_modules/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 数据库与日志（应通过 volume 挂载，绝不进镜像）
+*.db
+*.sqlite3
+*.db.bak*
+*.db.backup
+var/
+logs/
+
+# 生成产物
+manga_outputs/
+
+# 测试与开发杂物
+tests/
+# 开发脚本目录：只放行运行时被子进程调用的抓取脚本（market_service.py），
+# 其余调试/迁移脚本不进镜像
+scripts/*
+!scripts/qimao_scrape.mjs
+!scripts/fetch_via_browser.mjs
+# 本地任务队列残渣（dev only）
+.tasks/
+.env
+.env.*
+!.env.example
+.DS_Store
+.vscode/
+.idea/
+
+# 文档（部署时不需要）
+*.md
+!README.md

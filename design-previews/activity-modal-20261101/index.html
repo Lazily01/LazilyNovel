@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>创作动态与任务 · 样式预览</title>
+  <style>
+    :root {
+      --paper: #f2ede3;
+      --surface: #fffdf8;
+      --surface-soft: #faf6ed;
+      --surface-warm: #f6efe4;
+      --line: #e5ddce;
+      --line-strong: #d7cab6;
+      --ink: #2d2923;
+      --ink-soft: #62594c;
+      --muted: #8a7d6b;
+      --faint: #aea391;
+      --brown: #85532f;
+      --brown-deep: #684020;
+      --brown-soft: #ead9c4;
+      --brown-faint: #f7eee2;
+      --green: #2d7c5e;
+      --green-soft: #e7f0e9;
+      --gold: #a77735;
+      --gold-soft: #f5ead5;
+      --display: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", serif;
+      --sans: "Source Han Sans SC", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --ease: cubic-bezier(.23, 1, .32, 1);
+    }
+
+    * { box-sizing: border-box; }
+    html { min-width: 320px; background: var(--paper); }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 34px;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 1px 1px, rgba(91, 73, 49, .08) .6px, transparent .75px) 0 0 / 18px 18px,
+        radial-gradient(circle at 82% 8%, rgba(255, 253, 247, .92), transparent 34%),
+        linear-gradient(125deg, #f7f2e8 0%, var(--paper) 54%, #eae1d1 100%);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button { font: inherit; color: inherit; }
+    button:focus-visible { outline: 2px solid rgba(133, 83, 47, .45); outline-offset: 2px; }
+
+    .page-ghost {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      filter: blur(1.8px);
+      opacity: .62;
+    }
+    .ghost-sidebar {
+      position: absolute;
+      inset: 18px auto 18px 18px;
+      width: 205px;
+      border: 1px solid rgba(215, 202, 182, .6);
+      border-radius: 18px;
+      background: rgba(255, 253, 248, .68);
+    }
+    .ghost-card {
+      position: absolute;
+      border: 1px solid rgba(215, 202, 182, .62);
+      border-radius: 18px;
+      background: rgba(255, 253, 248, .66);
+      box-shadow: 0 10px 28px rgba(61, 48, 31, .05);
+    }
+    .ghost-card.a { left: 255px; right: 360px; top: 85px; height: 290px; }
+    .ghost-card.b { left: 255px; right: 360px; top: 405px; height: 250px; }
+    .ghost-card.c { right: 24px; top: 85px; width: 300px; height: 570px; }
+    .ghost-line { height: 12px; border-radius: 5px; background: rgba(222, 211, 193, .7); }
+    .ghost-line.short { width: 35%; }
+    .ghost-line + .ghost-line { margin-top: 10px; }
+
+    .modal {
+      position: relative;
+      z-index: 2;
+      width: min(760px, calc(100vw - 36px));
+      max-height: min(820px, calc(100vh - 48px));
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 22px;
+      background: var(--surface);
+      box-shadow: 0 34px 100px rgba(59, 46, 30, .20), 0 4px 18px rgba(59, 46, 30, .08);
+      animation: modal-in .36s var(--ease) both;
+    }
+
+    .modal-head {
+      flex: none;
+      display: flex;
+      align-items: flex-start;
+      gap: 15px;
+      padding: 24px 26px 19px;
+      border-bottom: 1px solid var(--line);
+      background:
+        radial-gradient(circle at 90% 0%, rgba(234, 217, 196, .72), transparent 34%),
+        linear-gradient(180deg, #fffdf9, var(--surface-soft));
+    }
+    .seal {
+      display: grid;
+      place-items: center;
+      width: 42px;
+      height: 42px;
+      flex: none;
+      border: 1px solid rgba(133, 83, 47, .26);
+      border-radius: 13px;
+      background: var(--brown-faint);
+      color: var(--brown);
+    }
+    .seal svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+    .head-copy { min-width: 0; flex: 1; }
+    .head-copy h1 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 25px;
+      font-weight: 600;
+      letter-spacing: -.025em;
+      line-height: 1.35;
+    }
+    .head-copy p { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .head-side { display: flex; align-items: center; gap: 10px; }
+    .count-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 28px;
+      padding: 0 10px;
+      border: 1px solid rgba(133, 83, 47, .16);
+      border-radius: 999px;
+      background: rgba(255, 253, 248, .74);
+      color: var(--brown);
+      font-size: 10.5px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .close {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .close:hover { background: rgba(234, 217, 196, .45); color: var(--ink); }
+    .close svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+
+    .summary {
+      flex: none;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      padding: 16px 26px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 253, 248, .92);
+    }
+    .summary-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      min-height: 66px;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      text-align: left;
+      cursor: pointer;
+      transition: border-color .16s, background .16s, transform .16s, box-shadow .16s;
+    }
+    .summary-item:hover {
+      border-color: var(--line-strong);
+      background: #fffefa;
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px rgba(61, 48, 31, .06);
+    }
+    .summary-item.active {
+      border-color: rgba(133, 83, 47, .44);
+      background: var(--brown-faint);
+      box-shadow: inset 0 0 0 1px rgba(133, 83, 47, .08);
+    }
+    .summary-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; }
+    .summary-dot.live { background: var(--green); box-shadow: 0 0 0 4px rgba(45, 124, 94, .10); }
+    .summary-dot.wait { background: var(--gold); }
+    .summary-dot.done { background: var(--faint); }
+    .summary-copy { min-width: 0; display: flex; align-items: baseline; gap: 9px; color: var(--muted); font-size: 12px; }
+    .summary-copy b { color: var(--ink); font-size: 21px; line-height: 1; font-variant-numeric: tabular-nums; }
+    [hidden] { display: none !important; }
+
+    .modal-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 18px 26px 24px;
+      background:
+        linear-gradient(180deg, rgba(250, 246, 237, .46), transparent 120px),
+        var(--surface);
+    }
+
+    .section + .section { margin-top: 22px; }
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 0 2px 10px;
+      color: var(--muted);
+      font-size: 10.5px;
+      font-weight: 650;
+      letter-spacing: .08em;
+    }
+    .section-title::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+    .section-title span { white-space: nowrap; }
+
+    .activity-list { display: grid; gap: 9px; }
+    .activity {
+      display: grid;
+      grid-template-columns: 30px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: start;
+      padding: 13px 14px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--surface);
+      transition: border-color .16s, background .16s, transform .16s;
+    }
+    .activity:hover { border-color: var(--line-strong); background: #fffefa; transform: translateY(-1px); }
+    .activity.live { border-color: rgba(45, 124, 94, .23); background: linear-gradient(90deg, rgba(231, 240, 233, .64), var(--surface) 36%); }
+    .status-mark {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--surface-soft);
+      color: var(--muted);
+    }
+    .activity.live .status-mark { background: var(--green-soft); color: var(--green); }
+    .status-mark svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+    .activity-main { min-width: 0; }
+    .activity-head { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
+    .activity-title {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+      font-weight: 650;
+    }
+    .activity-time { margin-left: auto; color: var(--faint); font-size: 10px; white-space: nowrap; }
+    .activity-desc { margin: 5px 0 0; color: var(--muted); font-size: 10.8px; line-height: 1.6; }
+    .activity-foot { display: flex; align-items: center; gap: 7px; margin-top: 8px; }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 550;
+    }
+    .tag.live { background: var(--green-soft); color: var(--green); }
+    .tag.wait { background: var(--gold-soft); color: var(--gold); }
+    .tag.done { background: #f0ece4; color: var(--muted); }
+    .progress { display: flex; align-items: center; gap: 8px; min-width: 150px; margin-top: 9px; }
+    .progress-track { height: 4px; flex: 1; overflow: hidden; border-radius: 999px; background: #e7e0d4; }
+    .progress-fill { width: 64%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--green), #57a07f); }
+    .progress-value { color: var(--green); font-size: 9.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .action {
+      align-self: center;
+      min-height: 31px;
+      padding: 0 12px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink-soft);
+      font-size: 10.5px;
+      font-weight: 550;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .action:hover { border-color: var(--brown); background: var(--brown-faint); color: var(--brown-deep); }
+    .action.primary { border-color: var(--brown); background: var(--brown); color: #fff; }
+    .action.primary:hover { background: var(--brown-deep); color: #fff; }
+
+    .modal-foot {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 26px 15px;
+      border-top: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--faint);
+      font-size: 10px;
+    }
+    .foot-filter { display: flex; align-items: center; gap: 7px; }
+    .filter-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--faint); }
+
+    @keyframes modal-in {
+      from { opacity: 0; transform: translateY(10px) scale(.982); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @media (max-width: 680px) {
+      body { padding: 10px; }
+      .modal { width: calc(100vw - 20px); max-height: calc(100vh - 20px); border-radius: 17px; }
+      .modal-head { padding: 18px 17px 15px; }
+      .head-copy h1 { font-size: 21px; }
+      .summary { grid-template-columns: 1fr; padding: 10px 17px; }
+      .modal-body { padding: 14px 17px 18px; }
+      .activity { grid-template-columns: 28px minmax(0, 1fr); }
+      .activity .action { grid-column: 2; justify-self: start; margin-top: 2px; }
+      .modal-foot { padding: 10px 17px 13px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-ghost" aria-hidden="true">
+    <div class="ghost-sidebar"></div>
+    <div class="ghost-card a">
+      <div style="padding: 28px">
+        <div class="ghost-line short"></div>
+        <div class="ghost-line"></div>
+        <div class="ghost-line"></div>
+      </div>
+    </div>
+    <div class="ghost-card b">
+      <div style="padding: 28px">
+        <div class="ghost-line"></div>
+        <div class="ghost-line short"></div>
+      </div>
+    </div>
+    <div class="ghost-card c">
+      <div style="padding: 28px">
+        <div class="ghost-line short"></div>
+        <div class="ghost-line"></div>
+        <div class="ghost-line"></div>
+        <div class="ghost-line"></div>
+      </div>
+    </div>
+  </div>
+
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <header class="modal-head">
+      <div class="seal" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+      </div>
+      <div class="head-copy">
+        <h1 id="modal-title">创作动态与任务</h1>
+        <p>灵感草稿、建书任务与写作进度，都收在这一册里。</p>
+      </div>
+      <div class="head-side">
+        <span class="count-badge">8 项记录</span>
+        <button class="close" aria-label="关闭">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="summary" aria-label="任务概况">
+      <button class="summary-item" type="button" data-filter="live">
+        <span class="summary-dot live"></span>
+        <span class="summary-copy"><span>进行中</span><b>2</b></span>
+      </button>
+      <button class="summary-item" type="button" data-filter="wait">
+        <span class="summary-dot wait"></span>
+        <span class="summary-copy"><span>待恢复</span><b>4</b></span>
+      </button>
+      <button class="summary-item" type="button" data-filter="done">
+        <span class="summary-dot done"></span>
+        <span class="summary-copy"><span>已归档</span><b>2</b></span>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <section class="section">
+        <h2 class="section-title"><span>进行中</span></h2>
+        <div class="activity-list">
+          <article class="activity live" data-category="live">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.35-5.65"/><path d="M4 5v5h5"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《永夜电台》</span>
+                <span class="activity-time">刚刚</span>
+              </div>
+              <p class="activity-desc">正在生成全书规划 · 已输出 1,175 字</p>
+              <div class="activity-foot"><span class="tag live">生成中</span><span class="activity-desc" style="margin:0">预计还需 1–2 分钟</span></div>
+              <div class="progress">
+                <div class="progress-track"><div class="progress-fill"></div></div>
+                <span class="progress-value">64%</span>
+              </div>
+            </div>
+            <button class="action primary">查看进度</button>
+          </article>
+
+          <article class="activity live" data-category="live">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3.5"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《记忆快递员》</span>
+                <span class="activity-time">3 分钟前</span>
+              </div>
+              <p class="activity-desc">作品记忆整理中 · 角色、伏笔与章节事实正在入库</p>
+              <div class="activity-foot"><span class="tag live">整理中</span></div>
+            </div>
+            <button class="action">查看</button>
+          </article>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title"><span>最近归档</span></h2>
+        <div class="activity-list">
+          <article class="activity" data-category="wait">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h6M8 16h4"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《停电第七天》</span>
+                <span class="activity-time">9 分钟前</span>
+              </div>
+              <p class="activity-desc">一句话灵感 · 候选草稿</p>
+              <div class="activity-foot"><span class="tag wait">待恢复</span></div>
+            </div>
+            <button class="action">恢复</button>
+          </article>
+
+          <article class="activity" data-category="done">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h6M8 16h4"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《永夜电台》</span>
+                <span class="activity-time">10 小时前</span>
+              </div>
+              <p class="activity-desc">一句话灵感 · 已建书</p>
+              <div class="activity-foot"><span class="tag done">已归档</span></div>
+            </div>
+            <button class="action">去写作</button>
+          </article>
+
+          <article class="activity" data-category="wait">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h6M8 16h4"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《午夜守钟人》</span>
+                <span class="activity-time">10 小时前</span>
+              </div>
+              <p class="activity-desc">一句话灵感 · 候选草稿</p>
+              <div class="activity-foot"><span class="tag wait">待恢复</span></div>
+            </div>
+            <button class="action">恢复</button>
+          </article>
+
+          <article class="activity" data-category="wait">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h6M8 16h4"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《地底钟声》</span>
+                <span class="activity-time">10 小时前</span>
+              </div>
+              <p class="activity-desc">一句话灵感 · 候选草稿</p>
+              <div class="activity-foot"><span class="tag wait">待恢复</span></div>
+            </div>
+            <button class="action">恢复</button>
+          </article>
+
+          <article class="activity" data-category="wait">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h6M8 16h4"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《停电七声响》</span>
+                <span class="activity-time">10 小时前</span>
+              </div>
+              <p class="activity-desc">一句话灵感 · 候选草稿</p>
+              <div class="activity-foot"><span class="tag wait">待恢复</span></div>
+            </div>
+            <button class="action">恢复</button>
+          </article>
+
+          <article class="activity" data-category="done">
+            <span class="status-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h6M8 16h4"/></svg>
+            </span>
+            <div class="activity-main">
+              <div class="activity-head">
+                <span class="activity-title">《玄门档案》</span>
+                <span class="activity-time">昨天</span>
+              </div>
+              <p class="activity-desc">一句话灵感 · 已建书</p>
+              <div class="activity-foot"><span class="tag done">已归档</span></div>
+            </div>
+            <button class="action">去写作</button>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <footer class="modal-foot">
+      <span id="filter-status">显示全部 8 项</span>
+      <span class="foot-filter"><i class="filter-dot"></i> 点击上方分类筛选</span>
+    </footer>
+  </section>
+
+  <script>
+    const filterButtons = Array.from(document.querySelectorAll('.summary-item'));
+    const activities = Array.from(document.querySelectorAll('.activity'));
+    const sections = Array.from(document.querySelectorAll('.section'));
+    const status = document.getElementById('filter-status');
+    const labels = { live: '进行中', wait: '待恢复', done: '已归档' };
+    let activeFilter = null;
+
+    function applyFilter(filter) {
+      activeFilter = activeFilter === filter ? null : filter;
+      filterButtons.forEach((button) => {
+        button.classList.toggle('active', button.dataset.filter === activeFilter);
+      });
+      activities.forEach((activity) => {
+        activity.hidden = Boolean(activeFilter && activity.dataset.category !== activeFilter);
+      });
+      sections.forEach((section) => {
+        section.hidden = !section.querySelector('.activity:not([hidden])');
+      });
+      status.textContent = activeFilter
+        ? `显示${labels[activeFilter]} ${activities.filter((item) => item.dataset.category === activeFilter).length} 项`
+        : `显示全部 ${activities.length} 项`;
+    }
+
+    filterButtons.forEach((button) => {
+      button.addEventListener('click', () => applyFilter(button.dataset.filter));
+    });
+  </script>
+</body>
+</html>

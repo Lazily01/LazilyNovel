@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>懒人写作 · 建书弹窗与生成抽屉</title>
+  <style>
+    :root {
+      --paper: #f2ede3;
+      --paper-deep: #e8dfcf;
+      --surface: #fffdf8;
+      --surface-soft: #faf6ed;
+      --line: #e5ddce;
+      --line-strong: #d6c9b5;
+      --ink: #2d2923;
+      --ink-soft: #645b4e;
+      --muted: #887a68;
+      --faint: #aaa08f;
+      --brown: #86542f;
+      --brown-deep: #693f22;
+      --brown-soft: #ead9c5;
+      --brown-faint: #f7eee2;
+      --green: #277b5d;
+      --green-soft: #e6f0e9;
+      --danger: #a54b36;
+      --display: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", serif;
+      --sans: "Source Han Sans SC", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --ease: cubic-bezier(.23, 1, .32, 1);
+      --shadow-modal: 0 30px 90px rgba(62, 48, 31, .20), 0 3px 16px rgba(62, 48, 31, .08);
+      --shadow-drawer: -18px 0 54px rgba(62, 48, 31, .14);
+    }
+
+    * { box-sizing: border-box; }
+    html { min-width: 320px; background: var(--paper); }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 1px 1px, rgba(99, 82, 55, .09) .6px, transparent .75px) 0 0 / 18px 18px,
+        radial-gradient(circle at 76% 8%, rgba(255, 253, 247, .9), transparent 31%),
+        linear-gradient(125deg, #f8f3e9 0%, var(--paper) 56%, #ece3d3 100%);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, textarea, input { font: inherit; }
+    button { color: inherit; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid color-mix(in srgb, var(--brown) 48%, transparent);
+      outline-offset: 2px;
+    }
+
+    .workspace {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr);
+      transition: filter .3s var(--ease), transform .35s var(--ease);
+    }
+    .workspace.is-blurred { filter: blur(1px) saturate(.92); transform: scale(.995); }
+
+    .sidebar {
+      padding: 30px 22px;
+      border-right: 1px solid rgba(214, 201, 181, .68);
+      background: rgba(255, 253, 248, .44);
+      backdrop-filter: blur(12px);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 42px; height: 42px; object-fit: contain; }
+    .brand strong { font-family: var(--display); font-size: 20px; letter-spacing: .04em; }
+    .side-label { margin: 28px 0 10px; color: var(--faint); font-size: 10px; letter-spacing: .14em; }
+    .side-item {
+      display: flex; align-items: center; gap: 10px;
+      height: 39px; padding: 0 12px; margin-bottom: 4px;
+      border-radius: 9px; color: var(--ink-soft); font-size: 13px;
+    }
+    .side-item.active { color: var(--brown-deep); background: var(--brown-soft); font-weight: 650; }
+    .side-item svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+
+    .page {
+      padding: 34px clamp(24px, 5vw, 72px) 60px;
+    }
+    .eyebrow { color: var(--muted); font-size: 11px; letter-spacing: .08em; }
+    .page h1 {
+      margin: 16px 0 7px;
+      font-family: var(--display);
+      font-size: clamp(30px, 3.1vw, 45px);
+      font-weight: 550;
+      letter-spacing: -.035em;
+    }
+    .page-sub { margin: 0; color: var(--muted); font-size: 13px; }
+    .ghost-card {
+      max-width: 790px;
+      margin-top: 34px;
+      padding: 26px 28px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: rgba(255, 253, 248, .78);
+      box-shadow: 0 7px 22px rgba(62, 48, 31, .04);
+    }
+    .ghost-line { height: 12px; border-radius: 5px; background: #eee7db; }
+    .ghost-line + .ghost-line { margin-top: 10px; }
+    .ghost-line.short { width: 42%; }
+
+    .modal-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: grid;
+      place-items: center;
+      padding: 18px;
+      background: rgba(42, 35, 27, .42);
+      backdrop-filter: blur(6px) saturate(.96);
+      transition: opacity .28s var(--ease), visibility .28s;
+    }
+    .modal-layer.is-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+
+    .create-modal {
+      width: min(960px, calc(100vw - 36px));
+      height: min(820px, calc(100vh - 36px));
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 20px;
+      background: var(--surface);
+      box-shadow: var(--shadow-modal);
+      transform-origin: 50% 58%;
+      transition: transform .34s var(--ease), opacity .24s var(--ease);
+    }
+    .create-modal.is-leaving { opacity: 0; transform: translateY(14px) scale(.975); }
+
+    .modal-head {
+      flex: none;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 18px;
+      padding: 18px 28px 15px;
+      border-bottom: 1px solid var(--line);
+    }
+    .modal-head img { width: 64px; height: 60px; object-fit: contain; }
+    .modal-head h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 27px;
+      font-weight: 600;
+      letter-spacing: -.025em;
+    }
+    .modal-head p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+    .icon-button {
+      margin-left: 0;
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--ink-soft);
+      cursor: pointer;
+    }
+    .icon-button:hover { background: var(--surface-soft); color: var(--ink); }
+    .icon-button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+    .seed-summary {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-left: auto;
+      max-width: 360px;
+    }
+    .seed-summary-label {
+      margin-right: 2px;
+      color: var(--faint);
+      font-size: 10px;
+      letter-spacing: .06em;
+    }
+    .seed-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 28px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+    .seed-chip strong { color: var(--ink); font-weight: 650; }
+
+    .modal-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 18px 28px 20px;
+      overscroll-behavior: contain;
+    }
+    .field-label {
+      display: block;
+      margin-bottom: 9px;
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .required { color: var(--danger); }
+    .story-input {
+      width: 100%;
+      min-height: 78px;
+      resize: vertical;
+      padding: 14px 15px;
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      background: #fffefb;
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.75;
+    }
+    .story-input::placeholder { color: var(--faint); }
+
+    .form-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 9px;
+      margin-top: 14px;
+    }
+    .row-label {
+      width: 72px;
+      flex: none;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .pill {
+      min-height: 34px;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--ink-soft);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background .15s, border-color .15s, color .15s, transform .15s;
+    }
+    .pill:hover { border-color: var(--line-strong); background: var(--surface-soft); }
+    .pill.is-on { border-color: var(--brown); background: var(--brown-faint); color: var(--brown-deep); font-weight: 650; }
+    .form-note { margin-left: 2px; color: var(--muted); font-size: 11.5px; }
+
+    .inherit-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      margin-top: 14px;
+      padding: 9px 13px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 11px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .inherit-strip strong { color: var(--ink); font-weight: 650; }
+    .inherit-hint { margin-left: auto; color: var(--faint); font-size: 11px; }
+
+    .preference-card {
+      margin-top: 14px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fffefa;
+    }
+    .preference-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 38px;
+      padding: 0 13px;
+      color: var(--ink-soft);
+      font-size: 12px;
+      font-weight: 550;
+    }
+    .preference-head strong { color: var(--ink); font-weight: 700; }
+    .preference-required { color: var(--faint); font-size: 10px; font-weight: 400; }
+    .preference-body { padding: 11px 12px; border-top: 1px solid var(--line); }
+    .style-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+    .style-row .row-label { width: 60px; }
+    .style-pill {
+      min-height: 30px;
+      padding: 0 13px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--ink-soft);
+      font-size: 11.5px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .style-pill:hover { border-color: var(--line-strong); }
+    .style-pill.is-on { border-color: var(--brown); background: var(--brown-faint); color: var(--brown-deep); font-weight: 650; }
+    .more-pill { display: inline-flex; align-items: center; gap: 5px; }
+    .more-pill svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+    .compact-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px 18px;
+      margin-top: 12px;
+      padding-top: 11px;
+      border-top: 1px solid var(--line);
+    }
+    .compact-group { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+    .compact-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .compact-group .row-label { width: auto; }
+    .compact-line .row-label { width: 62px; }
+    .small-input {
+      width: 84px;
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--ink-soft);
+      font-size: 11.5px;
+    }
+    .inline-note { color: var(--muted); font-size: 10.5px; }
+
+    .modal-foot {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 15px 28px 18px;
+      border-top: 1px solid var(--line);
+      background: rgba(255, 253, 248, .96);
+    }
+    .foot-copy { color: var(--muted); font-size: 11px; }
+    .primary-button {
+      margin-left: auto;
+      min-height: 42px;
+      padding: 0 20px;
+      border: 1px solid var(--brown);
+      border-radius: 10px;
+      background: var(--brown);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 650;
+      cursor: pointer;
+      box-shadow: 0 5px 14px rgba(134, 84, 47, .18);
+      transition: background .16s, transform .14s, box-shadow .16s;
+    }
+    .primary-button:hover { background: var(--brown-deep); box-shadow: 0 7px 18px rgba(134, 84, 47, .22); transform: translateY(-1px); }
+    .primary-button:active { transform: translateY(0) scale(.99); }
+
+    .drawer-scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(44, 37, 29, .20);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity .32s var(--ease), visibility .32s;
+    }
+    .drawer-scrim.is-open { opacity: 1; visibility: visible; }
+
+    .drawer {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      bottom: 12px;
+      z-index: 31;
+      width: min(500px, calc(100vw - 24px));
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      background: var(--surface);
+      box-shadow: var(--shadow-drawer);
+      transform: translateX(calc(100% + 28px));
+      transition: transform .38s var(--ease);
+    }
+    .drawer.is-open { transform: translateX(0); }
+    .drawer-head {
+      flex: none;
+      display: flex;
+      align-items: flex-start;
+      gap: 13px;
+      padding: 16px 18px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .pulse-orb {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      flex: none;
+      border-radius: 50%;
+      background: var(--brown-faint);
+      color: var(--brown);
+    }
+    .pulse-orb::before {
+      content: "";
+      position: absolute;
+      inset: -4px;
+      border: 1px solid rgba(134, 84, 47, .24);
+      border-radius: inherit;
+      animation: breathe 2.2s ease-in-out infinite;
+    }
+    .pulse-orb svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+    .drawer-title { min-width: 0; flex: 1; }
+    .drawer-title h3 { margin: 1px 0 5px; font-family: var(--display); font-size: 20px; font-weight: 600; }
+    .drawer-title p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 18px 18px;
+      overscroll-behavior: contain;
+    }
+    .panda-stage {
+      display: grid;
+      place-items: center;
+      min-height: 122px;
+      margin-bottom: 14px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background:
+        radial-gradient(circle at 50% 46%, rgba(234, 217, 197, .54), transparent 48%),
+        var(--surface-soft);
+    }
+    .panda-wrap { position: relative; display: grid; place-items: center; }
+    .panda-wrap img { position: relative; z-index: 1; width: 98px; height: 86px; object-fit: contain; animation: panda-float 2.8s ease-in-out infinite; }
+    .panda-wrap::before,
+    .panda-wrap::after {
+      content: "";
+      position: absolute;
+      width: 110px;
+      height: 110px;
+      border: 1px solid rgba(134, 84, 47, .16);
+      border-radius: 50%;
+    }
+    .panda-wrap::before { animation: orbit 2.8s linear infinite; }
+    .panda-wrap::after { width: 82px; height: 82px; animation: orbit 2.1s linear reverse infinite; }
+    .progress-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; color: var(--ink-soft); font-size: 11.5px; }
+    .progress-label strong { color: var(--brown); font-size: 12px; }
+    .progress-track { height: 6px; overflow: hidden; border-radius: 999px; background: #ebe4d8; }
+    .progress-fill {
+      width: 14%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, var(--brown), #b98759);
+      transition: width .7s var(--ease);
+    }
+    .live-note {
+      min-height: 52px;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: #fffefb;
+      color: var(--ink-soft);
+      font-size: 11.5px;
+      line-height: 1.7;
+    }
+    .live-note::before {
+      content: "正在整理";
+      display: block;
+      margin-bottom: 3px;
+      color: var(--brown);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .08em;
+    }
+    .step-list { display: grid; gap: 1px; margin: 14px 0 0; padding: 0; list-style: none; }
+    .step {
+      display: grid;
+      grid-template-columns: 24px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 9px;
+      min-height: 39px;
+      padding: 0 4px;
+      color: var(--faint);
+      font-size: 11.5px;
+    }
+    .step-dot {
+      display: grid;
+      place-items: center;
+      width: 20px;
+      height: 20px;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      color: var(--faint);
+      background: var(--surface);
+    }
+    .step-dot svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 2; }
+    .step.is-active { color: var(--ink); }
+    .step.is-active .step-dot { border-color: var(--brown); color: var(--brown); background: var(--brown-faint); }
+    .step.is-active .step-dot::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border: 1.5px solid currentColor;
+      border-top-color: transparent;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+    }
+    .step.is-active .step-dot svg { display: none; }
+    .step.is-done { color: var(--ink-soft); }
+    .step.is-done .step-dot { border-color: var(--green); color: var(--green); background: var(--green-soft); }
+    .step-meta { color: var(--faint); font-size: 10px; }
+    .drawer-foot {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 12px 18px 14px;
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .secondary-button, .drawer-primary {
+      min-height: 38px;
+      padding: 0 14px;
+      border-radius: 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .secondary-button { border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft); }
+    .secondary-button:hover { background: var(--surface-soft); }
+    .drawer-primary { margin-left: auto; border: 1px solid var(--brown); background: var(--brown); color: #fff; font-weight: 650; }
+    .drawer-primary[disabled] { border-color: var(--line); background: #ede7dc; color: var(--faint); cursor: default; }
+
+    .complete-state { display: none; }
+    .drawer.is-complete .working-state { display: none; }
+    .drawer.is-complete .complete-state { display: block; animation: rise .36s var(--ease) both; }
+    .success-mark {
+      display: grid;
+      place-items: center;
+      width: 62px;
+      height: 62px;
+      margin: 16px auto 14px;
+      border-radius: 50%;
+      background: var(--green-soft);
+      color: var(--green);
+    }
+    .success-mark svg { width: 28px; height: 28px; stroke: currentColor; fill: none; stroke-width: 2; }
+    .complete-state h4 { margin: 0; text-align: center; font-family: var(--display); font-size: 24px; font-weight: 600; }
+    .complete-state > p { margin: 7px 0 18px; text-align: center; color: var(--muted); font-size: 11.5px; }
+    .summary-card { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+    .summary-card h5 { margin: 0 0 8px; font-size: 12px; }
+    .summary-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .summary-tag { padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-soft); font-size: 10.5px; }
+
+    @keyframes breathe { 0%, 100% { transform: scale(.92); opacity: .45; } 50% { transform: scale(1.06); opacity: .9; } }
+    @keyframes panda-float { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-4px); } }
+    @keyframes orbit { to { transform: rotate(360deg); } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+    @media (max-width: 760px) {
+      .workspace { display: block; }
+      .sidebar { display: none; }
+      .page { padding: 24px 18px 40px; }
+      .create-modal { width: calc(100vw - 20px); height: calc(100vh - 20px); border-radius: 16px; }
+      .modal-head { padding: 18px 18px 15px; }
+      .modal-head img { width: 52px; height: 50px; }
+      .seed-summary { order: 3; width: 100%; max-width: none; justify-content: flex-start; margin-left: 70px; }
+      .modal-body { padding: 18px; }
+      .modal-foot { padding: 13px 18px 16px; }
+      .foot-copy { display: none; }
+      .primary-button { width: 100%; margin-left: 0; }
+      .compact-grid { grid-template-columns: 1fr; }
+      .inherit-hint { margin-left: 0; width: 100%; }
+      .drawer { top: 6px; right: 6px; bottom: 6px; width: calc(100vw - 12px); border-radius: 15px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="workspace" id="workspace">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="http://127.0.0.1:5173/assets/panda-writing.png" alt="" />
+        <strong>懒人写作</strong>
+      </div>
+      <div class="side-label">我的创作空间</div>
+      <div class="side-item active">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        工作台
+      </div>
+      <div class="side-item">
+        <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+        写作
+      </div>
+      <div class="side-item">
+        <svg viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+        市场扫榜
+      </div>
+      <div class="side-item">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
+        世界观
+      </div>
+    </aside>
+
+    <main class="page">
+      <div class="eyebrow">我的创作空间 / 工作台</div>
+      <h1>开始你的第一部作品</h1>
+      <p class="page-sub">写下一句话，懒懒陪你搭起整个世界。</p>
+      <div class="ghost-card">
+        <div class="ghost-line short"></div>
+        <div class="ghost-line"></div>
+        <div class="ghost-line"></div>
+        <div class="ghost-line short"></div>
+      </div>
+    </main>
+  </div>
+
+  <div class="modal-layer" id="modalLayer">
+    <section class="create-modal" id="createModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <header class="modal-head">
+        <img src="http://127.0.0.1:5173/assets/ip/popups/panda-welcome.png" alt="" />
+        <div>
+          <h2 id="modalTitle">说说你的想法</h2>
+          <p>选好创作方向，懒懒陪你整理设定和大纲。</p>
+        </div>
+        <div class="seed-summary" aria-label="首页已选创作方向">
+          <span class="seed-summary-label">首页已选</span>
+          <span class="seed-chip">读者 <strong>全频</strong></span>
+          <span class="seed-chip">篇幅 <strong>长篇</strong></span>
+          <span class="seed-chip">题材 <strong>玄幻</strong></span>
+        </div>
+        <button class="icon-button" id="closeModal" aria-label="关闭">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <label class="field-label" for="storyIdea">一句话描述你想写的故事 <span class="required">*</span></label>
+        <textarea class="story-input" id="storyIdea">世界陷入停电第七天，城市里只剩下广播电台还在响</textarea>
+
+        <div class="form-row">
+          <span class="row-label">形态</span>
+          <button class="pill is-on">小说</button>
+          <button class="pill">短剧</button>
+          <span class="form-note">按小说规则：卷章与字数</span>
+        </div>
+
+        <div class="form-row">
+          <span class="row-label">平台*</span>
+          <button class="pill is-on">番茄</button>
+          <button class="pill">七猫</button>
+          <button class="pill">起点</button>
+          <button class="pill">掌阅</button>
+          <button class="pill">纯文学</button>
+        </div>
+
+        <section class="preference-card">
+          <div class="preference-head">
+            <strong>写作设定</strong>
+            <span class="preference-required">以下均为必选</span>
+          </div>
+          <div class="preference-body">
+            <div class="style-row">
+              <span class="row-label">文风 <span class="required">*</span></span>
+              <button class="style-pill">动作代心理（通用正文）</button>
+              <button class="style-pill">双男主·克制张力</button>
+              <button class="style-pill">同人·原著向</button>
+              <button class="style-pill">女频幻情·仙侠言情</button>
+              <button class="style-pill more-pill">
+                女频古言·典雅
+                <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+            <div class="compact-grid">
+              <div class="compact-group">
+                <span class="row-label">视角 <span class="required">*</span></span>
+                <div class="compact-controls">
+                  <button class="pill">第一人称</button>
+                  <button class="pill is-on">第三人称</button>
+                </div>
+              </div>
+              <div class="compact-group">
+                <span class="row-label">每章字数 <span class="required">*</span></span>
+                <div class="compact-controls">
+                  <button class="pill">1500</button>
+                  <button class="pill is-on">2000</button>
+                  <button class="pill">3000</button>
+                  <span class="inline-note">AI 按 2000 字 ±200 执行</span>
+                </div>
+              </div>
+              <div class="compact-group">
+                <span class="row-label">总章数 <span class="required">*</span></span>
+                <div class="compact-controls">
+                  <input class="small-input" value="1000" aria-label="总章数" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="modal-foot">
+        <span class="foot-copy">填得越具体，AI 写得越准。只填一句话也能跑。</span>
+        <button class="primary-button" id="startGenerate">生成全书规划（概要 + 圣经 + 前10章）</button>
+      </footer>
+    </section>
+  </div>
+
+  <div class="drawer-scrim" id="drawerScrim"></div>
+  <aside class="drawer" id="drawer" aria-label="全书规划生成进度">
+    <header class="drawer-head">
+      <div class="pulse-orb">
+        <svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="4"/></svg>
+      </div>
+      <div class="drawer-title">
+        <h3>懒懒正在整理</h3>
+        <p id="drawerSubtitle">把你的想法搭成能写下去的故事骨架</p>
+      </div>
+      <button class="icon-button" id="closeDrawer" aria-label="收起生成进度">
+        <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+
+    <div class="drawer-body">
+      <div class="working-state">
+        <div class="panda-stage">
+          <div class="panda-wrap">
+            <img src="http://127.0.0.1:5173/assets/ip/popups/panda-review.png" alt="" />
+          </div>
+        </div>
+
+        <div class="progress-label">
+          <span id="progressText">正在读取你的想法</span>
+          <strong id="progressValue">14%</strong>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+
+        <div class="live-note" id="liveNote">识别题材、读者与目标平台，先把故事方向定准。</div>
+
+        <ol class="step-list">
+          <li class="step is-active" data-step="0">
+            <span class="step-dot"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span>
+            <span>读取想法与商业方向</span>
+            <span class="step-meta">进行中</span>
+          </li>
+          <li class="step" data-step="1">
+            <span class="step-dot"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span>
+            <span>建立人物、冲突与世界观</span>
+            <span class="step-meta">等待</span>
+          </li>
+          <li class="step" data-step="2">
+            <span class="step-dot"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span>
+            <span>搭全书卷章大纲</span>
+            <span class="step-meta">等待</span>
+          </li>
+          <li class="step" data-step="3">
+            <span class="step-dot"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg></span>
+            <span>预生成前 10 章资料</span>
+            <span class="step-meta">等待</span>
+          </li>
+        </ol>
+      </div>
+
+      <div class="complete-state">
+        <div class="success-mark">
+          <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+        </div>
+        <h4>全书规划整理好了</h4>
+        <p>可以查看大纲，也可以直接开始写第一章。</p>
+        <div class="summary-card">
+          <h5>《停电第七天》</h5>
+          <div class="summary-tags">
+            <span class="summary-tag">玄幻·热血升级</span>
+            <span class="summary-tag">长篇</span>
+            <span class="summary-tag">番茄</span>
+            <span class="summary-tag">2000 字 / 章</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="drawer-foot">
+      <button class="secondary-button" id="backgroundButton">转到后台</button>
+      <button class="drawer-primary" id="drawerAction" disabled>整理中…</button>
+    </footer>
+  </aside>
+
+  <script>
+    const modalLayer = document.getElementById('modalLayer');
+    const modal = document.getElementById('createModal');
+    const workspace = document.getElementById('workspace');
+    const drawer = document.getElementById('drawer');
+    const drawerScrim = document.getElementById('drawerScrim');
+    const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
+    const progressValue = document.getElementById('progressValue');
+    const liveNote = document.getElementById('liveNote');
+    const drawerSubtitle = document.getElementById('drawerSubtitle');
+    const drawerAction = document.getElementById('drawerAction');
+    const steps = Array.from(document.querySelectorAll('.step'));
+
+    const copy = [
+      ['正在读取你的想法', '识别题材、读者与目标平台，先把故事方向定准。'],
+      ['正在搭建人物与世界观', '锁定主角欲望、核心冲突、反派压力和世界硬规则。'],
+      ['正在搭全书骨架', '先出前两卷和前10章，避免后续剧情空洞重复。'],
+      ['正在预生成写作资料', '同步准备人物 DNA、情绪节拍与伏笔计划。'],
+    ];
+    const progress = [14, 38, 66, 88];
+    let timers = [];
+
+    function clearTimers() {
+      timers.forEach(clearTimeout);
+      timers = [];
+    }
+
+    function setStage(index) {
+      const [label, note] = copy[index];
+      progressText.textContent = label;
+      progressValue.textContent = progress[index] + '%';
+      progressFill.style.width = progress[index] + '%';
+      liveNote.textContent = note;
+      steps.forEach((step, stepIndex) => {
+        step.classList.toggle('is-active', stepIndex === index);
+        step.classList.toggle('is-done', stepIndex < index);
+        const meta = step.querySelector('.step-meta');
+        if (stepIndex < index) meta.textContent = '完成';
+        else if (stepIndex === index) meta.textContent = '进行中';
+        else meta.textContent = '等待';
+      });
+    }
+
+    function finish() {
+      progressText.textContent = '全书规划已整理完成';
+      progressValue.textContent = '100%';
+      progressFill.style.width = '100%';
+      steps.forEach((step) => {
+        step.classList.remove('is-active');
+        step.classList.add('is-done');
+        step.querySelector('.step-meta').textContent = '完成';
+      });
+      drawer.classList.add('is-complete');
+      drawerSubtitle.textContent = '故事骨架、卷章大纲和前10章资料都已准备好';
+      drawerAction.disabled = false;
+      drawerAction.textContent = '查看规划';
+    }
+
+    function openDrawer() {
+      clearTimers();
+      drawer.classList.remove('is-complete');
+      drawerAction.disabled = true;
+      drawerAction.textContent = '整理中…';
+      drawerSubtitle.textContent = '把你的想法搭成能写下去的故事骨架';
+      progressFill.style.width = '14%';
+      setStage(0);
+
+      modal.classList.add('is-leaving');
+      workspace.classList.add('is-blurred');
+      timers.push(setTimeout(() => modalLayer.classList.add('is-hidden'), 230));
+      timers.push(setTimeout(() => {
+        drawerScrim.classList.add('is-open');
+        drawer.classList.add('is-open');
+      }, 300));
+      timers.push(setTimeout(() => setStage(1), 1100));
+      timers.push(setTimeout(() => setStage(2), 2300));
+      timers.push(setTimeout(() => setStage(3), 3600));
+      timers.push(setTimeout(finish, 4700));
+    }
+
+    function closeDrawer() {
+      clearTimers();
+      drawer.classList.remove('is-open');
+      drawerScrim.classList.remove('is-open');
+      timers.push(setTimeout(() => {
+        modalLayer.classList.remove('is-hidden');
+        modal.classList.remove('is-leaving');
+        workspace.classList.remove('is-blurred');
+      }, 300));
+    }
+
+    document.getElementById('startGenerate').addEventListener('click', openDrawer);
+    document.getElementById('closeDrawer').addEventListener('click', closeDrawer);
+    document.getElementById('closeModal').addEventListener('click', () => {
+      modal.classList.add('is-leaving');
+      setTimeout(() => {
+        modalLayer.classList.add('is-hidden');
+        modal.classList.remove('is-leaving');
+      }, 230);
+    });
+    document.getElementById('backgroundButton').addEventListener('click', () => {
+      drawerSubtitle.textContent = '已转到后台，关掉这里也会继续整理';
+    });
+    drawerAction.addEventListener('click', () => {
+      if (drawerAction.disabled) return;
+      drawerSubtitle.textContent = '下一步会接现有的大纲确认页';
+    });
+  </script>
+</body>
+</html>

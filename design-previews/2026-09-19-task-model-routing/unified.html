@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>预览：模型设置（统一版 —— 只填 3 项，其余自动探测）</title>
+<style>
+  :root{
+    --stone-50:#fafaf9; --stone-100:#f5f5f4; --stone-200:#e7e5e4; --stone-300:#d6d3d1;
+    --stone-400:#a8a29e; --stone-500:#78716c; --stone-600:#57534e; --stone-700:#44403c; --stone-800:#292524;
+    --emerald-50:#ecfdf5; --emerald-300:#6ee7b7; --emerald-500:#10b981; --emerald-600:#059669; --emerald-700:#047857;
+    --amber-50:#fffbeb; --amber-600:#d97706;
+    --font:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#e7e5e4;font-family:var(--font);color:var(--stone-800);
+       display:flex;flex-direction:column;align-items:center;gap:12px;min-height:100vh;padding:20px}
+  .flow{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--stone-500)}
+  .flow .st{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--stone-200);border-radius:999px;padding:3px 11px}
+  .flow .st b{color:var(--stone-700)}
+  .flow .n{width:15px;height:15px;border-radius:50%;background:var(--stone-200);color:var(--stone-600);
+           font-size:9.5px;display:flex;align-items:center;justify-content:center;font-weight:700}
+  .flow .st.on .n{background:var(--emerald-600);color:#fff}
+  .flow .st.auto{border-style:dashed}
+  .flow .st.auto .n{background:var(--stone-300)}
+  .arrow{color:var(--stone-300)}
+
+  .modal{width:1060px;max-width:100%;background:#fff;border-radius:12px;overflow:hidden;
+         box-shadow:0 20px 60px rgba(41,37,36,.18);display:flex;flex-direction:column;height:706px}
+  .mhead{padding:14px 20px 0;border-bottom:1px solid var(--stone-100)}
+  .mhead .row1{display:flex;align-items:center;justify-content:space-between}
+  .mhead h2{margin:0;font-size:14px;font-weight:600;color:var(--stone-700)}
+  .mhead .sub{font-size:11px;color:var(--stone-400);margin-top:2px}
+  .close{width:22px;height:22px;border:0;background:transparent;color:var(--stone-400);cursor:pointer;border-radius:6px;font-size:12px}
+  .close:hover{background:var(--stone-100)}
+  .mtabs{display:flex;gap:18px;margin-top:12px}
+  .mtabs button{border:0;background:transparent;padding:0 0 9px;font-size:12.5px;font-family:inherit;
+                color:var(--stone-400);cursor:pointer;border-bottom:2px solid transparent}
+  .mtabs button.on{color:var(--stone-800);font-weight:600;border-bottom-color:var(--emerald-600)}
+  .body{flex:1;display:flex;overflow:hidden}
+  .pane{display:none;flex:1;overflow:hidden}
+  .pane.on{display:flex}
+
+  aside{width:250px;border-right:1px solid var(--stone-100);background:rgba(250,250,249,.6);
+        overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:13px}
+  .grp{display:flex;flex-direction:column;gap:4px}
+  .grp .gh{display:flex;align-items:center;justify-content:space-between;padding:0 4px 2px}
+  .grp .gt{font-size:10.5px;font-weight:700;color:var(--stone-500)}
+  .grp .ga{border:0;background:transparent;color:var(--stone-400);font-size:14px;line-height:1;cursor:pointer;border-radius:4px}
+  .grp .ga:hover{background:var(--stone-200);color:var(--stone-700)}
+  .ep{padding:6px 9px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+  .ep:hover{background:#fff}
+  .ep.on{background:#fff;border-color:var(--stone-200);box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .ep .l1{display:flex;align-items:center;gap:6px}
+  .ep .nm{font-size:11.5px;font-weight:600;color:var(--stone-700);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ep .md{font-size:10px;color:var(--stone-400);font-family:var(--mono)}
+  .ep .mini{font-size:9px;color:var(--stone-400);margin-top:2px}
+  .badge{font-size:9px;padding:1px 5px;border-radius:4px;font-weight:700;flex:none}
+  .badge.act{color:var(--emerald-700);background:var(--emerald-50)}
+  .badge.no{color:var(--amber-600);background:var(--amber-50)}
+
+  main{flex:1;overflow-y:auto;padding:18px 20px}
+  .step{margin-bottom:16px}
+  .step .sh{display:flex;align-items:center;gap:7px;margin-bottom:8px}
+  .step .sn{width:16px;height:16px;border-radius:50%;background:var(--emerald-600);color:#fff;font-size:9.5px;
+            font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+  .step .sn.auto{background:var(--stone-300)}
+  .step .st2{font-size:11.5px;font-weight:700;color:var(--stone-700)}
+  .step .sd{font-size:10.5px;color:var(--stone-400)}
+
+  .field{margin-bottom:10px}
+  .field label{display:block;font-size:11px;color:var(--stone-600);margin-bottom:4px}
+  .field label .req{color:#dc2626;margin-left:2px}
+  .inp{width:100%;height:33px;border:1px solid var(--stone-300);border-radius:8px;padding:0 10px;font-size:12.5px;
+       font-family:inherit;color:var(--stone-800);background:#fff}
+  .inp:focus{outline:none;border-color:var(--emerald-600);box-shadow:0 0 0 3px var(--emerald-50)}
+  .inp.mono{font-family:var(--mono);font-size:11.5px}
+  .withbtn{display:flex;gap:8px}
+  .withbtn .inp{flex:1;min-width:0}
+  .fetch{flex:none;padding:0 11px;height:33px;border-radius:8px;border:1px solid var(--stone-200);background:#fff;
+         color:var(--stone-600);font-size:11px;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .fetch:hover{border-color:var(--emerald-300);color:var(--emerald-700)}
+  .hint{font-size:10px;color:var(--stone-400);margin-top:4px;line-height:1.5}
+
+  .caps{display:flex;flex-wrap:wrap;gap:6px}
+  .cap{display:flex;align-items:center;gap:5px;font-size:10.5px;padding:5px 9px;border-radius:999px;
+       border:1px solid var(--stone-200);background:var(--stone-50);color:var(--stone-600)}
+  .cap b{color:var(--stone-800);font-weight:600}
+  .cap.ok{border-color:var(--emerald-300);background:var(--emerald-50);color:var(--emerald-700)}
+  .cap.no{border-color:#fed7aa;background:var(--amber-50);color:var(--amber-600)}
+  .probe{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .pbtn{padding:0 11px;height:28px;border-radius:7px;border:1px solid var(--stone-200);background:#fff;
+        color:var(--stone-600);font-size:11px;cursor:pointer;font-family:inherit}
+  .pbtn:hover{border-color:var(--emerald-300);color:var(--emerald-700)}
+  .ptime{font-size:10px;color:var(--stone-400)}
+
+  details{margin-top:8px}
+  summary{font-size:11px;color:var(--stone-500);cursor:pointer;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary:before{content:"▸ ";color:var(--stone-400)}
+  details[open] summary:before{content:"▾ "}
+  .adv{margin-top:8px;padding:10px;border:1px dashed var(--stone-200);border-radius:8px;background:var(--stone-50)}
+  .adv .field:last-child{margin-bottom:0}
+  .adv .note{font-size:10px;color:var(--stone-400);line-height:1.55}
+
+  .actions{display:flex;align-items:center;gap:8px;padding-top:12px;margin-top:14px;border-top:1px solid var(--stone-100)}
+  .btn{padding:0 14px;height:32px;border-radius:8px;border:1px solid var(--stone-200);background:#fff;
+       color:var(--stone-700);font-size:11.5px;cursor:pointer;font-family:inherit}
+  .btn:hover{background:var(--stone-50)}
+  .btn.primary{background:var(--emerald-500);border-color:var(--emerald-500);color:#fff;font-weight:500}
+  .btn.primary:hover{background:var(--emerald-600)}
+  .btn.danger{color:#b91c1c;border-color:#fecaca}
+  .spacer{margin-left:auto}
+  .test{font-size:10.5px;color:var(--emerald-700);background:var(--emerald-50);padding:5px 9px;border-radius:6px}
+
+  /* 任务分配 */
+  .secnote{font-size:11.5px;color:var(--stone-500);line-height:1.75;margin:0 0 12px}
+  .trow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--stone-100)}
+  .trow:last-of-type{border-bottom:0}
+  .tl{width:126px;flex:none}
+  .tl .t{font-size:12.5px;font-weight:600;color:var(--stone-700)}
+  .tl .d{font-size:10px;color:var(--stone-400);font-family:var(--mono)}
+  select{flex:1;min-width:0;height:32px;border:1px solid var(--stone-300);border-radius:7px;padding:0 8px;
+         font-size:11.5px;font-family:inherit;color:var(--stone-700);background:#fff}
+  select:focus{outline:none;border-color:var(--emerald-600);box-shadow:0 0 0 3px var(--emerald-50)}
+  .eff{width:190px;flex:none;display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--stone-400)}
+  .eff b{font-family:var(--mono);color:var(--stone-600);font-size:10.5px}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--emerald-500);flex:none}
+  .dot.gray{background:var(--stone-300)}
+  .warn{margin-top:12px;font-size:11px;line-height:1.7;color:var(--amber-600);background:var(--amber-50);padding:9px 11px;border-radius:8px}
+  .info{margin-top:10px;font-size:11px;line-height:1.7;color:var(--stone-500);background:var(--stone-50);
+        border:1px solid var(--stone-100);padding:9px 11px;border-radius:8px}
+  code{font-family:var(--mono);font-size:10.5px;background:var(--stone-100);padding:1px 4px;border-radius:3px}
+</style>
+</head>
+<body>
+
+<div class="flow">
+  <div class="st on"><span class="n">1</span><b>接入点</b>协议 · URL · Key</div>
+  <span class="arrow">→</span>
+  <div class="st on"><span class="n">2</span><b>模型名</b>填一个字符串</div>
+  <span class="arrow">→</span>
+  <div class="st auto"><span class="n">3</span><b>能力自动探测</b>不用你填</div>
+  <span class="arrow">→</span>
+  <div class="st on"><span class="n">4</span><b>分配任务</b></div>
+</div>
+
+<div class="modal">
+  <div class="mhead">
+    <div class="row1">
+      <div>
+        <h2>模型设置</h2>
+        <div class="sub">统一版：只填 3 项，其余由系统探测成「模型事实」</div>
+      </div>
+      <button class="close">✕</button>
+    </div>
+    <div class="mtabs">
+      <button class="on" data-tab="ep">端点配置</button>
+      <button data-tab="task">任务分配</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <!-- ═══════ Tab 1 ═══════ -->
+    <div class="pane on" id="pane-ep">
+      <aside>
+        <div class="grp">
+          <div class="gh"><span class="gt">文本模型</span><button class="ga">+</button></div>
+          <div class="ep on" data-model="deepseek-v4-pro" data-name="火山 deepseek-v4-pro（正文）">
+            <div class="l1"><span class="nm">火山 deepseek-v4-pro（正文）</span></div><div class="md">deepseek-v4-pro</div>
+          </div>
+          <div class="ep" data-model="deepseek-v4-flash" data-name="火山 deepseek-v4-flash（干活）">
+            <div class="l1"><span class="nm">火山 deepseek-v4-flash（干活）</span></div><div class="md">deepseek-v4-flash</div>
+          </div>
+          <div class="ep" data-model="glm-5.3-flash" data-name="自己火山 coding plan">
+            <div class="l1"><span class="nm">自己火山 coding plan</span><span class="badge act">激活</span></div>
+            <div class="md">glm-5.3-flash</div><div class="mini">不能关思考</div>
+          </div>
+          <div class="ep" data-model="doubao-seed-2.0-pro" data-name="火山 doubao-2.0-pro">
+            <div class="l1"><span class="nm">火山 doubao-2.0-pro</span></div><div class="md">doubao-seed-2.0-pro</div>
+          </div>
+          <div class="ep" data-model="minimax-m3" data-name="火山 minimax-m3">
+            <div class="l1"><span class="nm">火山 minimax-m3</span></div><div class="md">minimax-m3</div>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="gh"><span class="gt">图像模型</span><button class="ga">+</button></div>
+          <div class="ep" style="cursor:default"><div class="md" style="color:var(--stone-300)">暂无端点</div></div>
+        </div>
+        <div class="grp">
+          <div class="gh"><span class="gt">Embedding 模型</span><button class="ga">+</button></div>
+          <div class="ep" data-model="bge-m3" data-name="Ollama BGE-M3">
+            <div class="l1"><span class="nm">Ollama BGE-M3</span><span class="badge act">激活</span></div><div class="md">bge-m3</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="fhead" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+          <h3 id="form-title" style="margin:0;font-size:13px;font-weight:600;color:var(--stone-700)">编辑 · 火山 deepseek-v4-pro（正文）</h3>
+          <span class="badge act" id="form-badge" style="display:none">当前激活</span>
+        </div>
+
+        <!-- 步骤1 -->
+        <div class="step">
+          <div class="sh"><span class="sn">1</span><span class="st2">接入点</span><span class="sd">协议决定后面的一切，放最前</span></div>
+          <div class="field">
+            <label>接口协议<span class="req">*</span></label>
+            <select class="inp">
+              <option selected>Anthropic 原生（/v1/messages）— 火山 coding / Claude 系</option>
+              <option>OpenAI 兼容（/chat/completions）— 中转站 / DeepSeek 官方 / Ollama</option>
+            </select>
+            <div class="hint">协议只影响两件事：打哪个路径、能不能用 <code>response_format</code>。它不再是「随便选一个」，而是决定其它选项是否成立。</div>
+          </div>
+          <div class="field">
+            <label>Base URL<span class="req">*</span></label>
+            <input class="inp mono" id="f-url" value="https://ark.cn-beijing.volces.com/api/coding" />
+          </div>
+          <div class="field">
+            <label>API Key<span class="req">*</span></label>
+            <input class="inp mono" type="password" value="sk-xxxxxxxxxxxx" />
+            <div class="hint">换模型 / 换中转站时 URL 和 Key 常常不用改，只改下面的模型名。</div>
+          </div>
+        </div>
+
+        <!-- 步骤2 -->
+        <div class="step">
+          <div class="sh"><span class="sn">2</span><span class="st2">模型</span><span class="sd">填一个字符串就行</span></div>
+          <div class="field">
+            <label>Model（模型名 / Endpoint ID）<span class="req">*</span></label>
+            <div class="withbtn">
+              <input class="inp mono" id="f-model" value="deepseek-v4-pro" />
+              <button class="fetch">拉取模型列表</button>
+            </div>
+            <div class="hint">
+              「拉取模型列表」是<b>尽力而为</b>：标准 OpenAI 面的中转站能拉；火山的 coding 面拉不到（实测 <code>/v1/models</code> 返 401）——那种情况直接手填，保存后由第 3 步自动把能力探出来。
+            </div>
+          </div>
+        </div>
+
+        <!-- 步骤3 -->
+        <div class="step">
+          <div class="sh"><span class="sn auto">3</span><span class="st2">能力</span><span class="sd">保存时自动探测，你不需要填</span></div>
+          <div class="caps" id="caps"></div>
+          <div class="probe">
+            <button class="pbtn" id="reprobe">重新探测</button>
+            <button class="pbtn" id="testconn">测试连接</button>
+            <span class="ptime" id="ptime"></span>
+          </div>
+          <details>
+            <summary>高级（一般不打开）</summary>
+            <div class="adv">
+              <div class="field">
+                <label>结构化提取模式</label>
+                <select class="inp" id="f-extract"><option selected>自动（按探测结果）</option><option>json_schema</option><option>json_object</option><option>仅提示词</option></select>
+              </div>
+              <div class="field">
+                <label>单次最大输出 tokens</label>
+                <input class="inp mono" id="f-maxout" placeholder="自动（探测值）" />
+              </div>
+              <div class="note">
+                这两项以前是必填，但它们是<b>模型的属性</b>而不是你的偏好：填错会让上游直接 400（max_tokens 超限），
+                或者静默失效（anthropic 面上 <code>response_format</code> 根本不存在）。现在默认自动，只在探测不准时手工覆盖。
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="actions">
+          <button class="btn primary">保存</button>
+          <button class="btn danger spacer">删除</button>
+        </div>
+      </main>
+    </div>
+
+    <!-- ═══════ Tab 2 ═══════ -->
+    <div class="pane" id="pane-task">
+      <main style="padding:20px">
+        <p class="secnote">每个写作任务可单独指定模型；未指定 = <b>跟随激活端点</b>。下拉里只列「文本端点」，并标注它能不能关思考。</p>
+        <div class="trow"><div class="tl"><div class="t">AI 对话</div><div class="d">agent</div></div>
+          <select id="s-agent"><option value="">跟随激活端点（glm-5.3-flash）</option><option value="deepseek-v4-pro" selected>deepseek-v4-pro</option><option value="minimax-m3">minimax-m3</option><option value="doubao-seed-2.0-pro">doubao-seed-2.0-pro</option></select>
+          <div class="eff"><span class="dot"></span>实际用 <b id="e-agent">deepseek-v4-pro</b></div></div>
+        <div class="trow"><div class="tl"><div class="t">节拍规划</div><div class="d">plan_chapter</div></div>
+          <select id="s-beats"><option value="">跟随激活端点（glm-5.3-flash）</option><option value="deepseek-v4-flash" selected>deepseek-v4-flash</option><option value="doubao-seed-2.0-lite">doubao-seed-2.0-lite</option></select>
+          <div class="eff"><span class="dot"></span>实际用 <b id="e-beats">deepseek-v4-flash</b></div></div>
+        <div class="trow"><div class="tl"><div class="t">正文写作</div><div class="d">write_chapter</div></div>
+          <select id="s-write"><option value="">跟随激活端点（glm-5.3-flash）</option><option value="deepseek-v4-pro" selected>deepseek-v4-pro</option><option value="minimax-m3">minimax-m3</option></select>
+          <div class="eff"><span class="dot"></span>实际用 <b id="e-write">deepseek-v4-pro</b></div></div>
+        <div class="trow"><div class="tl"><div class="t">修订打磨</div><div class="d">revise_chapter</div></div>
+          <select id="s-revise"><option value="">跟随激活端点（glm-5.3-flash）</option><option value="deepseek-v4-pro" selected>deepseek-v4-pro</option><option value="minimax-m3">minimax-m3</option></select>
+          <div class="eff"><span class="dot"></span>实际用 <b id="e-revise">deepseek-v4-pro</b></div></div>
+        <div class="trow"><div class="tl"><div class="t">检测验收</div><div class="d">check_chapter</div></div>
+          <select id="s-check"><option value="">跟随激活端点（glm-5.3-flash）</option><option value="deepseek-v4-flash" selected>deepseek-v4-flash</option><option value="doubao-seed-2.0-lite">doubao-seed-2.0-lite</option></select>
+          <div class="eff"><span class="dot"></span>实际用 <b id="e-check">deepseek-v4-flash</b></div></div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn primary" id="save">保存任务分配</button>
+          <button class="btn" id="recommend">套用推荐方案</button>
+          <button class="btn" id="follow">全部跟随激活端点</button>
+          <span class="test spacer" id="saved" style="display:none">已保存</span>
+        </div>
+        <div class="warn">
+          <b>激活端点</b>（当前 <code>glm-5.3-flash</code>）还决定约 49 个非写作调用点（写作页问答、润色、风格、创作材料、市场）。
+          它不能关思考，写正文会明显慢——所以正文槽位已指向 <code>deepseek-v4-pro</code>（实测 4.3s 出稿）。
+        </div>
+        <div class="info">
+          这些结论不是手填的，而是「第 3 步自动探测」的结果：<code>glm-5.3-flash</code> 关思考=拒绝、<code>deepseek-v4-*</code>/<code>doubao-*</code>/<code>minimax-*</code> 关思考=接受，全部 3~9 秒探完并入库。
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<script>
+  /* 真实探测结果（2026-09-19 由 /probe 接口实测得出） */
+  const CAPS = {
+    "deepseek-v4-pro":   {canDisable:true,  thinks:true,  max:32000, list:false, structured:"prompt"},
+    "deepseek-v4-flash": {canDisable:true,  thinks:true,  max:32000, list:false, structured:"prompt"},
+    "glm-5.3-flash":     {canDisable:false, thinks:true,  max:32000, list:false, structured:"prompt"},
+    "doubao-seed-2.0-pro":{canDisable:true, thinks:false, max:32000, list:false, structured:"prompt"},
+    "doubao-seed-2.0-lite":{canDisable:true,thinks:false, max:32000, list:false, structured:"prompt"},
+    "minimax-m3":        {canDisable:true,  thinks:true,  max:32000, list:false, structured:"prompt"},
+    "bge-m3":            {canDisable:null,  thinks:false, max:null,  list:false, structured:"—"}
+  };
+
+  function renderCaps(model){
+    const c = CAPS[model]; const box = document.getElementById('caps');
+    if (!c) { box.innerHTML = '<span class="cap">未探测 · 保存后自动探测</span>'; return; }
+    const dis = c.canDisable === true
+      ? '<span class="cap ok">可关思考 <b>可以</b></span>'
+      : c.canDisable === false
+        ? '<span class="cap no">可关思考 <b>不能</b>（会自动省略参数并限额）</span>'
+        : '<span class="cap">可关思考 <b>不适用</b></span>';
+    box.innerHTML = [
+      dis,
+      `<span class="cap">默认先思考 <b>${c.thinks ? '是' : '否'}</b></span>`,
+      `<span class="cap">单次最大输出 <b>${c.max ? c.max.toLocaleString() : '未探'}</b></span>`,
+      `<span class="cap">结构化输出 <b>${c.structured === 'prompt' ? '提示词 + 容错解析' : c.structured}</b></span>`,
+      `<span class="cap ${c.list ? 'ok' : 'no'}">模型列表 <b>${c.list ? '可拉取' : '不可拉取（手填）'}</b></span>`
+    ].join('');
+  }
+
+  document.querySelectorAll('.mtabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.mtabs button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    document.querySelectorAll('.pane').forEach(p => p.classList.remove('on'));
+    document.getElementById('pane-' + b.dataset.tab).classList.add('on');
+  }));
+
+  document.querySelectorAll('#pane-ep .ep[data-model]').forEach(ep => ep.addEventListener('click', () => {
+    document.querySelectorAll('#pane-ep .ep').forEach(x => x.classList.remove('on'));
+    ep.classList.add('on');
+    const model = ep.dataset.model, name = ep.dataset.name;
+    document.getElementById('form-title').textContent = '编辑 · ' + name;
+    document.getElementById('f-model').value = model;
+    document.getElementById('form-badge').style.display = (model === 'glm-5.3-flash' && name.includes('coding')) ? '' : 'none';
+    renderCaps(model);
+    document.getElementById('ptime').textContent = '';
+  }));
+
+  const TASKS = ['agent','beats','write','revise','check'];
+  const ACTIVE = 'glm-5.3-flash';
+  const label = sel => sel.value ? sel.options[sel.selectedIndex].textContent : ACTIVE;
+  function sync(t){
+    const sel = document.getElementById('s-' + t);
+    document.getElementById('e-' + t).textContent = label(sel);
+    document.getElementById('e-' + t).parentElement.querySelector('.dot').classList.toggle('gray', !sel.value);
+  }
+  TASKS.forEach(t => { const s = document.getElementById('s-'+t); s.addEventListener('change', () => { sync(t); flash(); }); sync(t); });
+  function flash(){ const s=document.getElementById('saved'); s.style.display=''; clearTimeout(window._t); window._t=setTimeout(()=>s.style.display='none',1200); }
+  document.getElementById('save').addEventListener('click', flash);
+  document.getElementById('recommend').addEventListener('click', () => {
+    const r={agent:'deepseek-v4-pro',beats:'deepseek-v4-flash',write:'deepseek-v4-pro',revise:'deepseek-v4-pro',check:'deepseek-v4-flash'};
+    TASKS.forEach(t=>{document.getElementById('s-'+t).value=r[t];sync(t);}); flash();
+  });
+  document.getElementById('follow').addEventListener('click', () => {
+    TASKS.forEach(t=>{document.getElementById('s-'+t).value='';sync(t);}); flash();
+  });
+  document.getElementById('reprobe').addEventListener('click', () => {
+    document.getElementById('ptime').textContent = '探测中…（4~5 个微型请求，约 3~9 秒）';
+    setTimeout(() => { document.getElementById('ptime').textContent = '刚探测完成 · 能力已入库'; }, 1500);
+  });
+  document.getElementById('testconn').addEventListener('click', () => {
+    document.getElementById('ptime').textContent = '连接正常';
+  });
+
+  renderCaps('deepseek-v4-pro');
+</script>
+</body>
+</html>

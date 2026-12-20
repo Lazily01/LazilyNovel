@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>SSE 调试</title>
+<style>
+  body{font:14px/1.6 -apple-system,sans-serif;padding:20px;max-width:980px}
+  #log{white-space:pre-wrap;background:#111;color:#eee;padding:12px;border-radius:6px;min-height:280px;font-family:Menlo,monospace;font-size:12px}
+  button{padding:8px 14px;margin-right:8px;cursor:pointer}
+  input,textarea{padding:6px;width:680px;font-family:Menlo,monospace;font-size:12px}
+  textarea{height:60px}
+</style>
+<h2>SSE 调试 · 直走 fetch + 自实现解析器</h2>
+
+<p>
+  <button id="getTok">① 用 refresh token 换 access token</button>
+  <span id="tokState" style="color:#888"></span>
+</p>
+<label>access_token: <textarea id="tok" placeholder="点击上面按钮自动换取，或手动粘贴"></textarea></label>
+<p>
+  <button id="run">② ▶︎ POST /api/ai/assist (action=polish)</button>
+  <button id="clear">清空日志</button>
+</p>
+<div id="log"></div>
+
+<script type="module">
+  const $log = document.getElementById('log');
+  const $tok = document.getElementById('tok');
+  const $tokState = document.getElementById('tokState');
+
+  function log(line, color) {
+    const t = new Date().toISOString().slice(11, 23);
+    const span = document.createElement('span');
+    span.textContent = `[${t}] ${line}\n`;
+    if (color) span.style.color = color;
+    $log.appendChild(span);
+    $log.scrollTop = $log.scrollHeight;
+  }
+  document.getElementById('clear').onclick = () => ($log.textContent = '');
+
+  document.getElementById('getTok').onclick = async () => {
+    const refresh = localStorage.getItem('lazilynovel.refresh');
+    if (!refresh) {
+      $tokState.textContent = '没有 refresh token，请先去懒人写作登录';
+      return;
+    }
+    try {
+      const r = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refresh }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        $tokState.textContent = '换取失败: ' + JSON.stringify(d);
+        return;
+      }
+      $tok.value = d.access_token;
+      $tokState.textContent = '✅ 已获取 access_token (有效期数分钟)';
+    } catch (e) {
+      $tokState.textContent = 'fetch /auth/refresh 异常: ' + e.message;
+    }
+  };
+
+  // ─── 解析器：和 client.ts 完全一致 ──────
+  const findBoundary = (buf) => {
+    let best = null;
+    for (const sep of ['\r\n\r\n', '\n\n', '\r\r']) {
+      const idx = buf.indexOf(sep);
+      if (idx === -1) continue;
+      if (!best || idx < best.idx) best = { idx, len: sep.length };
+    }
+    return best;
+  };
+  function parseSseChunk(chunk) {
+    let event = 'message';
+    const dataLines = [];
+    for (const line of chunk.split(/\r\n|\n|\r/)) {
+      if (!line || line.startsWith(':')) continue;
+      const colon = line.indexOf(':');
+      const field = colon === -1 ? line : line.slice(0, colon);
+      const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+      if (field === 'event') event = value;
+      else if (field === 'data') dataLines.push(value);
+    }
+    if (dataLines.length === 0 && event === 'message') return null;
+    return { event, data: dataLines.join('\n') };
+  }
+
+  document.getElementById('run').onclick = async () => {
+    $log.textContent = '';
+    const tok = $tok.value.trim();
+    if (!tok) return log('需要 access_token，先点上面 ① 按钮', '#f99');
+    log('发起 POST /api/ai/assist ...', '#9cf');
+    let res;
+    try {
+      res = await fetch('/api/ai/assist', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tok}`,
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          action: 'polish',
+          text: '她望着窗外，雨滴顺着玻璃缓缓滑落。',
+        }),
+      });
+    } catch (e) {
+      return log('fetch 抛异常: ' + e.message, '#f99');
+    }
+    log(`status=${res.status} content-type=${res.headers.get('content-type')}`, '#9f9');
+    if (!res.ok) {
+      const txt = await res.text();
+      return log('非 200，body=' + txt.slice(0, 500), '#f99');
+    }
+    if (!res.body) return log('没有 body', '#f99');
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let chunkCount = 0,
+      eventCount = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const text = decoder.decode(value, { stream: true });
+      chunkCount++;
+      log(`raw #${chunkCount} bytes=${value.length} preview=${JSON.stringify(text.slice(0, 100))}`, '#aaa');
+      buffer += text;
+      let bnd;
+      while ((bnd = findBoundary(buffer)) !== null) {
+        const piece = buffer.slice(0, bnd.idx);
+        buffer = buffer.slice(bnd.idx + bnd.len);
+        const ev = parseSseChunk(piece);
+        if (ev) {
+          eventCount++;
+          log(`>> #${eventCount} event=${ev.event} data=${JSON.stringify(ev.data)}`, '#fc6');
+        }
+      }
+    }
+    log(`stream end. raw_chunks=${chunkCount} events=${eventCount} 余 buffer=${JSON.stringify(buffer)}`, '#9cf');
+  };
+</script>

@@ -1,0 +1,97 @@
+# ─── Environment & Secrets ───
+.env
+.env.local
+.env.*.local
+.env.docker
+.env.prod
+backend/.env
+frontend/.env
+# 抓取脚本落的登录 cookies（真实凭据，勿入库；曾误跟踪过 backend/scripts/.qimao_cookies.json）
+**/*cookies*.json
+
+# ─── Python ───
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+venv/
+.venv/
+
+# ─── Node ───
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# ─── Databases & Backups ───
+*.db
+*.db.backup
+*.db.bak
+*.db.bak.*
+*.db.pre_*.bak
+*.sqlite3
+backend/var/
+backend/app/var/
+
+# ─── Logs ───
+*.log
+backend.log
+frontend.log
+backend/logs/
+frontend/logs/
+
+# ─── Generated outputs (large images/data) ───
+backend/manga_outputs/
+test_novel_output.md
+test_ref_C.png
+
+# ─── Runtime / Tasks ───
+.tasks/
+.codegraph/
+.deepvcode/
+.spec-workflow/
+
+# ─── IDE & OS ───
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ─── Misc test files ───
+test/
+# 单元测试 backend/tests/ 应保留入库，单独白名单
+!backend/tests/
+!backend/tests/**
+# __pycache__ 不要被白名单带回来
+backend/tests/__pycache__/
+test_*.py
+# 但 backend/tests/test_*.py 必须保留
+!backend/tests/test_*.py
+test_*.png
+test_*.txt
+generate_image.py
+微信图片_*
+
+# ─── Markdown ───
+# 之前用了 `*.md` + `!README.md` 的全局忽略，导致 ARCHITECTURE/CHANGELOG 永远进不了仓库，现在不再忽略 md 文件。
+# 如需忽略某个具体的 md，请在此显式列出：
+# /some-private-notes.md
+
+# ─── 工具残留 ───
+skills/
+.superpowers/
+
+# ─── 一次性调试 / 实验产物 ───
+# 这些文件硬编码了本机数据（story id、token、具体章节文本）或只是中间产物，
+# 换台机器即失效，不入库。有复用价值的验证工具（如 ab_deai_*）保留。
+.db-backup/
+backups/
+backend/scripts/ab_out/
+backend/scripts/ch36_test.txt
+backend/scripts/ch36_v2.txt
+backend/scripts/e2e_*.py
+backend/scripts/clone_118_sandbox.py

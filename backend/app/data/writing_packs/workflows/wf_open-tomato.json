@@ -1,0 +1,52 @@
+{
+  "id": "wf.open-tomato",
+  "name": "番茄新书启动",
+  "source_title": "番茄爆款·新书启动",
+  "forms": [
+    "novel"
+  ],
+  "platform": "tomato",
+  "desc": "篇幅长篇｜类型开篇",
+  "steps": [
+    {
+      "key": "judge_track",
+      "name": "判赛道",
+      "produces": "genre+audience",
+      "impl": "prompt"
+    },
+    {
+      "key": "benchmark",
+      "name": "对标校准",
+      "produces": "书名/简介/开篇口径",
+      "impl": "prompt"
+    },
+    {
+      "key": "project_docs",
+      "name": "建项目文档",
+      "produces": "故事圣经/卷章大纲/伏笔账本",
+      "impl": "existing:plan"
+    },
+    {
+      "key": "first_chapter",
+      "name": "写第1章",
+      "produces": "黄金三章标准",
+      "impl": "existing:write"
+    },
+    {
+      "key": "handoff",
+      "name": "停下等指示",
+      "produces": "本章摘要+下一步选项",
+      "impl": "ui"
+    }
+  ],
+  "instructions": [
+    "书名：一句话讲清核心冲突，含具体身份词或场景词，不超过 12 字",
+    "简介：前 50 字必须让读者知道主角是谁、要干什么、爽在哪",
+    "开篇：第 1 章 300 字内必须出现冲突性对话，禁止任何环境铺垫",
+    "开篇即冲突，不交代背景",
+    "主角必须在第 1 章内展示一次能力或性格高光",
+    "章末留下一个让读者必须点下一章的钩子",
+    "出现的人名 ≤3 个，地名 ≤1 个"
+  ],
+  "source": "白梦写作官方模板（竞品研究/白梦_百书熔炉_资料包/04_白梦官方34个风格与流程模板.md）"
+}

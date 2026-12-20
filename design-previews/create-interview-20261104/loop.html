@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>建书闭环 · 访谈 → 生成 → 全书规划</title>
+<style>
+  :root{
+    --c-surface:#fffdf8; --c-surface-soft:#f4efe4; --c-border:#e2dacb; --c-border-strong:#d5ccb6;
+    --c-text:#2f2b25; --c-text-soft:#6b6255; --c-text-mute:#9a9081;
+    --c-brand:#8a5a32; --c-brand-soft:#f0e6d8;
+    --font-display:"Songti SC","Noto Serif CJK SC",STSong,serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    background:radial-gradient(rgba(52,47,41,.05) 1px, transparent 1px) 0 0/20px 20px,#e9e2d4;
+    color:var(--c-text);
+    font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+    display:flex;align-items:flex-start;justify-content:center;padding:24px 16px 70px;
+  }
+  .stage{width:min(1240px,100%)}
+  .bar{margin:0 0 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#7d7466}
+  .bar b{color:#4a4237}
+  .bar .sw{margin-left:auto;display:flex;gap:6px}
+  .bar .sw button{border:1px solid #cfc5b3;background:#fffdf8;color:#6b6255;border-radius:7px;padding:5px 12px;font-size:11.5px;cursor:pointer;font-family:inherit}
+  .bar .sw button[aria-pressed="true"]{background:#8a5a32;color:#fff;border-color:#8a5a32}
+
+  .modal{background:var(--c-surface);border-radius:16px;box-shadow:0 24px 60px rgb(60 45 25 / 18%);overflow:hidden;border:1px solid var(--c-border)}
+  .mh{display:flex;align-items:flex-start;gap:16px;padding:20px 26px;border-bottom:1px solid var(--c-border);position:relative}
+  .panda{width:56px;height:56px;flex:0 0 auto}
+  .mh h1{margin:0;font-family:var(--font-display);font-size:21px;font-weight:600}
+  .mh p{margin:4px 0 0;font-size:12px;color:var(--c-text-soft)}
+  .mh .facts{position:absolute;right:58px;top:26px;display:flex;gap:7px}
+  .chip{border:1px solid var(--c-border);border-radius:999px;padding:3px 11px;font-size:11.5px;color:var(--c-text-soft);background:#fff}
+  .chip b{color:var(--c-text);font-weight:600}
+  .mh .x{position:absolute;right:20px;top:20px;border:0;background:transparent;color:var(--c-text-soft);font-size:15px;cursor:pointer}
+
+  /* 屏 2 进度 */
+  .prog{padding:34px 40px 40px}
+  .prog .top{display:flex;gap:14px;align-items:flex-start;padding-bottom:20px;border-bottom:1px solid #efe7d7}
+  .prog .spin{width:44px;height:44px;border-radius:50%;background:var(--c-brand-soft);display:grid;place-items:center;flex:0 0 auto}
+  .prog .spin i{display:block;width:19px;height:19px;border:2.2px solid var(--c-brand);border-right-color:transparent;border-radius:50%;animation:sp 900ms linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .prog h2{margin:0;font-size:16.5px;font-weight:600}
+  .prog .sub{margin:4px 0 0;font-size:12px;color:var(--c-text-soft)}
+  .steps{margin:34px 0 0 40px;display:flex;flex-direction:column;gap:20px}
+  .step{display:flex;align-items:center;gap:13px;font-size:13.5px;color:var(--c-text-mute)}
+  .step .dot{width:19px;height:19px;border-radius:50%;border:1.5px dashed var(--c-border-strong);flex:0 0 auto;display:grid;place-items:center}
+  .step[data-s="done"]{color:var(--c-text-soft)}
+  .step[data-s="done"] .dot{border:0;color:var(--c-brand)}
+  .step[data-s="run"]{color:var(--c-text);font-weight:600}
+  .step[data-s="run"] .dot{border:0;background:var(--c-brand)}
+  .step .n{color:var(--c-text-mute);font-weight:400;font-size:12.5px}
+  .stats{display:flex;align-items:flex-end;gap:14px;margin:34px 0 0;padding-top:22px;border-top:1px solid #efe7d7}
+  .stats .big{font-family:var(--font-display);font-size:44px;line-height:1;letter-spacing:-.02em}
+  .stats .u{font-size:12px;color:var(--c-text-soft);margin-bottom:6px}
+  .stats .r{margin-left:auto;font-size:11.5px;color:var(--c-text-mute);margin-bottom:7px}
+  .prog .acts{display:flex;gap:10px;margin-top:30px}
+  .btn{border-radius:8px;font-size:13px;padding:8px 15px;cursor:pointer;border:1px solid var(--c-border);background:#fff;color:var(--c-text-soft);font-family:inherit}
+  .btn.primary{background:var(--c-brand);color:#fff;border-color:var(--c-brand)}
+  .btn.wide{margin-left:auto}
+
+  /* 屏 3 全书规划 */
+  .plan{padding:22px 26px 0;max-height:660px;overflow-y:auto}
+  .card{border:1px solid #eae2d2;border-radius:14px;padding:22px 24px;margin-bottom:16px;background:#fffdf9}
+  .card .kick{font-size:11.5px;color:var(--c-text-mute);margin-bottom:8px}
+  .card h2{margin:0 0 10px;font-family:var(--font-display);font-size:30px;font-weight:600;letter-spacing:.02em}
+  .card .one{font-size:12.5px;color:var(--c-text-soft);line-height:1.8;margin-bottom:16px}
+  .facts2{display:flex;flex-wrap:wrap;gap:7px}
+  .card .r{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}
+  .card .r h3{margin:0;font-family:var(--font-display);font-size:19px}
+  .card .r span{margin-left:auto;font-size:11.5px;color:var(--c-text-mute)}
+  .card .cap{font-size:11.5px;color:var(--c-text-mute);margin-bottom:14px}
+  .story{font-size:12.8px;line-height:2.05;color:#3d372e}
+  .story p{margin:0 0 10px}
+  .tabs{display:flex;gap:24px;border-bottom:1px solid #eae2d2;margin:0 0 0;padding:0 26px}
+  .tabs button{border:0;border-bottom:2px solid transparent;padding:12px 0;font-size:12.5px;color:var(--c-text-soft);background:0;cursor:pointer;font-family:inherit}
+  .tabs button[aria-pressed="true"]{color:var(--c-brand);border-bottom-color:var(--c-brand);font-weight:600}
+  .pf{margin-top:16px;border:1px solid #eae2d2;border-radius:14px;padding:16px 18px;background:#fffdf9}
+  .pf .row{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--c-text-soft)}
+  .pf .row i{width:13px;height:13px;border:2px solid var(--c-brand);border-right-color:transparent;border-radius:50%;animation:sp 900ms linear infinite;display:block}
+  .pf .picks{margin-left:auto;display:flex;align-items:center;gap:4px}
+  .pf .picks .lbl{font-size:11.5px;color:var(--c-text-mute);margin-right:4px}
+  .pf .picks button{min-width:38px;white-space:nowrap;height:26px;padding:0 8px;border:1px solid var(--c-border);border-radius:6px;background:#fff;font-size:11.5px;color:var(--c-text-soft);cursor:pointer;font-family:inherit}
+  .pf .picks button[aria-pressed="true"]{border-color:var(--c-brand);background:var(--c-brand-soft);color:var(--c-brand);font-weight:600}
+  .pf .go{background:var(--c-brand);color:#fff;border:0;border-radius:9px;padding:9px 18px;font-size:13px;cursor:pointer;font-family:inherit;font-weight:600}
+  .planfoot{display:flex;align-items:center;gap:12px;padding:14px 26px 16px}
+
+  .note{margin-top:24px;font-size:12px;color:#6d6456;line-height:1.85}
+  .note h3{font-family:var(--font-display);font-size:15px;margin:0 0 8px;color:#3d372e}
+  .note code{background:#fffdf8;border:1px solid #ddd3c0;border-radius:4px;padding:0 4px;font-size:11px}
+  .flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 16px;font-size:11.5px}
+  .flow span{background:#fffdf8;border:1px solid #ddd3c0;border-radius:7px;padding:5px 10px;color:#6b6255}
+  .flow span.hi{background:#8a5a32;color:#fff;border-color:#8a5a32}
+  .flow i{color:#a89e86;font-style:normal}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="bar">
+    <span><b>闭环预览</b>：访谈结束后跟「一句话建书」走同一套 → 生成中 → 全书规划确认。</span>
+    <div class="sw">
+      <button data-s="0" aria-pressed="false">① 访谈</button>
+      <button data-s="1" aria-pressed="true">② 生成中</button>
+      <button data-s="2" aria-pressed="false">③ 全书规划</button>
+    </div>
+  </div>
+
+  <!-- 屏 1 简版提示 -->
+  <div class="modal" data-scene="0" style="display:none">
+    <div class="mh">
+      <div class="panda"></div>
+      <div><h1>故事，从这里开始</h1><p>左侧选方向，右侧懒懒陪你把细节聊清楚。</p></div>
+      <button class="x">✕</button>
+    </div>
+    <div style="padding:56px 30px;text-align:center;color:#8a8072;font-size:13px;line-height:2">
+      这一屏就是上一版 v2 的访谈界面（左表右聊 + 选项卡片）。<br>
+      聊完之后，作者点底部的 <b style="color:#8a5a32">创建并开始写作</b>，就进入下一屏。
+    </div>
+  </div>
+
+  <!-- 屏 2：生成中 -->
+  <div class="modal" data-scene="1">
+    <div class="mh">
+      <div class="panda">
+        <svg viewBox="0 0 40 40" fill="none">
+          <circle cx="20" cy="21" r="12.5" fill="#f4efe4" stroke="#342f29" stroke-width="1.6"/>
+          <circle cx="10.8" cy="11" r="4.4" fill="#342f29"/><circle cx="29.2" cy="11" r="4.4" fill="#342f29"/>
+          <ellipse cx="14.8" cy="20" rx="3.2" ry="3.7" fill="#342f29"/><ellipse cx="25.2" cy="20" rx="3.2" ry="3.7" fill="#342f29"/>
+          <circle cx="15.6" cy="19.3" r="1.1" fill="#fffdf8"/><circle cx="26" cy="19.3" r="1.1" fill="#fffdf8"/>
+          <ellipse cx="20" cy="26.2" rx="2" ry="1.5" fill="#342f29"/>
+        </svg>
+      </div>
+      <div>
+        <h1>正在生成全书规划</h1>
+        <p>访谈里定下的设定已经带上，左侧是本次提交的内容，右侧实时显示进度。</p>
+      </div>
+      <button class="x">✕</button>
+    </div>
+    <div class="prog">
+      <div class="top">
+        <div class="spin"><i></i></div>
+        <div>
+          <h2>正在生成全书规划</h2>
+          <p class="sub">右侧会实时显示连接、输出与落盘进度。</p>
+        </div>
+      </div>
+      <div class="steps">
+        <div class="step" data-s="done"><span class="dot">✓</span>连接模型</div>
+        <div class="step" data-s="run"><span class="dot"></span>撰写规划正文 <span class="n">（已 622 字）</span></div>
+        <div class="step"><span class="dot"></span>解析 &amp; 落盘</div>
+        <div class="step"><span class="dot"></span>写入故事圣经与章纲</div>
+      </div>
+      <div class="stats">
+        <span class="big">622</span><span class="u">字已输出</span>
+        <span class="r">已用时 11 秒 · 通常 1–3 分钟</span>
+      </div>
+      <div class="acts">
+        <button class="btn">转入后台</button>
+        <button class="btn wide" style="margin-left:auto">取消生成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 屏 3：全书规划确认 -->
+  <div class="modal" data-scene="2" style="display:none">
+    <div class="mh">
+      <div class="panda">
+        <svg viewBox="0 0 40 40" fill="none">
+          <circle cx="20" cy="21" r="12.5" fill="#f4efe4" stroke="#342f29" stroke-width="1.6"/>
+          <circle cx="10.8" cy="11" r="4.4" fill="#342f29"/><circle cx="29.2" cy="11" r="4.4" fill="#342f29"/>
+          <ellipse cx="14.8" cy="20" rx="3.2" ry="3.7" fill="#342f29"/><ellipse cx="25.2" cy="20" rx="3.2" ry="3.7" fill="#342f29"/>
+          <circle cx="15.6" cy="19.3" r="1.1" fill="#fffdf8"/><circle cx="26" cy="19.3" r="1.1" fill="#fffdf8"/>
+          <ellipse cx="20" cy="26.2" rx="2" ry="1.5" fill="#342f29"/>
+        </svg>
+      </div>
+      <div>
+        <h1>全书规划</h1>
+        <p>核对规划后，再开始写作。生成中的任务可以转入后台。</p>
+      </div>
+      <div class="facts">
+        <span class="chip">读者 <b>全频</b></span>
+        <span class="chip">篇幅 <b>长篇</b></span>
+        <span class="chip">题材 <b>悬疑</b></span>
+      </div>
+      <button class="x">✕</button>
+    </div>
+
+    <div class="plan">
+      <div class="card">
+        <div class="kick">这本书讲什么</div>
+        <h2>静默回响</h2>
+        <div class="one">夜班接线员能听见死者最后一通电话里的遗言，每次聆听都会丢失一段自己的记忆 —— 而他正在用这些记忆，查清姐姐的死。</div>
+        <div class="facts2">
+          <span class="chip">长篇 · 悬疑</span><span class="chip">1 卷 · 60 章</span>
+          <span class="chip">每章 2000 字</span><span class="chip">读者 全频</span>
+          <span class="chip">视角 第三人称</span><span class="chip">核心人物 4 人</span>
+          <span class="chip">伏笔 7 条</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="r"><h3>完整故事</h3><span>1 段</span></div>
+        <div class="cap">先看整本书从哪里开始、为什么会走到结局。</div>
+        <div class="story">
+          <p>故事从市郊一间老旧的夜间接线台开始。陆昭是这里唯一的值班员，他有一个从不示人的秘密：死者临终前拨出的最后一通电话，会在他接线时重新响一次，遗言只落进他一个人耳朵里。</p>
+          <p>姐姐陆宁三年前死在一场被判定为意外的火灾里。陆昭不信。他开始一场一场地听 —— 听那些陌生人临死前没说完的话，从中拼出姐姐最后那晚的轨迹。代价是，每听一次，他就会忘掉一段自己的记忆。起初是无关紧要的，后来是高中时同桌的脸，再后来，他发现自己已经想不起姐姐的声音。</p>
+          <p>查得越深，他离真相越近，也离"记得姐姐是谁"越远。最后他必须在两者之间选一样。结局他选择听完最后一通电话 —— 姐姐亲口留下的那通 —— 然后用全部记忆换一个把凶手送上法庭的机会。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="planfoot">
+      <div class="pf" style="margin:0;flex:1">
+        <div class="row">
+          <i></i>
+          <span>开始生成创作材料——你可以先看规划，确认时会自动等它完成</span>
+          <span class="picks">
+            <span class="lbl">开写</span>
+            <button>1章</button><button>2章</button><button aria-pressed="true">3章</button><button>4章</button><button>5章</button>
+          </span>
+          <button class="go">没问题，开始写正文</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabs" style="border-top:1px solid #eae2d2;border-bottom:0;margin-top:0">
+      <button aria-pressed="true">完整故事</button>
+      <button>故事圣经</button>
+      <button>人物卡</button>
+      <button>章节大纲</button>
+      <button>伏笔账本</button>
+    </div>
+  </div>
+
+  <div class="note">
+    <h3>统一之后，所有建书路径收敛成同一条流水线</h3>
+    <div class="flow">
+      <span class="hi">填表 / 访谈</span><i>→</i>
+      <span>建书（草稿态）</span><i>→</i>
+      <span class="hi">生成全书规划</span><i>→</i>
+      <span class="hi">全书规划确认</span><i>→</i>
+      <span>开写正文</span>
+    </div>
+    <p style="margin:0 0 12px">
+      三条入口 —— <b>一句话开书</b>、<b>向导建书</b>、<b>访谈建书</b> —— 全部在「生成全书规划」这一步合流。
+      复用的就是现成的两个组件：<code>ProgressBlock</code>（生成中）和 <code>PlanResultView</code>（规划确认）。
+      新写的只有访谈那一屏，其余全是接进现有管道。
+    </p>
+    <p style="color:#8a8072;margin:0">
+      <b>访谈的价值在这里体现</b>：规划里那句「夜班接线员能听见死者遗言，每次聆听丢失一段记忆」不是我编的，是作者在访谈里说的，
+      懒懒结构化之后写进了 <code>bible.full_story</code>。所以看到这屏规划时，他会觉得「这就是我要写的那本书」，
+      而不是「AI 给我生成了一本不知道谁的書」。这句话就是整条链路的成败点。
+    </p>
+  </div>
+</div>
+
+<script>
+  var btns = document.querySelectorAll('.bar .sw button');
+  var scenes = document.querySelectorAll('.modal[data-scene]');
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var s = b.getAttribute('data-s');
+      btns.forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      scenes.forEach(function (sc) { sc.style.display = sc.getAttribute('data-scene') === s ? '' : 'none'; });
+    });
+  });
+  document.querySelectorAll('.picks button, .tabs button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var sibs = b.parentElement.querySelectorAll('button');
+      sibs.forEach(function (x) { x.removeAttribute('aria-pressed'); });
+      b.setAttribute('aria-pressed', 'true');
+    });
+  });
+</script>
+</body>
+</html>
