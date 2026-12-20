@@ -148,6 +148,55 @@ async def test_refine_paragraph_for_finding_targets_single_paragraph():
 
 
 @pytest.mark.asyncio
+async def test_refine_paragraph_for_finding_expands_connected_next_paragraph():
+    chapter_text = (
+        "林晚拾起照片翻开。\n\n"
+        "那个女人的轮廓，和她几乎一样。\n\n"
+        "不是像。是几乎一样。\n\n"
+        "她慢慢把照片反扣回桌上。"
+    )
+    fake_json = json.dumps({
+        "include_prev": False,
+        "include_next": True,
+        "after": "照片背面写着“苏禾”二字，她的指尖突然发凉。",
+    }, ensure_ascii=False)
+    with patch.object(v2, "complete_chat", new=AsyncMock(return_value=fake_json)):
+        diff = await v2.refine_paragraph_for_finding(
+            _mock_ctx(),
+            chapter_text,
+            quote="那个女人的轮廓，和她几乎一样。",
+            description="提前揭示容貌一致",
+            suggestion="保留留白",
+            cfg=SimpleNamespace(model="test"),
+        )
+    assert diff["span_paragraphs"] == 2
+    assert diff["include_next"] is True
+    assert "不是像。是几乎一样。" in diff["before"]
+    assert "苏禾" in diff["after"]
+
+
+def test_story_interview_maps_motif_and_hard_rule():
+    from app.services.story_interview import bible_for_bootstrap, parse_reply
+
+    parsed = parse_reply(json.dumps({
+        "reply": "记住了。",
+        "options": [],
+        "stage": "land",
+        "bible_patch": {
+            "protagonist": "记忆修复师",
+            "motif_prop": "写满涂黑日期的日记本",
+            "hard_rule": "每次修复他人必须支付一段自身记忆",
+            "cost": "会永久遗忘重要的人",
+        },
+        "done": True,
+    }, ensure_ascii=False))
+    assert parsed["bible_patch"]["motif_prop"] == "写满涂黑日期的日记本"
+    bible = bible_for_bootstrap(parsed["bible_patch"])
+    assert bible["motif_prop"] == "写满涂黑日期的日记本"
+    assert any("支付一段自身记忆" in r for r in bible["world_rules"])
+
+
+@pytest.mark.asyncio
 async def test_generate_short_outline_uses_reasoning_and_returns_bullets():
     captured: dict = {}
 

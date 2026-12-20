@@ -95,10 +95,12 @@ _SYSTEM = """你是「懒懒」，一个陪作者聊故事的老编辑。现在�
   "reply": "给作者看的话，可以换行（用 \\n）",
   "options": [{"text": "选项正文", "hint": "一行补充"}],
   "stage": "idea|protagonist|conflict|opening|land",
-  "bible_patch": {"protagonist": "", "motivation": "", "core_conflict": "", "opening_hook": "", "cost": "", "theme": "", "pronoun": ""},
+  "bible_patch": {"protagonist": "", "motivation": "", "core_conflict": "", "opening_hook": "", "cost": "", "motif_prop": "", "hard_rule": "", "theme": "", "pronoun": ""},
   "done": false
 }
 
+- 作者提到贯穿全书的关键物件/意象（如旧表、日记本、记账单）→ `motif_prop`
+- 作者提到世界/能力的硬约束或不可违背铁律（如“每修复一次必须付出一段记忆”）→ `hard_rule`
 - options：2-4 条；done 为 true 时可以给空数组。
 - bible_patch：**只放本轮新确定或修正的字段**，没提到的字段直接省略（不是空字符串）。
 - done 为 true 时，reply 里要有一句让作者知道「可以开始写了」。
@@ -154,6 +156,8 @@ def build_messages(
             "core_conflict": "核心冲突",
             "opening_hook": "开场画面",
             "cost": "代价",
+            "motif_prop": "核心意象/物件",
+            "hard_rule": "核心铁律",
             "theme": "主题",
             "pronoun": "主角人称",
         }
@@ -229,7 +233,7 @@ def parse_reply(raw: str) -> dict[str, Any]:
     raw_patch = data.get("bible_patch")
     if isinstance(raw_patch, dict):
         for key, value in raw_patch.items():
-            if key in ("protagonist", "motivation", "core_conflict", "opening_hook", "cost", "theme", "protagonist_name", "pronoun"):
+            if key in ("protagonist", "motivation", "core_conflict", "opening_hook", "cost", "motif_prop", "hard_rule", "theme", "protagonist_name", "pronoun"):
                 text = str(value or "").strip()
                 if text:
                     patch[key] = text
@@ -362,6 +366,8 @@ _INTERVIEW_KEYS = (
     "core_conflict",
     "opening_hook",
     "cost",
+    "motif_prop",
+    "hard_rule",
     "theme",
     "pronoun",
 )
@@ -403,5 +409,16 @@ def bible_for_bootstrap(interview: dict | None) -> dict | None:
         bible["premise"] = src["opening_hook"]
     if src.get("theme"):
         bible["theme"] = src["theme"]
+    if src.get("motif_prop"):
+        bible["motif_prop"] = src["motif_prop"]
+    rules: list[str] = []
+    if src.get("hard_rule"):
+        rules.append(src["hard_rule"])
+    if src.get("cost") and src["cost"] not in rules:
+        rules.append(f"核心代价：{src['cost']}")
+    if src.get("motif_prop"):
+        rules.append(f"核心贯穿物象：{src['motif_prop']}")
+    if rules:
+        bible["world_rules"] = rules
     bible["interview"] = src
     return bible

@@ -922,25 +922,47 @@ export default function WritePage({
     if (!ed || ed.isDestroyed) return false;
     const needle = before.trim();
     if (!needle) return false;
-    let found: { from: number; to: number } | null = null;
+    const blocks: { pos: number; size: number; text: string }[] = [];
     ed.state.doc.descendants((node, pos) => {
-      if (found) return false;
       if (!node.isTextblock) return true;
-      const text = node.textContent;
-      if (text.trim() === needle) {
-        found = { from: pos + 1, to: pos + 1 + node.content.size };
-        return false;
-      }
-      const idx = text.indexOf(needle);
-      if (idx !== -1) {
-        found = { from: pos + 1 + idx, to: pos + 1 + idx + needle.length };
-        return false;
-      }
+      blocks.push({ pos, size: node.content.size, text: node.textContent });
       return false;
     });
+    const beforeParts = needle.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+    let found: { from: number; to: number } | null = null;
+    if (beforeParts.length <= 1) {
+      for (const blk of blocks) {
+        if (blk.text.trim() === needle) {
+          found = { from: blk.pos + 1, to: blk.pos + 1 + blk.size };
+          break;
+        }
+        const idx = blk.text.indexOf(needle);
+        if (idx !== -1) {
+          found = { from: blk.pos + 1 + idx, to: blk.pos + 1 + idx + needle.length };
+          break;
+        }
+      }
+    } else {
+      for (let i = 0; i <= blocks.length - beforeParts.length; i += 1) {
+        const matched = beforeParts.every((part, offset) => blocks[i + offset].text.trim() === part);
+        if (matched) {
+          const first = blocks[i];
+          const last = blocks[i + beforeParts.length - 1];
+          found = { from: first.pos + 1, to: last.pos + 1 + last.size };
+          break;
+        }
+      }
+    }
     if (!found) return false;
     const { from, to } = found;
-    ed.view.dispatch(ed.state.tr.insertText(after, from, to));
+    const afterParts = after.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+    const paraType = ed.state.schema.nodes.paragraph;
+    if (afterParts.length > 1 && paraType) {
+      const nodes = afterParts.map((part) => paraType.create(null, ed.state.schema.text(part)));
+      ed.view.dispatch(ed.state.tr.replaceWith(from - 1, to + 1, nodes));
+    } else {
+      ed.view.dispatch(ed.state.tr.insertText(after.trim(), from, to));
+    }
     const html = ed.getHTML();
     setWordCount(ed.getText().replace(/\s+/g, '').length);
     setSaveState('saving');

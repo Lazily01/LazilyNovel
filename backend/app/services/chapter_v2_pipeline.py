@@ -73,7 +73,7 @@ _SLIM_WRITER_SYSTEM = """你是一位成熟的中文长篇小说作者。请根�
 写好小说的 5 条底线：
 1. 直接进入场景与行动，让人物的选择、停顿和具体细节带出情绪，少做旁白总结和说教式拔高。
 2. 对白贴合人物身份与当下算盘，用说话推进冲突或试探信息，不让角色站着背设定。
-3. 叙述自然克制，句子长短有变化；少堆砌刻意比喻，少重复同一生理反应或环境意象。
+3. 叙述自然克制，句子长短有变化；少堆砌刻意比喻，少重复同一生理反应或环境意象。自然段多数控制在 1~4 句，避免动辄超过 200 字的密实大段（不必强行一句一段）。
 4. 一章聚焦 1~2 个核心物件或动作线索呼应，不临时塞入功能重复的新道具；结尾落在一个具体动作、选择或未解悬念上，不画蛇添足另开新谜团。
 5. 严格守住本章主视角与信息权限，不要跳进别人心里替对方剧透秘密。
 6. 只输出小说正文：中文双引号“”，自然段落之间空一行，不要输出标题、小标题、字数统计或元说明。"""
@@ -103,7 +103,7 @@ _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。
 - character：人物知情越界（知道了不该知道的事）或行为状态无依据突变；
 - blueprint：遗漏本章明确要求的核心目标，或触犯避让项/提前剧透后续章内容；
 - recap：把前文已经演完的动作/对话在本章又重新演了一遍；
-- logic：本章内部出现明显因果断裂、动作先后倒置或同一物品同时出现在两处。
+- logic：本章内部出现明显因果断裂、动作先后倒置、同一物品同时出现在两处，**或数字/年限/日期/系统状态前后自相矛盾**（例如前文写“干了七年”，后文档案写“三年前入职”；或登录界面已显示个人缩写/信息，后文却说“系统里查无此人/没有任何记录”）。
 
 只输出 JSON 对象，不要 markdown 代码块或解释：
 {
@@ -114,23 +114,34 @@ _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。
       "severity": "error|warning",
       "title": "问题短标题（不超过 16 字）",
       "quote": "从【待审正文】中逐字复制的连续原句（用于编辑器定位，必须原文存在）",
-      "description": "说明哪里矛盾或越界（引用前文依据时写明依据）",
+      "description": "说明哪里矛盾或越界（引用前文依据或本章另一处原句数字时写明依据）",
       "suggestion": "最小修改方向（不动其他段落）"
     }
   ]
 }
 
 严格要求：
+- 核对时必须把本章内出现的年限、日期、年龄、数量和系统规则相互对照一遍；即使悬疑题材里也许能强行圆成“异常”，只要正文没有明确点破是刻意异常，仍应标为 warning 附原句提醒作者核对。
 - 每条 finding 都必须给出能在【待审正文】里逐字找到的原句作为 quote；找不到确凿原文证据的问题不要编造。
 - 如果确实没有客观问题，findings 返回空数组 []。"""
 
-_REFINE_PARAGRAPH_SYSTEM = """你是中文小说修稿编辑。请根据审稿意见，只重写给出的【待修改段落】，修复其中指出的客观矛盾/越界/重复回演问题。
+_REFINE_PARAGRAPH_SYSTEM = """你是中文小说修稿编辑。请根据审稿意见，修改给出的【待修改段落】，修复其中指出的客观矛盾/越界/重复回演问题。
+
+同时检查紧邻的【前一段】与【后一段】：
+- 只有当它们是直接承接、复述或强调被修改那句话的短句/残句，单改主段会留下矛盾或悬空尾巴时（例如主段删去了“和她几乎一样”，下一段仍是“不是像。是几乎一样。”），才把对应相邻段一并纳入修订；
+- 否则保持前后段不动。
+
+只输出 JSON 对象（不要 markdown 代码块或额外解释）：
+{
+  "include_prev": false,
+  "include_next": false,
+  "after": "修改后的段落纯文本（如包含多个自然段，用空行 \\n\\n 分隔）"
+}
 
 要求：
-1. 尽量保持原段人物口吻、叙述节奏和篇幅，只做解决该问题所需的最小改动；
+1. 尽量保持原文口吻、叙述节奏和篇幅，只做解决该问题所需的最小改动；
 2. 不得引入与前文或参考上下文冲突的新事实；
-3. 不要重写【前一段】或【后一段】；
-4. 只输出修改后的该段落纯文本，不要引号包裹说明、不要前缀、不要解释。"""
+3. 若 include_prev/include_next 为 true，after 必须完整写出纳入后的全部内容；不要把未纳入的邻段写进 after。"""
 
 
 def _bounded_thinking_extra(cfg: TextModelConfig, budget_tokens: int) -> dict | None:
@@ -457,7 +468,7 @@ def build_v2_draft_prompt(
     lo = max(600, round(words * 0.85))
     hi = round(words * 1.18)
 
-    parts: list[str] = [f"请撰写第{ctx['chapter_number']}章《{ctx['title']}》，目标约 {words} 字（建议 {lo}~{hi} 字）。"]
+    parts: list[str] = [f"请撰写第{ctx['chapter_number']}章《{ctx['title']}》，目标约 {words} 字（建议 {lo}~{hi} 字，写到目标区间即自然收束，不要明显超写）。"]
     if ctx["premise"]:
         parts.append(f"【作品背景】\n{ctx['premise']}")
     if ctx["perspective"] and not (ctx["card"].get("pov_character")):
@@ -738,8 +749,8 @@ async def review_chapter_evidence(
     }
 
 
-def _find_target_paragraph(body: str, quote: str) -> tuple[int, int, int, str, str, str]:
-    """返回 (para_index, start_offset, end_offset, before_para, prev_para, next_para)。"""
+def _find_target_paragraph_span(body: str, quote: str) -> tuple[int, list[re.Match[str]]]:
+    """定位引用所在的段落索引，并返回全部段落 match 列表。"""
     matches = list(re.finditer(r"[^\n]+(?:\n(?!\s*\n)[^\n]+)*", body))
     if not matches:
         raise BadRequest("正文为空，无法定位段落")
@@ -758,6 +769,12 @@ def _find_target_paragraph(body: str, quote: str) -> tuple[int, int, int, str, s
                     break
     if target_idx == -1:
         raise BadRequest("未能在当前正文中定位该引用原句，请先刷新或核对正文是否已改动")
+    return target_idx, matches
+
+
+def _find_target_paragraph(body: str, quote: str) -> tuple[int, int, int, str, str, str]:
+    """兼容接口：返回 (para_index, start_offset, end_offset, before_para, prev_para, next_para)。"""
+    target_idx, matches = _find_target_paragraph_span(body, quote)
     m = matches[target_idx]
     prev_p = matches[target_idx - 1].group(0).strip() if target_idx > 0 else ""
     next_p = matches[target_idx + 1].group(0).strip() if target_idx + 1 < len(matches) else ""
@@ -773,22 +790,23 @@ async def refine_paragraph_for_finding(
     suggestion: str,
     cfg: TextModelConfig,
 ) -> dict[str, Any]:
-    """针对单条举证问题生成最小单段修改候选（绝不自动落库）。"""
+    """针对单条举证问题生成最小修改候选（必要时连带前后紧邻残句段，绝不自动落库）。"""
     body = chapter_text or ""
-    p_idx, start, end, before_para, prev_p, next_p = _find_target_paragraph(body, quote)
+    p_idx, matches = _find_target_paragraph_span(body, quote)
+    prev_m = matches[p_idx - 1] if p_idx > 0 else None
+    cur_m = matches[p_idx]
+    next_m = matches[p_idx + 1] if p_idx + 1 < len(matches) else None
 
-    user_parts = [
-        f"【审稿问题】{description.strip()[:400]}",
-    ]
+    user_parts = [f"【审稿问题】{description.strip()[:400]}"]
     if suggestion.strip():
         user_parts.append(f"【最小修改方向】{suggestion.strip()[:260]}")
     if ctx["prev_text"]:
         user_parts.append(f"【前文依据（片段，供核对）】\n{ctx['prev_text'][-1200:]}")
-    if prev_p:
-        user_parts.append(f"【前一段（只读，不要重写）】\n{prev_p}")
-    user_parts.append(f"【待修改段落（只输出本段改写结果）】\n{before_para}")
-    if next_p:
-        user_parts.append(f"【后一段（只读，不要重写）】\n{next_p}")
+    if prev_m:
+        user_parts.append(f"【前一段（默认不动，仅在存在悬空承接/矛盾时设 include_prev=true）】\n{prev_m.group(0)}")
+    user_parts.append(f"【待修改段落】\n{cur_m.group(0)}")
+    if next_m:
+        user_parts.append(f"【后一段（默认不动，仅在存在悬空承接/矛盾残句时设 include_next=true）】\n{next_m.group(0)}")
     refine_skill = str((ctx.get("stage_skills") or {}).get("refine") or "").strip()
     if refine_skill:
         user_parts.append(f"【修稿阶段技能提示】\n{refine_skill}")
@@ -801,21 +819,41 @@ async def refine_paragraph_for_finding(
             ],
             cfg,
             timeout=90,
-            max_tokens=1600,
-            disable_reasoning=True,
+            max_tokens=2048,
+            extra_body=_bounded_thinking_extra(cfg, 512),
+            disable_reasoning=False,
         )
     except EmptyModelResponse as exc:
         raise UpstreamError("单段修订返回空内容，请重试") from exc
 
-    after_para = _strip_code_fence(raw or "").strip()
+    include_prev = False
+    include_next = False
+    after_para = ""
+    try:
+        parsed = parse_llm_json(raw, expect=dict)
+        include_prev = bool(parsed.get("include_prev")) and prev_m is not None
+        include_next = bool(parsed.get("include_next")) and next_m is not None
+        after_para = str(parsed.get("after") or "").strip()
+    except LLMJSONParseError:
+        after_para = _strip_code_fence(raw or "").strip()
+
     if not after_para:
         raise UpstreamError("单段修订结果为空，请重试")
 
+    start_idx = p_idx - 1 if include_prev else p_idx
+    end_idx = p_idx + 1 if include_next else p_idx
+    start = matches[start_idx].start()
+    end = matches[end_idx].end()
+    before_span = body[start:end]
+
     return {
-        "paragraph_index": p_idx,
+        "paragraph_index": start_idx,
+        "span_paragraphs": end_idx - start_idx + 1,
+        "include_prev": include_prev,
+        "include_next": include_next,
         "start_offset": start,
         "end_offset": end,
         "quote": quote,
-        "before": before_para,
+        "before": before_span,
         "after": after_para,
     }
