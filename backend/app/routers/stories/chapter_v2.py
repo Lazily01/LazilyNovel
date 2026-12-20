@@ -17,10 +17,12 @@ from app.services.chapter_v2_pipeline import (
     generate_story_branches,
     hygiene_warnings_for_v2,
     load_v2_chapter_context_async,
+    polish_paragraph_for_slop,
     refine_paragraph_for_finding,
     review_chapter_evidence,
     stream_chapter_single_pass,
 )
+from app.services.prose_hygiene_lint import scan_prose_slop
 from app.services.chapter_v2_state import (
     add_chapter_exemption,
     compute_prose_sha256,
@@ -58,6 +60,26 @@ class ExemptionIn(BaseModel):
     quote: str = ""
     title: str = ""
     reason: str = ""
+
+
+class ProseLintIn(BaseModel):
+    content: str | None = None
+
+
+class ProsePolishDiffIn(BaseModel):
+    content: str
+    quote: str
+    reason: str
+
+
+class CharacterVoiceItem(BaseModel):
+    name: str
+    speech_habit: str = ""
+    voice_sample: str = ""
+
+
+class CharacterVoicesSaveIn(BaseModel):
+    voices: list[CharacterVoiceItem] = Field(default_factory=list)
 
 
 class V2DraftIn(BaseModel):
@@ -292,6 +314,103 @@ def remove_exemption_endpoint(
     items = remove_chapter_exemption(db, story.id, chapter_number, exemption_key)
     db.commit()
     return {"ok": True, "items": items}
+
+
+@router.post("/{story_id}/chapters/{chapter_number}/prose-lint")
+def prose_lint_endpoint(
+    chapter_number: int,
+    body: ProseLintIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """零 LLM 跨章表达去重与高频套话扫描（比喻复用/负向平行连发/动作口癖/收尾雷同）。"""
+    from app.services.chapter_v2_pipeline import load_v2_chapter_context
+
+    ctx = load_v2_chapter_context(db, story.id, chapter_number)
+    text = body.content if body.content is not None else ctx["existing_body"]
+    return {
+        "chapter": chapter_number,
+        **scan_prose_slop(text, ctx.get("prev_texts") or []),
+    }
+
+
+@router.post("/{story_id}/chapters/{chapter_number}/prose-polish-diff")
+async def prose_polish_diff_endpoint(
+    chapter_number: int,
+    body: ProsePolishDiffIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """针对单条表达去重提醒生成快速单段 Diff（关思考，绝不自动覆盖正文）。"""
+    from app.services.chapter_v2_pipeline import load_v2_chapter_context
+
+    ctx = load_v2_chapter_context(db, story.id, chapter_number)
+    return await polish_paragraph_for_slop(
+        ctx,
+        body.content,
+        quote=body.quote,
+        reason=body.reason,
+        cfg=cfg,
+    )
+
+
+@router.get("/{story_id}/character-voices")
+def get_character_voices_endpoint(
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """读取主要角色的 2 行说话毛病卡（复用蓝图 characters_state，零迁移）。"""
+    from app.services.blueprint_service import get_story_blueprint
+
+    bp = get_story_blueprint(db, story.id) or {}
+    voices: list[dict[str, str]] = []
+    for c in bp.get("characters_state") or []:
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or "").strip()
+        if not name:
+            continue
+        voices.append({
+            "name": name,
+            "role": str(c.get("role") or c.get("role_type") or "").strip(),
+            "speech_habit": str(c.get("speech_habit") or c.get("voice") or "").strip(),
+            "voice_sample": str(c.get("voice_sample") or c.get("catchphrase") or "").strip(),
+        })
+    return {"story_id": story.id, "voices": voices}
+
+
+@router.put("/{story_id}/character-voices")
+def save_character_voices_endpoint(
+    body: CharacterVoicesSaveIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """保存主要角色的说话习惯与典型台词样例（零迁移写回蓝图 characters_state）。"""
+    from app.services.blueprint_service import get_story_blueprint, save_story_blueprint
+
+    bp = get_story_blueprint(db, story.id) or {}
+    chars = list(bp.get("characters_state") or [])
+    by_name = {
+        str(c.get("name") or "").strip(): c
+        for c in chars
+        if isinstance(c, dict) and str(c.get("name") or "").strip()
+    }
+    for v in body.voices:
+        name = v.name.strip()[:60]
+        if not name:
+            continue
+        target = by_name.get(name)
+        if target is None:
+            target = {"name": name, "role": "", "state": ""}
+            chars.append(target)
+            by_name[name] = target
+        target["speech_habit"] = v.speech_habit.strip()[:120]
+        target["voice_sample"] = v.voice_sample.strip()[:120]
+    bp["characters_state"] = chars
+    version = save_story_blueprint(db, story.id, bp, base_version=bp.get("version"))
+    db.commit()
+    return {"ok": True, "version": version}
 
 
 class SkillValidateIn(BaseModel):

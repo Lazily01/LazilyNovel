@@ -14,6 +14,8 @@ const mockStreamV2Draft = vi.fn();
 const mockAddExemption = vi.fn();
 const mockRemoveExemption = vi.fn();
 const mockAdjustLength = vi.fn();
+const mockLintProse = vi.fn();
+const mockPolishSlop = vi.fn();
 
 vi.mock('../../../lib/api/chapterV2', async () => {
   const actual = await vi.importActual<typeof import('../../../lib/api/chapterV2')>('../../../lib/api/chapterV2');
@@ -29,6 +31,8 @@ vi.mock('../../../lib/api/chapterV2', async () => {
     addChapterExemption: (...args: unknown[]) => mockAddExemption(...args),
     removeChapterExemption: (...args: unknown[]) => mockRemoveExemption(...args),
     adjustChapterLength: (...args: unknown[]) => mockAdjustLength(...args),
+    lintProseHygiene: (...args: unknown[]) => mockLintProse(...args),
+    polishParagraphForSlop: (...args: unknown[]) => mockPolishSlop(...args),
   };
 });
 
@@ -225,5 +229,57 @@ describe('ChapterV2Panel', () => {
     await waitFor(() => {
       expect(screen.getByText('扩写了关门时的戒备细节')).toBeInTheDocument();
     });
+  });
+
+  it('支持零 LLM 扫套话与外科手术式单句微修 Diff', async () => {
+    const onApplyParagraphDiff = vi.fn().mockReturnValue(true);
+    mockLintProse.mockResolvedValue({
+      chapter: 2,
+      summary: '检出 1 处可打磨表达',
+      simile_count: 2,
+      neg_parallel_count: 0,
+      findings: [
+        {
+          id: 'pl-1',
+          category: 'repeat_simile',
+          severity: 'warning',
+          title: '跨章复用比喻',
+          quote: '那声响像落进深井里的硬币。',
+          reason: '与上一章重复',
+          count: 1,
+        },
+      ],
+    });
+    mockPolishSlop.mockResolvedValue({
+      paragraph_index: 0,
+      span_paragraphs: 1,
+      quote: '那声响像落进深井里的硬币。',
+      before: '那声响像落进深井里的硬币。',
+      after: '那声响又轻又远，很快被走廊吃掉了。',
+      note: '替换重复比喻',
+    });
+
+    render(
+      <ChapterV2Panel
+        mode="review"
+        storyId={7}
+        chapterNumber={2}
+        getChapterContent={() => '那声响像落进深井里的硬币。' + '补'.repeat(20)}
+        onApplyParagraphDiff={onApplyParagraphDiff}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /扫一遍套话/ }));
+    await waitFor(() => {
+      expect(screen.getByText('跨章复用比喻')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /局部改这句/ }));
+    await waitFor(() => {
+      expect(screen.getByText('那声响又轻又远，很快被走廊吃掉了。')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /采纳此段/ }));
+    expect(onApplyParagraphDiff).toHaveBeenCalledWith('那声响像落进深井里的硬币。', '那声响又轻又远，很快被走廊吃掉了。');
   });
 });

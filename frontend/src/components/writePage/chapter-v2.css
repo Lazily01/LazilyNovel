@@ -391,3 +391,12 @@
   cursor: pointer;
 }
 .cv2-exempt-toggle:hover { color: var(--c-text); }
+
+.cv2-lint-box {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--c-border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

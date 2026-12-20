@@ -32,6 +32,7 @@ from app.services.chapter_text import (
     dedup_repeated_paragraphs,
 )
 from app.services.chapter_v2_state import compute_prose_sha256
+from app.services.prose_hygiene_lint import build_prewrite_freshness_memo
 from app.services.chapter_writer import _strip_code_fence
 from app.services.outline_service import parse_outline
 from app.services.story_service import get_bible_word_count, get_story_bible
@@ -295,8 +296,20 @@ def _build_style_expression_note(db: Session, story: Story) -> str:
     return _strip_quota_lines(raw)[:2200]
 
 
+def _genre_voice_hint(genre: str) -> str:
+    """按题材松绑表达倾向：悬疑冷冽留白，都市/轻喜/爽文保留活人感与粗糙烟火气。"""
+    g = (genre or "").strip()
+    if not g:
+        return ""
+    if any(k in g for k in ("悬疑", "推理", "惊悚", "诡异", "规则", "刑侦", "恐怖")):
+        return "冷冽克制、动作先于解释；少堆砌“像……”抒情比喻，别每章都停在沉默凝视的同一收尾。"
+    if any(k in g for k in ("都市", "喜剧", "轻喜", "沙雕", "穿书", "日常", "甜宠", "言情", "爽", "系统", "职场", "娱乐")):
+        return "保留接地气的活人感：允许自然简短的内心吐槽、口语毛边、群演即时反应与干脆利落的推进，不必端着写文艺散文。"
+    return ""
+
+
 def _character_anchors(bp: dict, bible: dict) -> str:
-    """简洁列出主要角色与当前状态（<= 900 字）。"""
+    """简洁列出主要角色、当前状态与可选 2 行说话毛病卡（<= 1400 字）。"""
     rows: list[str] = []
     seen: set[str] = set()
     for src in (bp.get("characters_state") or [], (bible.get("creation_contract") or {}).get("characters") or []):
@@ -311,17 +324,24 @@ def _character_anchors(bp: dict, bible: dict) -> str:
             seen.add(name)
             role = str(c.get("role") or c.get("role_type") or "").strip()
             state = str(c.get("state") or c.get("current_state") or c.get("motivation") or "").strip()
+            habit = str(c.get("speech_habit") or c.get("voice") or "").strip()
+            sample = str(c.get("voice_sample") or c.get("catchphrase") or "").strip()
             desc = f"{name}"
             if role:
                 desc += f"（{role}）"
             if state:
                 desc += f"：{state[:120]}"
-            rows.append(f"- {desc}")
+            line = f"- {desc}"
+            if habit:
+                line += f"\n  说话习惯：{habit[:90]}"
+            if sample:
+                line += f"\n  典型台词：{sample[:90]}"
+            rows.append(line)
             if len(rows) >= 10:
                 break
         if len(rows) >= 10:
             break
-    return "\n".join(rows)[:900]
+    return "\n".join(rows)[:1400]
 
 
 def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> dict[str, Any]:
@@ -352,15 +372,29 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
 
     prev_text = ""
     prev_raw = ""
+    prev_texts: list[str] = []
     if chapter_number > 1:
-        prev_ch = (
+        recent_rows = (
             db.query(Chapter)
-            .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number - 1)
-            .first()
+            .filter(
+                Chapter.story_id == story_id,
+                Chapter.chapter_number >= max(1, chapter_number - 3),
+                Chapter.chapter_number < chapter_number,
+                Chapter.novel_content.isnot(None),
+            )
+            .order_by(Chapter.chapter_number.asc())
+            .all()
         )
-        if prev_ch and prev_ch.novel_content:
-            prev_raw = html_to_plain(prev_ch.novel_content)
-            prev_text = prev_raw if len(prev_raw) <= 6000 else prev_raw[:2500] + "\n……（中段略）……\n" + prev_raw[-3500:]
+        for row in recent_rows:
+            if not row.novel_content:
+                continue
+            plain = html_to_plain(row.novel_content)
+            if plain.strip():
+                prev_texts.append(plain)
+            if row.chapter_number == chapter_number - 1:
+                prev_raw = plain
+                prev_text = prev_raw if len(prev_raw) <= 6000 else prev_raw[:2500] + "\n……（中段略）……\n" + prev_raw[-3500:]
+    freshness_memo = build_prewrite_freshness_memo(prev_texts, chapter_number)
 
     upcoming_lines: list[str] = []
     for up in upcoming_nodes:
@@ -416,7 +450,10 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "card_text": card_text,
         "prev_node_summary": str((prev_node or {}).get("summary") or (prev_node or {}).get("story") or "")[:300],
         "prev_text": prev_text,
+        "prev_texts": prev_texts,
         "prev_chapter_sha256": compute_prose_sha256(prev_raw) if prev_raw else "",
+        "freshness_memo": freshness_memo,
+        "genre_voice_hint": _genre_voice_hint(story.genre or ""),
         "upcoming_preview": upcoming_preview,
         "epistemic_guard": "\n".join(f"- {ln}" for ln in epistemic_lines)[:700],
         "characters_text": _character_anchors(bp, bible),
@@ -701,8 +738,12 @@ def build_v2_draft_prompt(
         parts.append(f"【上一章正文（衔接与连续性依据）】\n{ctx['prev_text']}")
     if ctx["upcoming_preview"]:
         parts.append(f"【后续章节预告（仅用于控制节奏和防剧透，禁止提前写出）】\n{ctx['upcoming_preview']}")
+    if ctx.get("genre_voice_hint"):
+        parts.append(f"【题材表达倾向】\n{ctx['genre_voice_hint']}")
     if ctx["style_note"]:
         parts.append(f"【表达风格提示（只影响文气与口吻，不改动事实）】\n{ctx['style_note']}")
+    if ctx.get("freshness_memo"):
+        parts.append(f"【跨章去重备忘（零禁用，仅提醒换新表达）】\n{ctx['freshness_memo']}")
     drafting_skill = str((ctx.get("stage_skills") or {}).get("drafting") or "").strip()
     if drafting_skill:
         parts.append(f"【起草阶段写作技能（仅影响表达与技法，不得改动事实或避让边界）】\n{drafting_skill}")
@@ -1201,4 +1242,79 @@ async def adjust_chapter_length(
         "before": before,
         "after": after,
         "note": note or ("已生成局部扩写对比" if mode == "expand" else "已生成局部精简对比"),
+    }
+
+
+_POLISH_SLOP_SYSTEM = """你是中文小说表达打磨编辑。请对给出的【待修改段落】做最小范围的外科手术式修改，仅消除【问题说明】指出的重复比喻、高频口癖、“不是…是…”连发或雷同收尾。
+
+只输出 JSON 对象（不要 markdown 代码块或额外解释）：
+{
+  "after": "修改后的该段纯文本",
+  "note": "一句话说明改法"
+}
+
+要求：
+1. 100% 保留原有剧情事实、人物选择、因果与信息量，不得凭空新增情节或秘密；
+2. 把套话/复用比喻换成朴素白描、具体动作或贴合人物性格的反应；
+3. 尽量保持原段长短与口吻，只动需要改的那句，不要整段重写成另一种文风。"""
+
+
+async def polish_paragraph_for_slop(
+    ctx: dict[str, Any],
+    chapter_text: str,
+    *,
+    quote: str,
+    reason: str,
+    cfg: TextModelConfig,
+) -> dict[str, Any]:
+    """针对单条表达去重/套话提醒生成快速单段 Diff（关思考，绝不自动覆盖）。"""
+    body = chapter_text or ""
+    p_idx, matches = _find_target_paragraph_span(body, quote)
+    cur_m = matches[p_idx]
+    before_para = cur_m.group(0)
+
+    user_parts = [
+        f"【问题说明】{reason.strip()[:300]}",
+        f"【待修改句】{quote.strip()[:200]}",
+    ]
+    if ctx.get("genre_voice_hint"):
+        user_parts.append(f"【题材表达倾向】{ctx['genre_voice_hint']}")
+    user_parts.append(f"【待修改段落】\n{before_para}")
+
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _POLISH_SLOP_SYSTEM},
+                {"role": "user", "content": "\n\n".join(user_parts)},
+            ],
+            cfg,
+            timeout=60,
+            max_tokens=1600,
+            disable_reasoning=True,
+        )
+    except EmptyModelResponse as exc:
+        raise UpstreamError("表达微修返回空内容，请重试") from exc
+
+    note = ""
+    try:
+        parsed = parse_llm_json(raw, expect=dict)
+        after_para = str(parsed.get("after") or "").strip()
+        note = " ".join(str(parsed.get("note") or "").split())[:120]
+    except LLMJSONParseError:
+        after_para = _strip_code_fence(raw or "").strip()
+
+    if not after_para:
+        raise UpstreamError("表达微修结果为空，请重试")
+
+    return {
+        "paragraph_index": p_idx,
+        "span_paragraphs": 1,
+        "include_prev": False,
+        "include_next": False,
+        "start_offset": cur_m.start(),
+        "end_offset": cur_m.end(),
+        "quote": quote,
+        "before": before_para,
+        "after": after_para,
+        "note": note or "已替换重复/套话表达，保留原事实",
     }

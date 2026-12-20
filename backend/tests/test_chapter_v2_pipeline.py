@@ -312,3 +312,54 @@ async def test_load_v2_chapter_context_async_filters_future_foreshadow():
     assert "暗门密室" not in ctx["memory_pending_fs"]
     assert "铜怀表" in ctx["memory_item_anchor"]
     assert "照片" in ctx["memory_foreshadow_plan"]
+
+
+def test_character_anchors_include_voice_cards_and_genre_tone():
+    bp = {
+        "characters_state": [
+            {
+                "name": "林晚",
+                "role": "主角",
+                "state": "夜班值守",
+                "speech_habit": "句短直给，不爱寒暄",
+                "voice_sample": "先看记录，别急着下结论。",
+            }
+        ]
+    }
+    text = v2._character_anchors(bp, {})
+    assert "说话习惯：句短直给，不爱寒暄" in text
+    assert "典型台词：先看记录，别急着下结论。" in text
+    assert "像……" in v2._genre_voice_hint("悬疑")
+    assert "吐槽" in v2._genre_voice_hint("都市爽文")
+
+    ctx = _mock_ctx()
+    ctx["genre_voice_hint"] = v2._genre_voice_hint("都市")
+    ctx["freshness_memo"] = "- 前文已用过的比喻意象：「像硬币掉进深井」"
+    prompt = v2.build_v2_draft_prompt(ctx)
+    assert "题材表达倾向" in prompt
+    assert "跨章去重备忘" in prompt
+
+
+@pytest.mark.asyncio
+async def test_polish_paragraph_for_slop_uses_fast_no_reasoning():
+    captured: dict = {}
+    body = "走廊尽头风很凉。\n\n那声响又轻又远，像落进深井里的一枚硬币。\n\n她没有回头。"
+
+    async def fake_complete(messages, cfg, **kwargs):
+        captured["kwargs"] = kwargs
+        return json.dumps({
+            "after": "那声响隔着两扇门传过来，闷得像压了一层棉絮。",
+            "note": "替换了跨章复用的深井硬币比喻",
+        }, ensure_ascii=False)
+
+    with patch.object(v2, "complete_chat", new=AsyncMock(side_effect=fake_complete)):
+        res = await v2.polish_paragraph_for_slop(
+            _mock_ctx(),
+            body,
+            quote="像落进深井里的一枚硬币",
+            reason="与上一章比喻相似",
+            cfg=SimpleNamespace(model="test"),
+        )
+    assert captured["kwargs"]["disable_reasoning"] is True
+    assert res["before"] == "那声响又轻又远，像落进深井里的一枚硬币。"
+    assert "棉絮" in res["after"]

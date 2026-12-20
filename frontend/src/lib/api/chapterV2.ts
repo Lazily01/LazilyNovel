@@ -267,3 +267,76 @@ export function removeChapterExemption(
     method: 'DELETE',
   });
 }
+
+export interface ProseLintFinding {
+  id: string;
+  category: 'repeat_simile' | 'simile_density' | 'neg_parallel' | 'tic_repeat' | 'closing_echo';
+  severity: 'warning' | 'info';
+  title: string;
+  quote: string;
+  reason: string;
+  count: number;
+}
+
+export interface ProseLintResponse {
+  chapter: number;
+  findings: ProseLintFinding[];
+  summary: string;
+  simile_count: number;
+  neg_parallel_count: number;
+}
+
+export interface ProsePolishDiffResponse {
+  paragraph_index: number;
+  span_paragraphs: number;
+  quote: string;
+  before: string;
+  after: string;
+  note: string;
+}
+
+export interface CharacterVoiceItem {
+  name: string;
+  role?: string;
+  speech_habit: string;
+  voice_sample: string;
+}
+
+export function lintProseHygiene(
+  storyId: number,
+  chapterNumber: number,
+  content?: string,
+): Promise<ProseLintResponse> {
+  return request<ProseLintResponse>(`/api/stories/${storyId}/chapters/${chapterNumber}/prose-lint`, {
+    method: 'POST',
+    body: content !== undefined ? { content } : {},
+  });
+}
+
+export function polishParagraphForSlop(
+  storyId: number,
+  chapterNumber: number,
+  payload: { content: string; quote: string; reason: string },
+): Promise<ProsePolishDiffResponse> {
+  return request<ProsePolishDiffResponse>(`/api/stories/${storyId}/chapters/${chapterNumber}/prose-polish-diff`, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 90_000,
+  });
+}
+
+export function getCharacterVoices(
+  storyId: number,
+): Promise<{ story_id: number; voices: CharacterVoiceItem[] }> {
+  return request(`/api/stories/${storyId}/character-voices`);
+}
+
+export function saveCharacterVoices(
+  storyId: number,
+  voices: { name: string; speech_habit: string; voice_sample: string }[],
+): Promise<{ ok: boolean; version: number }> {
+  return request(`/api/stories/${storyId}/character-voices`, {
+    method: 'PUT',
+    body: { voices },
+  });
+}

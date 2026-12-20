@@ -14,6 +14,7 @@ import {
   GitBranch,
   ListOrdered,
   Loader2,
+  MessageSquareQuote,
   Plus,
   RefreshCw,
   ShieldOff,
@@ -31,6 +32,8 @@ import {
   generateShortOutline,
   generateStoryBranches,
   getV2ChapterState,
+  lintProseHygiene,
+  polishParagraphForSlop,
   refineParagraphForFinding,
   removeChapterExemption,
   reviewChapterEvidence,
@@ -43,12 +46,16 @@ import {
   type EvidenceReviewResponse,
   type HygieneWarning,
   type LengthAdjustResponse,
+  type ProseLintFinding,
+  type ProseLintResponse,
+  type ProsePolishDiffResponse,
   type ShortOutlineItem,
   type ShortOutlineTag,
 } from '../../lib/api/chapterV2';
 import { errorMessage } from '../../lib/errors';
 import { useAssistantStore } from './assistantStore';
 import StageSkillsModal from './StageSkillsModal';
+import CharacterVoiceModal from './CharacterVoiceModal';
 import './chapter-v2.css';
 
 const CAT_LABEL: Record<string, string> = {
@@ -145,9 +152,14 @@ export default function ChapterV2Panel({
   const [drafting, setDrafting] = useState(false);
   const [hygiene, setHygiene] = useState<HygieneWarning[]>([]);
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [voicesOpen, setVoicesOpen] = useState(false);
   const [branches, setBranches] = useState<BranchCard[]>([]);
   const [branching, setBranching] = useState(false);
   const [lengthDiff, setLengthDiff] = useState<{ data?: LengthAdjustResponse; loading?: boolean; adopted?: boolean }>({});
+  const [linting, setLinting] = useState(false);
+  const [proseLint, setProseLint] = useState<ProseLintResponse | null>(null);
+  const [ignoredLintIds, setIgnoredLintIds] = useState<Record<string, boolean>>({});
+  const [polishMap, setPolishMap] = useState<Record<string, { candidate?: ProsePolishDiffResponse; loading?: boolean; adopted?: boolean }>>({});
   const abortRef = useRef<AbortController | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const lastTriggerRef = useRef(0);
@@ -174,6 +186,9 @@ export default function ChapterV2Panel({
       setUpcomingPreview('');
       setBranches([]);
       setLengthDiff({});
+      setProseLint(null);
+      setIgnoredLintIds({});
+      setPolishMap({});
       loadedStateRef.current = false;
       return;
     }
@@ -188,6 +203,9 @@ export default function ChapterV2Panel({
     setDiffMap({});
     setBranches([]);
     setLengthDiff({});
+    setProseLint(null);
+    setIgnoredLintIds({});
+    setPolishMap({});
 
     void getV2ChapterState(storyId, chapterNumber)
       .then((state) => {
@@ -499,6 +517,65 @@ export default function ChapterV2Panel({
     }
   };
 
+  const handleRunProseLint = async () => {
+    if (chapterNumber == null || linting) return;
+    const liveText = (getChapterContent?.() ?? '').trim();
+    if (liveText.length < 20) {
+      toast.info('当前正文过短，暂无法扫描套话');
+      return;
+    }
+    setLinting(true);
+    setIgnoredLintIds({});
+    setPolishMap({});
+    try {
+      const res = await lintProseHygiene(storyId, chapterNumber, liveText);
+      setProseLint(res);
+      if (res.findings.length === 0) toast.success('未检出明显跨章复读或高频套话');
+      else toast.info(`扫出 ${res.findings.length} 处可打磨表达`);
+    } catch (err) {
+      toast.error(errorMessage(err, '扫描表达套话失败'));
+    } finally {
+      setLinting(false);
+    }
+  };
+
+  const handleGeneratePolishDiff = async (finding: ProseLintFinding) => {
+    if (chapterNumber == null) return;
+    const liveText = getChapterContent?.() ?? '';
+    setPolishMap((prev) => ({ ...prev, [finding.id]: { loading: true } }));
+    try {
+      const candidate = await polishParagraphForSlop(storyId, chapterNumber, {
+        content: liveText,
+        quote: finding.quote,
+        reason: finding.reason,
+      });
+      setPolishMap((prev) => ({ ...prev, [finding.id]: { candidate, loading: false, adopted: false } }));
+    } catch (err) {
+      setPolishMap((prev) => ({ ...prev, [finding.id]: { loading: false } }));
+      toast.error(errorMessage(err, '生成局部微修对比失败'));
+    }
+  };
+
+  const handleAdoptPolish = (findingId: string, candidate: ProsePolishDiffResponse) => {
+    const ok = onApplyParagraphDiff?.(candidate.before, candidate.after) ?? false;
+    if (!ok) {
+      toast.error('当前正文已变动，未能定位原段落，请重新扫描');
+      return;
+    }
+    setPolishMap((prev) => ({ ...prev, [findingId]: { candidate, adopted: true } }));
+    toast.success('已采纳局部表达微修');
+  };
+
+  const handleRevertPolish = (findingId: string, candidate: ProsePolishDiffResponse) => {
+    const ok = onApplyParagraphDiff?.(candidate.after, candidate.before) ?? false;
+    if (!ok) {
+      toast.error('未能找到已替换段落，可按 Ctrl+Z 撤回');
+      return;
+    }
+    setPolishMap((prev) => ({ ...prev, [findingId]: { candidate, adopted: false } }));
+    toast.info('已撤回局部表达微修');
+  };
+
   const handleAdoptLengthDiff = () => {
     const d = lengthDiff.data;
     if (!d) return;
@@ -598,6 +675,15 @@ export default function ChapterV2Panel({
               <div className="cv2-sub">第 {chapterNumber} 章 · 最多 6 条（自动保存 · 计划 ≠ 事实）</div>
             </div>
             <div className="cv2-head-actions">
+              <button
+                type="button"
+                className="cv2-btn sm"
+                title="编辑主要角色说话习惯与典型台词"
+                aria-label="角色声线"
+                onClick={() => setVoicesOpen(true)}
+              >
+                <MessageSquareQuote size={11} /> 声线
+              </button>
               <button
                 type="button"
                 className="cv2-btn sm"
@@ -753,6 +839,7 @@ export default function ChapterV2Panel({
         </div>
 
         {skillsOpen && <StageSkillsModal storyId={storyId} onClose={() => setSkillsOpen(false)} />}
+        {voicesOpen && <CharacterVoiceModal storyId={storyId} onClose={() => setVoicesOpen(false)} />}
       </div>
     );
   }
@@ -939,9 +1026,100 @@ export default function ChapterV2Panel({
         )}
 
         {renderHygieneBox()}
+
+        {/* 零 LLM 表达去重 / 活人感外科手术式局部微修 */}
+        <section className="cv2-lint-box" aria-label="表达去重与微修">
+          <div className="cv2-head">
+            <div>
+              <div className="cv2-title text-[12.5px]">表达去重 / 活人感</div>
+              <div className="cv2-sub">保留第 1 次修辞，只抓跨章复用比喻、句式连发与口癖</div>
+            </div>
+            <button
+              type="button"
+              className="cv2-btn sm"
+              disabled={linting}
+              onClick={() => void handleRunProseLint()}
+            >
+              {linting ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
+              {proseLint ? '重扫套话' : '扫一遍套话'}
+            </button>
+          </div>
+          {proseLint && (
+            <>
+              <div className="cv2-sub">{proseLint.summary}</div>
+              {proseLint.findings.filter((pf) => !ignoredLintIds[pf.id]).map((pf) => {
+                const pState = polishMap[pf.id];
+                return (
+                  <article key={pf.id} className="cv2-finding sev-warning">
+                    <div className="cv2-finding-head">
+                      <span className="cv2-badge warning">{pf.title}</span>
+                      {pf.count > 1 && <span className="cv2-cat">{pf.count} 次</span>}
+                    </div>
+                    <blockquote className="cv2-quote">“{pf.quote}”</blockquote>
+                    <div className="cv2-desc">{pf.reason}</div>
+                    <div className="cv2-actions">
+                      {onLocateQuote && (
+                        <button type="button" className="cv2-btn sm" onClick={() => onLocateQuote(pf.quote)}>
+                          <Crosshair size={11} /> 定位原文
+                        </button>
+                      )}
+                      {!pState?.candidate && onApplyParagraphDiff && (
+                        <button
+                          type="button"
+                          className="cv2-btn sm"
+                          disabled={Boolean(pState?.loading)}
+                          onClick={() => void handleGeneratePolishDiff(pf)}
+                        >
+                          {pState?.loading ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
+                          局部改这句
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="cv2-btn sm"
+                        onClick={() => setIgnoredLintIds((prev) => ({ ...prev, [pf.id]: true }))}
+                      >
+                        忽略
+                      </button>
+                    </div>
+                    {pState?.candidate && (
+                      <div className="cv2-diff">
+                        <div className="cv2-diff-old">
+                          <span className="cv2-diff-label">原段落</span>
+                          {pState.candidate.before}
+                        </div>
+                        <div className="cv2-diff-new">
+                          <span className="cv2-diff-label">{pState.candidate.note}</span>
+                          {pState.candidate.after}
+                        </div>
+                        <div className="cv2-diff-ops">
+                          {pState.adopted ? (
+                            <button type="button" className="cv2-btn sm" onClick={() => handleRevertPolish(pf.id, pState.candidate!)}>
+                              <Undo2 size={11} /> 撤回修改
+                            </button>
+                          ) : (
+                            <>
+                              <button type="button" className="cv2-btn sm" onClick={() => setPolishMap((prev) => ({ ...prev, [pf.id]: {} }))}>
+                                放弃
+                              </button>
+                              <button type="button" className="cv2-btn sm primary" onClick={() => handleAdoptPolish(pf.id, pState.candidate!)}>
+                                <Check size={11} /> 采纳此段
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </>
+          )}
+        </section>
       </div>
 
       {skillsOpen && <StageSkillsModal storyId={storyId} onClose={() => setSkillsOpen(false)} />}
+      {voicesOpen && <CharacterVoiceModal storyId={storyId} onClose={() => setVoicesOpen(false)} />}
     </div>
   );
 }
