@@ -16,6 +16,15 @@ const mockRemoveExemption = vi.fn();
 const mockAdjustLength = vi.fn();
 const mockLintProse = vi.fn();
 const mockPolishSlop = vi.fn();
+const mockListLLMEndpoints = vi.fn();
+
+vi.mock('../../../lib/api/llmEndpoints', async () => {
+  const actual = await vi.importActual<typeof import('../../../lib/api/llmEndpoints')>('../../../lib/api/llmEndpoints');
+  return {
+    ...actual,
+    listLLMEndpoints: (...args: unknown[]) => mockListLLMEndpoints(...args),
+  };
+});
 
 vi.mock('../../../lib/api/chapterV2', async () => {
   const actual = await vi.importActual<typeof import('../../../lib/api/chapterV2')>('../../../lib/api/chapterV2');
@@ -50,6 +59,7 @@ describe('ChapterV2Panel', () => {
       exemptions: [],
     });
     mockSaveShortOutline.mockResolvedValue({ ok: true, chapter: 2, items: [], guidance: '', upcoming_preview: '' });
+    mockListLLMEndpoints.mockResolvedValue([]);
   });
 
   it('生成短细纲、允许编辑并切换一键直出模式', async () => {
@@ -281,5 +291,53 @@ describe('ChapterV2Panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /采纳此段/ }));
     expect(onApplyParagraphDiff).toHaveBeenCalledWith('那声响像落进深井里的硬币。', '那声响又轻又远，很快被走廊吃掉了。');
+  });
+
+  it('有多模型时支持选择异源审稿模型并展示异源复核徽标', async () => {
+    mockListLLMEndpoints.mockResolvedValue([
+      { id: 18, name: '主写', model: 'deepseek-v4-flash', kind: 'text', is_active: true },
+      { id: 20, name: '复核', model: 'glm-5.3-flash', kind: 'text', is_active: false },
+    ]);
+    mockReviewChapterEvidence.mockResolvedValue({
+      chapter: 2,
+      summary: '未发现客观矛盾',
+      dropped_unverified: 0,
+      hygiene: [],
+      reviewer_model: 'glm-5.3-flash',
+      reviewer_name: '复核',
+      same_as_writer: false,
+      findings: [
+        {
+          id: 'ev-pass',
+          category: 'pass',
+          severity: 'pass',
+          title: '未发现客观矛盾',
+          quote: '',
+          description: '通过',
+          suggestion: '',
+          verified: true,
+          start: -1,
+          end: -1,
+        },
+      ],
+    });
+
+    render(
+      <ChapterV2Panel
+        mode="review"
+        storyId={7}
+        chapterNumber={2}
+        getChapterContent={() => '夜深了，诊所门口很安静。'.repeat(6)}
+      />,
+    );
+
+    const select = await screen.findByLabelText('审稿模型');
+    fireEvent.change(select, { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: /开始审稿/ }));
+
+    await waitFor(() => {
+      expect(mockReviewChapterEvidence).toHaveBeenCalledWith(7, 2, expect.any(String), 20);
+      expect(screen.getByText(/异源复核 · 复核/)).toBeInTheDocument();
+    });
   });
 });

@@ -400,3 +400,36 @@
   flex-direction: column;
   gap: 8px;
 }
+
+.cv2-reviewer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--c-text-mute);
+}
+.cv2-reviewer-row select { max-width: 210px; }
+.cv2-reviewer-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv2-reviewer-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--c-border);
+}
+.cv2-reviewer-pill.cross {
+  background: color-mix(in srgb, #0f766e 8%, var(--c-surface));
+  border-color: color-mix(in srgb, #0f766e 30%, var(--c-border));
+  color: #0f766e;
+}
+.cv2-reviewer-pill.same {
+  background: color-mix(in srgb, #b45309 8%, var(--c-surface));
+  border-color: color-mix(in srgb, #b45309 28%, var(--c-border));
+  color: #92400e;
+}

@@ -52,6 +52,7 @@ import {
   type ShortOutlineItem,
   type ShortOutlineTag,
 } from '../../lib/api/chapterV2';
+import { listLLMEndpoints, type LLMEndpoint } from '../../lib/api/llmEndpoints';
 import { errorMessage } from '../../lib/errors';
 import { useAssistantStore } from './assistantStore';
 import StageSkillsModal from './StageSkillsModal';
@@ -171,6 +172,22 @@ export default function ChapterV2Panel({
   const [reviewStale, setReviewStale] = useState(false);
   const [showExempted, setShowExempted] = useState(false);
   const [diffMap, setDiffMap] = useState<Record<string, DiffState>>({});
+  const [textEndpoints, setTextEndpoints] = useState<LLMEndpoint[]>([]);
+  const [reviewerEpId, setReviewerEpId] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listLLMEndpoints('text')
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setTextEndpoints(list);
+      })
+      .catch(() => {
+        /* 无权限/离线时静默降级 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 切书或切章时优先读取 DB 持久化状态（离线或接口未返回时回退 localStorage）
   useEffect(() => {
@@ -394,7 +411,7 @@ export default function ChapterV2Panel({
     setDiffMap({});
     setLengthDiff({});
     try {
-      const res = await reviewChapterEvidence(storyId, chapterNumber, liveText);
+      const res = await reviewChapterEvidence(storyId, chapterNumber, liveText, reviewerEpId);
       setReview(res);
       setReviewStale(false);
       setHygiene(res.hygiene || []);
@@ -986,6 +1003,25 @@ export default function ChapterV2Panel({
           </div>
         )}
 
+        {textEndpoints.length >= 2 && (
+          <div className="cv2-reviewer-row">
+            <span>审稿模型</span>
+            <select
+              aria-label="审稿模型"
+              className="cv2-tag-select"
+              value={reviewerEpId ?? ''}
+              onChange={(e) => setReviewerEpId(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">默认（「检测验收」任务路由）</option>
+              {textEndpoints.map((ep) => (
+                <option key={ep.id} value={ep.id}>
+                  {ep.name || ep.model}（{ep.model}）
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {!review && !reviewing && (
           <div className="cv2-empty">
             <FileSearch size={18} className="mx-auto mb-1.5 opacity-60" />
@@ -1002,6 +1038,16 @@ export default function ChapterV2Panel({
                 {review.dropped_unverified > 0 ? `（已过滤 ${review.dropped_unverified} 条无原文依据的提示）` : ''}
               </span>
             </div>
+            {review.reviewer_model && (
+              <div className="cv2-reviewer-meta">
+                <span className={`cv2-reviewer-pill ${review.same_as_writer === false ? 'cross' : 'same'}`}>
+                  {review.same_as_writer === false ? '异源复核' : '同源审稿'} · {review.reviewer_name || review.reviewer_model}
+                </span>
+                {review.same_as_writer === true && textEndpoints.length >= 2 && (
+                  <span className="cv2-cat">建议上方切换不同模型防盲区</span>
+                )}
+              </div>
+            )}
 
             {activeFindings.map(renderFindingCard)}
 

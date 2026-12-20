@@ -702,12 +702,54 @@ async def generate_short_outline(
     return items
 
 
+def _model_writing_notes(cfg: TextModelConfig | None) -> str:
+    """读取当前模型端点专属的避坑经验卡（换模型自动切换，不污染其他模型）。"""
+    caps = getattr(cfg, "capabilities", None)
+    if not isinstance(caps, dict):
+        return ""
+    return " ".join(str(caps.get("writing_notes") or "").split())[:300]
+
+
+def _build_transition_handoff(ctx: dict[str, Any]) -> str:
+    """零 LLM 生成章节边界交接与状态转移卡（前置 / 必达 / 严禁，<= 420 字）。"""
+    lines: list[str] = []
+    card = ctx.get("card") if isinstance(ctx.get("card"), dict) else {}
+    if int(ctx.get("chapter_number") or 1) > 1 and ctx.get("prev_text"):
+        paras = [p.strip() for p in re.split(r"\n\s*\n", str(ctx["prev_text"])) if p.strip()]
+        if paras:
+            tail = paras[-1][-160:]
+            lines.append(f"上章停笔画面：{tail}")
+        recent_tail = str(ctx["prev_text"])[-360:]
+        present = [nm for nm in (ctx.get("canon_names") or []) if nm and nm in recent_tail][:6]
+        if present:
+            lines.append("上章结尾仍在场/被提及：" + "、".join(present))
+    start_state = str(card.get("start_state") or "").strip()
+    if start_state:
+        lines.append(f"前置起点（Pre）：{start_state[:120]}")
+    end_state = str(card.get("end_state") or "").strip()
+    key_events = [str(x).strip() for x in (card.get("key_events") or []) if str(x).strip()][:3]
+    if end_state or key_events:
+        must_parts = []
+        if key_events:
+            must_parts.append("；".join(key_events))
+        if end_state:
+            must_parts.append(f"结尾须抵达：{end_state[:100]}")
+        lines.append("必达变化（Post）：" + " / ".join(must_parts))
+    must_avoid = [str(x).strip() for x in (card.get("must_avoid") or []) if str(x).strip()][:4]
+    if must_avoid:
+        lines.append("严禁越界（Forbid）：" + "；".join(must_avoid))
+    if not lines:
+        return ""
+    return "\n".join(f"- {ln}" for ln in lines)[:460]
+
+
 def build_v2_draft_prompt(
     ctx: dict[str, Any],
     *,
     short_outline: list[dict[str, str]] | None = None,
     guidance: str = "",
     target_words: int | None = None,
+    writer_notes: str = "",
 ) -> str:
     """拼装精简、低噪音的单次直出用户提示词。"""
     words = int(target_words or ctx["target_words"] or 2200)
@@ -720,6 +762,9 @@ def build_v2_draft_prompt(
     if ctx["perspective"] and not (ctx["card"].get("pov_character")):
         pov_map = {"first": "第一人称", "third": "第三人称限知", "omniscient": "全知视角"}
         parts.append(f"【叙事视角】{pov_map.get(ctx['perspective'], ctx['perspective'])}")
+    handoff = _build_transition_handoff(ctx)
+    if handoff:
+        parts.append(f"【章节交接与状态边界（Pre / Post / Forbid）】\n{handoff}")
     if ctx["card_text"]:
         parts.append(f"【本章设计卡】\n{ctx['card_text']}")
     if ctx["summary"]:
@@ -744,6 +789,9 @@ def build_v2_draft_prompt(
         parts.append(f"【表达风格提示（只影响文气与口吻，不改动事实）】\n{ctx['style_note']}")
     if ctx.get("freshness_memo"):
         parts.append(f"【跨章去重备忘（零禁用，仅提醒换新表达）】\n{ctx['freshness_memo']}")
+    notes_clean = (writer_notes or "").strip()[:300]
+    if notes_clean:
+        parts.append(f"【当前写作模型专属避坑备忘】\n{notes_clean}")
     drafting_skill = str((ctx.get("stage_skills") or {}).get("drafting") or "").strip()
     if drafting_skill:
         parts.append(f"【起草阶段写作技能（仅影响表达与技法，不得改动事实或避让边界）】\n{drafting_skill}")
@@ -763,14 +811,19 @@ async def stream_chapter_single_pass(
     disable_reasoning: bool = True,
     on_chunk: Callable[[str], None] | None = None,
 ) -> AsyncGenerator[str, None]:
-    """单次流式直出整章正文（默认关思考以保首字与节奏；不做三段硬拼/强拆段）。"""
+    """单次流式直出整章正文（默认关思考以保首字与节奏；对不支持关思考的模型自动降级）。"""
     words = int(target_words or ctx["target_words"] or 2200)
     prompt = build_v2_draft_prompt(
         ctx,
         short_outline=short_outline,
         guidance=guidance,
         target_words=words,
+        writer_notes=_model_writing_notes(cfg),
     )
+    caps = getattr(cfg, "capabilities", None)
+    eff_disable = disable_reasoning
+    if eff_disable and isinstance(caps, dict) and caps.get("disable_thinking") is False:
+        eff_disable = False
     max_tokens = min(LONG_FORM_MAX_TOKENS, max(4096, round(words * 2.6)))
     async for delta in stream_with_system(
         [{"role": "user", "content": prompt}],
@@ -779,7 +832,7 @@ async def stream_chapter_single_pass(
         timeout=300,
         first_token_timeout=180,
         max_tokens=max_tokens,
-        disable_reasoning=disable_reasoning,
+        disable_reasoning=eff_disable,
     ):
         if on_chunk:
             on_chunk(delta)
@@ -898,6 +951,9 @@ async def review_chapter_evidence(
         raise BadRequest("正文过短，无法进行审稿")
 
     evidence_blocks: list[str] = [f"【待审章节】第{ctx['chapter_number']}章《{ctx['title']}》"]
+    handoff = _build_transition_handoff(ctx)
+    if handoff:
+        evidence_blocks.append(f"【章节交接与状态边界（Pre / Post / Forbid）】\n{handoff}")
     if ctx["card_text"]:
         evidence_blocks.append(f"【本章设计卡】\n{ctx['card_text']}")
     if ctx["summary"]:

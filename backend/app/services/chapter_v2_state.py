@@ -336,6 +336,10 @@ def save_evidence_review_state(
         "hygiene": list(review.get("hygiene") or []),
         "rule_version": REVIEW_RULE_VERSION,
         "prose_sha256": prose_sha256 or str(review.get("prose_sha256") or ""),
+        "reviewer_model": str(review.get("reviewer_model") or "")[:80],
+        "reviewer_name": str(review.get("reviewer_name") or "")[:80],
+        "writer_model": str(review.get("writer_model") or "")[:80],
+        "same_as_writer": review.get("same_as_writer"),
     }
     issue_count = sum(1 for f in findings if f.get("severity") != "pass" and not f.get("exempted"))
     _upsert_record(

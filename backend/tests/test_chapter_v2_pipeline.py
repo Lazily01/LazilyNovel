@@ -363,3 +363,36 @@ async def test_polish_paragraph_for_slop_uses_fast_no_reasoning():
     assert captured["kwargs"]["disable_reasoning"] is True
     assert res["before"] == "那声响又轻又远，像落进深井里的一枚硬币。"
     assert "棉絮" in res["after"]
+
+
+def test_transition_handoff_and_per_model_writing_notes():
+    ctx = _mock_ctx()
+    handoff = v2._build_transition_handoff(ctx)
+    assert "上章停笔画面" in handoff
+    assert "前置起点（Pre）" in handoff
+    assert "必达变化（Post）" in handoff
+    assert "严禁越界（Forbid）" in handoff
+
+    cfg = SimpleNamespace(capabilities={"writing_notes": "易超字数，偏爱硬币比喻"})
+    notes = v2._model_writing_notes(cfg)
+    assert notes == "易超字数，偏爱硬币比喻"
+
+    prompt = v2.build_v2_draft_prompt(ctx, writer_notes=notes)
+    assert "章节交接与状态边界（Pre / Post / Forbid）" in prompt
+    assert "当前写作模型专属避坑备忘" in prompt
+    assert "偏爱硬币比喻" in prompt
+
+
+@pytest.mark.asyncio
+async def test_stream_single_pass_respects_disable_thinking_false():
+    captured: dict = {}
+
+    async def fake_stream(messages, cfg, **kwargs):
+        captured["kwargs"] = kwargs
+        yield "正文内容"
+
+    cfg = SimpleNamespace(model="no-disable", capabilities={"disable_thinking": False})
+    with patch.object(v2, "stream_with_system", side_effect=fake_stream):
+        chunks = [d async for d in v2.stream_chapter_single_pass(_mock_ctx(), cfg, disable_reasoning=True)]
+    assert chunks == ["正文内容"]
+    assert captured["kwargs"]["disable_reasoning"] is False

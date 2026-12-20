@@ -30,6 +30,7 @@ import {
   listModels,
   probeLLMEndpoint,
   testLLMEndpointInline,
+  updateEndpointWritingNotes,
   runDiagnostics,
   getThinkingMode,
   setThinkingMode,
@@ -86,6 +87,8 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
   const [results, setResults] = useState<Record<number, string>>({});
   const [probingId, setProbingId] = useState<number | null>(null);
   const [probedCaps, setProbedCaps] = useState<Record<number, Record<string, unknown>>>({});
+  const [notesDraft, setNotesDraft] = useState<Record<number, string>>({});
+  const [savingNoteId, setSavingNoteId] = useState<number | null>(null);
   const [models, setModels] = useState<string[] | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [modelSearchQuery, setModelSearchQuery] = useState('');
@@ -373,38 +376,81 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const saveWritingNotes = async (endpointId: number, rawValue: string) => {
+    const trimmed = rawValue.trim().slice(0, 300);
+    setSavingNoteId(endpointId);
+    try {
+      const updated = await updateEndpointWritingNotes(endpointId, trimmed);
+      const nextCaps = (updated.capabilities || {}) as Record<string, unknown>;
+      setProbedCaps((prev) => ({ ...prev, [endpointId]: nextCaps }));
+      setServices((prev) => prev.map((s) => ({
+        ...s,
+        models: s.models.map((mod) => (mod.id === endpointId ? { ...mod, capabilities: nextCaps } : mod)),
+      })));
+      toast.success(trimmed ? '已保存该模型写作避坑备忘' : '已清空该模型写作避坑备忘');
+    } catch (e) {
+      toast.error(errorMessage(e, '保存避坑备忘失败'));
+    } finally {
+      setSavingNoteId(null);
+    }
+  };
+
   const renderCapBadges = (endpointId?: number) => {
     if (!endpointId) return null;
     const savedModel = currentService?.models.find((mod) => mod.id === endpointId);
     const caps = probedCaps[endpointId] || (savedModel?.capabilities as Record<string, unknown> | null);
-    if (!caps) return null;
+    const currentNote = notesDraft[endpointId] ?? String(caps?.writing_notes ?? '');
     const pills: { label: string; tone: 'ok' | 'warn' | 'muted' }[] = [];
-    if (caps.probe_status === 'ok') pills.push({ label: '探测正常', tone: 'ok' });
-    else if (caps.probe_status === 'degraded') pills.push({ label: '部分探测', tone: 'warn' });
-    else if (caps.probe_status === 'failed') pills.push({ label: '探测失败', tone: 'warn' });
-    if (typeof caps.baseline_latency_ms === 'number' && caps.baseline_latency_ms > 0) {
+    if (caps?.probe_status === 'ok') pills.push({ label: '探测正常', tone: 'ok' });
+    else if (caps?.probe_status === 'degraded') pills.push({ label: '部分探测', tone: 'warn' });
+    else if (caps?.probe_status === 'failed') pills.push({ label: '探测失败', tone: 'warn' });
+    if (typeof caps?.baseline_latency_ms === 'number' && caps.baseline_latency_ms > 0) {
       pills.push({ label: `${(caps.baseline_latency_ms / 1000).toFixed(1)}s`, tone: 'muted' });
     }
-    if (caps.reasoning_effort_supported === true) pills.push({ label: 'low思考', tone: 'ok' });
-    if (caps.reasoning_budget_supported === true) pills.push({ label: '预算思考', tone: 'muted' });
-    if (caps.disable_thinking === true) pills.push({ label: '可关思考', tone: 'muted' });
-    if (!pills.length) return null;
+    if (caps?.reasoning_effort_supported === true) pills.push({ label: 'low思考', tone: 'ok' });
+    if (caps?.reasoning_budget_supported === true) pills.push({ label: '预算思考', tone: 'muted' });
+    if (caps?.disable_thinking === true) pills.push({ label: '可关思考', tone: 'muted' });
     return (
-      <div className="mt-1 flex flex-wrap gap-1" aria-label="模型推理能力">
-        {pills.map((p) => (
-          <span
-            key={p.label}
-            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium border ${
-              p.tone === 'ok'
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
-                : p.tone === 'warn'
-                  ? 'bg-amber-50 text-amber-700 border-amber-200/70'
-                  : 'bg-stone-100 text-[#6b6557] border-stone-200/70'
-            }`}
-          >
-            {p.label}
-          </span>
-        ))}
+      <div className="mt-1 space-y-1">
+        {pills.length > 0 && (
+          <div className="flex flex-wrap gap-1" aria-label="模型推理能力">
+            {pills.map((p) => (
+              <span
+                key={p.label}
+                className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium border ${
+                  p.tone === 'ok'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
+                    : p.tone === 'warn'
+                      ? 'bg-amber-50 text-amber-700 border-amber-200/70'
+                      : 'bg-stone-100 text-[#6b6557] border-stone-200/70'
+                }`}
+              >
+                {p.label}
+              </span>
+            ))}
+          </div>
+        )}
+        <input
+          type="text"
+          maxLength={300}
+          aria-label="模型写作避坑备忘"
+          value={currentNote}
+          disabled={savingNoteId === endpointId}
+          onChange={(e) => setNotesDraft((prev) => ({ ...prev, [endpointId]: e.target.value }))}
+          onBlur={() => {
+            const persisted = String(caps?.writing_notes ?? '');
+            if (currentNote.trim() !== persisted.trim()) {
+              void saveWritingNotes(endpointId, currentNote);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.currentTarget.blur();
+            }
+          }}
+          placeholder="避坑备忘（如：易超字数、爱用硬币比喻）"
+          className="w-full min-w-[150px] rounded border border-stone-200 bg-stone-50/70 px-1.5 py-0.5 text-[10.5px] text-[#3d3930] outline-none focus:border-[#725039]"
+        />
       </div>
     );
   };

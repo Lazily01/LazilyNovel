@@ -46,6 +46,10 @@ export interface EvidenceReviewResponse {
   hygiene: HygieneWarning[];
   rule_version?: string;
   prose_sha256?: string;
+  reviewer_model?: string;
+  reviewer_name?: string;
+  writer_model?: string;
+  same_as_writer?: boolean | null;
 }
 
 export interface EvidenceRefineResponse {
@@ -215,10 +219,14 @@ export function reviewChapterEvidence(
   storyId: number,
   chapterNumber: number,
   content?: string,
+  reviewerEndpointId?: number | null,
 ): Promise<EvidenceReviewResponse> {
+  const body: Record<string, unknown> = {};
+  if (content !== undefined) body.content = content;
+  if (reviewerEndpointId != null) body.reviewer_endpoint_id = reviewerEndpointId;
   return request(`/api/stories/${storyId}/chapters/${chapterNumber}/evidence-review`, {
     method: 'POST',
-    body: content !== undefined ? { content } : {},
+    body,
     timeoutMs: 150_000,
   });
 }

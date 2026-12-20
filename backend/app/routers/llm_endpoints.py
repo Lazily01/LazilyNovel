@@ -288,6 +288,33 @@ async def list_models(
     return await _list_models(body.base_url, key, body.protocol)
 
 
+class WritingNotesIn(BaseModel):
+    writing_notes: str = Field(default="", max_length=300)
+
+
+@router.put("/{endpoint_id}/writing-notes", response_model=LLMEndpointOut)
+def update_writing_notes_(
+    endpoint_id: int,
+    body: WritingNotesIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """更新该文本端点的「模型专属避坑备忘」（写入 capabilities.writing_notes，零迁移）。"""
+    e = llm_endpoint_service.get_owned(db, user.id, endpoint_id)
+    if e.kind != LLMEndpointKind.text:
+        raise BadRequest("目前只支持为文本端点配置写作备忘")
+    caps = dict(getattr(e, "capabilities", None) or {})
+    notes = " ".join((body.writing_notes or "").split())[:300]
+    if notes:
+        caps["writing_notes"] = notes
+    else:
+        caps.pop("writing_notes", None)
+    e.capabilities = caps
+    db.commit()
+    db.refresh(e)
+    return LLMEndpointOut.from_orm_safe(e)
+
+
 @router.post("/{endpoint_id}/probe")
 async def probe_(
     endpoint_id: int,

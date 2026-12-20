@@ -7,7 +7,9 @@ from fastapi import Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.deps import get_db, get_owned_story, get_text_config
+from app.deps import get_current_user, get_db, get_owned_story, get_text_config_for_task
+from app.models.task_model import TASK_BEATS, TASK_CHECK, TASK_REVISE, TASK_WRITE
+from shared.models.user import User
 from app.routers._sse import sse_event, sse_response
 from app.routers.stories._router import logger, router  # noqa: F401
 from app.services.chapter_v2_pipeline import (
@@ -90,6 +92,7 @@ class V2DraftIn(BaseModel):
 
 class EvidenceReviewIn(BaseModel):
     content: str | None = None
+    reviewer_endpoint_id: int | None = None
 
 
 class EvidenceRefineIn(BaseModel):
@@ -135,9 +138,10 @@ async def generate_short_outline_endpoint(
     body: ShortOutlineIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg=Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    """生成 3~6 条可编辑写前短细纲并持久化（不改动蓝图或章节正文）。"""
+    """生成 3~6 条可编辑写前短细纲并持久化（优先走「节拍规划」任务模型路由）。"""
+    cfg = get_text_config_for_task(user, db, task=TASK_BEATS)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     items = await generate_short_outline(ctx, cfg, guidance=body.guidance)
     save_short_outline_state(
@@ -165,9 +169,10 @@ async def generate_branches_endpoint(
     body: BranchesIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg=Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    """写前推演 3 条差异明显的本章走向方案（选中后可转为短细纲）。"""
+    """写前推演 3 条差异明显的本章走向方案（优先走「节拍规划」任务模型路由）。"""
+    cfg = get_text_config_for_task(user, db, task=TASK_BEATS)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     return await generate_story_branches(
         ctx,
@@ -183,9 +188,10 @@ async def stream_v2_draft_endpoint(
     body: V2DraftIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg=Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    """精简规则单次流式直出整章正文（SSE：meta / delta / done / error）。"""
+    """精简规则单次流式直出整章正文（优先走「正文写作」任务模型路由，携带该模型专属避坑备忘）。"""
+    cfg = get_text_config_for_task(user, db, task=TASK_WRITE)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     target_words = body.target_words or ctx["target_words"]
 
@@ -194,6 +200,7 @@ async def stream_v2_draft_endpoint(
             "chapter": chapter_number,
             "title": ctx["title"],
             "target_words": target_words,
+            "writer_model": cfg.model,
         })
         chunks: list[str] = []
         async for delta in stream_chapter_single_pass(
@@ -226,12 +233,27 @@ async def evidence_review_endpoint(
     body: EvidenceReviewIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg=Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    """运行举证式客观一致性审稿，并持久化快照与作者版本化豁免标记。"""
+    """运行举证式客观一致性审稿（支持指定异源模型或跟随「检测验收」任务路由）。"""
+    writer_cfg = get_text_config_for_task(user, db, task=TASK_WRITE)
+    reviewer_cfg = get_text_config_for_task(
+        user,
+        db,
+        task=TASK_CHECK,
+        endpoint_id=body.reviewer_endpoint_id,
+    )
+    same_as_writer = (
+        (reviewer_cfg.base_url or "").rstrip("/") == (writer_cfg.base_url or "").rstrip("/")
+        and (reviewer_cfg.model or "") == (writer_cfg.model or "")
+    )
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     chapter_text = body.content if body.content is not None else ctx["existing_body"]
-    result = await review_chapter_evidence(ctx, chapter_text, cfg)
+    result = await review_chapter_evidence(ctx, chapter_text, reviewer_cfg)
+    result["reviewer_model"] = reviewer_cfg.model
+    result["reviewer_name"] = reviewer_cfg.display_name or reviewer_cfg.model
+    result["writer_model"] = writer_cfg.model
+    result["same_as_writer"] = same_as_writer
     saved = save_evidence_review_state(
         db,
         story.id,
@@ -249,9 +271,10 @@ async def evidence_refine_endpoint(
     body: EvidenceRefineIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg=Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    """针对单条举证问题生成最小单段/邻段 before/after diff（不自动落库）。"""
+    """针对单条举证问题生成最小单段/邻段 before/after diff（优先走「修订打磨」任务模型路由）。"""
+    cfg = get_text_config_for_task(user, db, task=TASK_REVISE)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     return await refine_paragraph_for_finding(
         ctx,
@@ -269,9 +292,10 @@ async def adjust_length_endpoint(
     body: LengthAdjustIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg=Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    """针对偏短/偏长卫生提示生成非破坏性局部增补/精简 diff（不自动覆盖正文）。"""
+    """针对偏短/偏长卫生提示生成非破坏性局部增补/精简 diff（优先走「修订打磨」任务模型路由）。"""
+    cfg = get_text_config_for_task(user, db, task=TASK_REVISE)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     return await adjust_chapter_length(
         ctx,
@@ -340,11 +364,12 @@ async def prose_polish_diff_endpoint(
     body: ProsePolishDiffIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg=Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
-    """针对单条表达去重提醒生成快速单段 Diff（关思考，绝不自动覆盖正文）。"""
+    """针对单条表达去重提醒生成快速单段 Diff（优先走「修订打磨」任务模型路由）。"""
     from app.services.chapter_v2_pipeline import load_v2_chapter_context
 
+    cfg = get_text_config_for_task(user, db, task=TASK_REVISE)
     ctx = load_v2_chapter_context(db, story.id, chapter_number)
     return await polish_paragraph_for_slop(
         ctx,

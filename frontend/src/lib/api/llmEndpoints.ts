@@ -177,3 +177,11 @@ export function setThinkingMode(budget: number): Promise<ThinkingMode> {
 export function probeLLMEndpoint(id: number): Promise<LLMProbeResult> {
   return request<LLMProbeResult>(`/api/users/me/llm-endpoints/${id}/probe`, { method: 'POST' });
 }
+
+/** 更新该文本端点的专属避坑经验卡（写入 capabilities.writing_notes，换模型自动切换）。 */
+export function updateEndpointWritingNotes(id: number, writingNotes: string): Promise<LLMEndpoint> {
+  return request<LLMEndpoint>(`/api/users/me/llm-endpoints/${id}/writing-notes`, {
+    method: 'PUT',
+    body: { writing_notes: writingNotes },
+  });
+}
