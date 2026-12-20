@@ -1,4 +1,4 @@
-/** v2 写章流程 API：写前短细纲 / 单次流式直出 / 举证式审稿 / 单段 Diff 候选。 */
+/** v2 写章流程 API：短细纲 / 走向推演 / 单次流式直出 / 举证式审稿 / 版本化豁免 / 邻段与字数 Diff。 */
 import { request, streamSse } from './client';
 
 export type ShortOutlineTag =
@@ -31,6 +31,11 @@ export interface EvidenceFinding {
   verified: boolean;
   start: number;
   end: number;
+  exemption_key?: string;
+  exempted?: boolean;
+  exempted_stale?: boolean;
+  exempted_prev_version?: string;
+  exemption_reason?: string;
 }
 
 export interface EvidenceReviewResponse {
@@ -39,10 +44,15 @@ export interface EvidenceReviewResponse {
   findings: EvidenceFinding[];
   dropped_unverified: number;
   hygiene: HygieneWarning[];
+  rule_version?: string;
+  prose_sha256?: string;
 }
 
 export interface EvidenceRefineResponse {
   paragraph_index: number;
+  span_paragraphs?: number;
+  include_prev?: boolean;
+  include_next?: boolean;
   start_offset: number;
   end_offset: number;
   quote: string;
@@ -56,6 +66,50 @@ export interface ShortOutlineResponse {
   items: ShortOutlineItem[];
   has_card: boolean;
   upcoming_preview: string;
+  prev_chapter_sha256?: string;
+}
+
+export interface BranchCard {
+  id: string;
+  label: string;
+  summary: string;
+  twist: string;
+  ending_hook: string;
+  risk: string;
+  bullets: ShortOutlineItem[];
+}
+
+export interface BranchesResponse {
+  chapter: number;
+  prev_chapter_sha256: string;
+  branches: BranchCard[];
+}
+
+export interface LengthAdjustResponse {
+  direction: 'expand' | 'trim';
+  current_words: number;
+  target_words: number;
+  before: string;
+  after: string;
+  note: string;
+}
+
+export interface ExemptionEntry {
+  key: string;
+  category: string;
+  title: string;
+  quote: string;
+  reason?: string;
+  rule_version?: string;
+}
+
+export interface V2StateResponse {
+  chapter: number;
+  short_outline: ShortOutlineItem[];
+  guidance: string;
+  upcoming_preview: string;
+  review: EvidenceReviewResponse | null;
+  exemptions: ExemptionEntry[];
 }
 
 export const SHORT_OUTLINE_TAGS: ShortOutlineTag[] = [
@@ -67,6 +121,24 @@ export const SHORT_OUTLINE_TAGS: ShortOutlineTag[] = [
   '避让提示',
 ];
 
+export function getV2ChapterState(
+  storyId: number,
+  chapterNumber: number,
+): Promise<V2StateResponse> {
+  return request<V2StateResponse>(`/api/stories/${storyId}/chapters/${chapterNumber}/v2-state`);
+}
+
+export function saveShortOutline(
+  storyId: number,
+  chapterNumber: number,
+  payload: { items: ShortOutlineItem[]; guidance?: string; upcoming_preview?: string },
+): Promise<{ ok: boolean; chapter: number; items: ShortOutlineItem[]; guidance: string; upcoming_preview: string }> {
+  return request(`/api/stories/${storyId}/chapters/${chapterNumber}/short-outline`, {
+    method: 'PUT',
+    body: payload,
+  });
+}
+
 export function generateShortOutline(
   storyId: number,
   chapterNumber: number,
@@ -75,6 +147,21 @@ export function generateShortOutline(
   return request(`/api/stories/${storyId}/chapters/${chapterNumber}/short-outline`, {
     method: 'POST',
     body: { guidance },
+    timeoutMs: 120_000,
+  });
+}
+
+export function generateStoryBranches(
+  storyId: number,
+  chapterNumber: number,
+  payload: { guidance?: string; avoid_labels?: string[] } = {},
+): Promise<BranchesResponse> {
+  return request<BranchesResponse>(`/api/stories/${storyId}/chapters/${chapterNumber}/branches`, {
+    method: 'POST',
+    body: {
+      guidance: payload.guidance ?? '',
+      avoid_labels: payload.avoid_labels ?? [],
+    },
     timeoutMs: 120_000,
   });
 }
@@ -145,5 +232,38 @@ export function refineParagraphForFinding(
     method: 'POST',
     body: payload,
     timeoutMs: 120_000,
+  });
+}
+
+export function adjustChapterLength(
+  storyId: number,
+  chapterNumber: number,
+  payload: { content: string; target_words?: number; direction?: 'expand' | 'trim' },
+): Promise<LengthAdjustResponse> {
+  return request<LengthAdjustResponse>(`/api/stories/${storyId}/chapters/${chapterNumber}/adjust-length`, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 120_000,
+  });
+}
+
+export function addChapterExemption(
+  storyId: number,
+  chapterNumber: number,
+  payload: { category: string; quote: string; title: string; reason?: string },
+): Promise<{ ok: boolean; key: string; items: ExemptionEntry[] }> {
+  return request(`/api/stories/${storyId}/chapters/${chapterNumber}/exemptions`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function removeChapterExemption(
+  storyId: number,
+  chapterNumber: number,
+  exemptionKey: string,
+): Promise<{ ok: boolean; items: ExemptionEntry[] }> {
+  return request(`/api/stories/${storyId}/chapters/${chapterNumber}/exemptions/${encodeURIComponent(exemptionKey)}`, {
+    method: 'DELETE',
   });
 }

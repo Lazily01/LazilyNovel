@@ -11,19 +11,53 @@ from app.deps import get_db, get_owned_story, get_text_config
 from app.routers._sse import sse_event, sse_response
 from app.routers.stories._router import logger, router  # noqa: F401
 from app.services.chapter_v2_pipeline import (
+    adjust_chapter_length,
     clean_v2_draft_output,
     generate_short_outline,
+    generate_story_branches,
     hygiene_warnings_for_v2,
-    load_v2_chapter_context,
+    load_v2_chapter_context_async,
     refine_paragraph_for_finding,
     review_chapter_evidence,
     stream_chapter_single_pass,
+)
+from app.services.chapter_v2_state import (
+    add_chapter_exemption,
+    compute_prose_sha256,
+    get_v2_chapter_state,
+    remove_chapter_exemption,
+    save_evidence_review_state,
+    save_short_outline_state,
 )
 from shared.models.story import Story
 
 
 class ShortOutlineIn(BaseModel):
     guidance: str = ""
+
+
+class ShortOutlineSaveIn(BaseModel):
+    items: list[dict] = Field(default_factory=list)
+    guidance: str | None = None
+    upcoming_preview: str | None = None
+
+
+class BranchesIn(BaseModel):
+    guidance: str = ""
+    avoid_labels: list[str] = Field(default_factory=list)
+
+
+class LengthAdjustIn(BaseModel):
+    content: str
+    target_words: int | None = Field(default=None, ge=500, le=20_000)
+    direction: str | None = None
+
+
+class ExemptionIn(BaseModel):
+    category: str = "logic"
+    quote: str = ""
+    title: str = ""
+    reason: str = ""
 
 
 class V2DraftIn(BaseModel):
@@ -43,6 +77,36 @@ class EvidenceRefineIn(BaseModel):
     suggestion: str = ""
 
 
+@router.get("/{story_id}/chapters/{chapter_number}/v2-state")
+def get_v2_state_endpoint(
+    chapter_number: int,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """读取章节已持久化的短细纲、最近举证审稿快照与版本化作者豁免。"""
+    return get_v2_chapter_state(db, story.id, chapter_number)
+
+
+@router.put("/{story_id}/chapters/{chapter_number}/short-outline")
+def save_short_outline_endpoint(
+    chapter_number: int,
+    body: ShortOutlineSaveIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """持久化作者编辑后的写前短细纲（复用 analysis_results，零迁移）。"""
+    saved = save_short_outline_state(
+        db,
+        story.id,
+        chapter_number,
+        body.items,
+        guidance=body.guidance,
+        upcoming_preview=body.upcoming_preview,
+    )
+    db.commit()
+    return {"ok": True, "chapter": chapter_number, **saved}
+
+
 @router.post("/{story_id}/chapters/{chapter_number}/short-outline")
 async def generate_short_outline_endpoint(
     chapter_number: int,
@@ -51,16 +115,44 @@ async def generate_short_outline_endpoint(
     db: Session = Depends(get_db),
     cfg=Depends(get_text_config),
 ):
-    """生成 3~6 条可编辑写前短细纲（不改动蓝图或章节正文）。"""
-    ctx = load_v2_chapter_context(db, story.id, chapter_number)
+    """生成 3~6 条可编辑写前短细纲并持久化（不改动蓝图或章节正文）。"""
+    ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     items = await generate_short_outline(ctx, cfg, guidance=body.guidance)
+    save_short_outline_state(
+        db,
+        story.id,
+        chapter_number,
+        items,
+        guidance=body.guidance,
+        upcoming_preview=ctx["upcoming_preview"],
+    )
+    db.commit()
     return {
         "chapter": chapter_number,
         "title": ctx["title"],
         "items": items,
         "has_card": bool(ctx["card_text"]),
         "upcoming_preview": ctx["upcoming_preview"],
+        "prev_chapter_sha256": ctx.get("prev_chapter_sha256", ""),
     }
+
+
+@router.post("/{story_id}/chapters/{chapter_number}/branches")
+async def generate_branches_endpoint(
+    chapter_number: int,
+    body: BranchesIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """写前推演 3 条差异明显的本章走向方案（选中后可转为短细纲）。"""
+    ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
+    return await generate_story_branches(
+        ctx,
+        cfg,
+        guidance=body.guidance,
+        avoid_labels=body.avoid_labels,
+    )
 
 
 @router.post("/{story_id}/chapters/{chapter_number}/v2-draft")
@@ -72,7 +164,7 @@ async def stream_v2_draft_endpoint(
     cfg=Depends(get_text_config),
 ):
     """精简规则单次流式直出整章正文（SSE：meta / delta / done / error）。"""
-    ctx = load_v2_chapter_context(db, story.id, chapter_number)
+    ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     target_words = body.target_words or ctx["target_words"]
 
     async def gen() -> AsyncGenerator[dict, None]:
@@ -114,10 +206,19 @@ async def evidence_review_endpoint(
     db: Session = Depends(get_db),
     cfg=Depends(get_text_config),
 ):
-    """运行举证式客观一致性审稿（优先审传入的当前编辑器正文）。"""
-    ctx = load_v2_chapter_context(db, story.id, chapter_number)
+    """运行举证式客观一致性审稿，并持久化快照与作者版本化豁免标记。"""
+    ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     chapter_text = body.content if body.content is not None else ctx["existing_body"]
-    return await review_chapter_evidence(ctx, chapter_text, cfg)
+    result = await review_chapter_evidence(ctx, chapter_text, cfg)
+    saved = save_evidence_review_state(
+        db,
+        story.id,
+        chapter_number,
+        result,
+        prose_sha256=compute_prose_sha256(chapter_text),
+    )
+    db.commit()
+    return saved
 
 
 @router.post("/{story_id}/chapters/{chapter_number}/evidence-refine")
@@ -128,8 +229,8 @@ async def evidence_refine_endpoint(
     db: Session = Depends(get_db),
     cfg=Depends(get_text_config),
 ):
-    """针对单条举证问题生成最小单段 before/after diff（不自动落库）。"""
-    ctx = load_v2_chapter_context(db, story.id, chapter_number)
+    """针对单条举证问题生成最小单段/邻段 before/after diff（不自动落库）。"""
+    ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     return await refine_paragraph_for_finding(
         ctx,
         body.content,
@@ -138,6 +239,59 @@ async def evidence_refine_endpoint(
         suggestion=body.suggestion,
         cfg=cfg,
     )
+
+
+@router.post("/{story_id}/chapters/{chapter_number}/adjust-length")
+async def adjust_length_endpoint(
+    chapter_number: int,
+    body: LengthAdjustIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+    cfg=Depends(get_text_config),
+):
+    """针对偏短/偏长卫生提示生成非破坏性局部增补/精简 diff（不自动覆盖正文）。"""
+    ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
+    return await adjust_chapter_length(
+        ctx,
+        body.content,
+        cfg,
+        target_words=body.target_words,
+        direction=body.direction,
+    )
+
+
+@router.post("/{story_id}/chapters/{chapter_number}/exemptions")
+def add_exemption_endpoint(
+    chapter_number: int,
+    body: ExemptionIn,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """登记作者豁免（按类别+引用+标题指纹与当前规则版本持久化）。"""
+    res = add_chapter_exemption(
+        db,
+        story.id,
+        chapter_number,
+        category=body.category,
+        quote=body.quote,
+        title=body.title,
+        reason=body.reason,
+    )
+    db.commit()
+    return {"ok": True, **res}
+
+
+@router.delete("/{story_id}/chapters/{chapter_number}/exemptions/{exemption_key}")
+def remove_exemption_endpoint(
+    chapter_number: int,
+    exemption_key: str,
+    story: Story = Depends(get_owned_story),
+    db: Session = Depends(get_db),
+):
+    """撤销某条作者审稿豁免。"""
+    items = remove_chapter_exemption(db, story.id, chapter_number, exemption_key)
+    db.commit()
+    return {"ok": True, "items": items}
 
 
 class SkillValidateIn(BaseModel):

@@ -1108,11 +1108,13 @@ export default function WritePage({
               onAI={aiCard.handleAI}
               onStartFirstChapter={() => {
                 setAiAssistantOpen(true);
-                setAutoSendChat(`请写第1${unit}正文`);
+                if (unit === '章') useAssistantStore.getState().requestShortOutline(1);
+                else setAutoSendChat(`请写第1${unit}正文`);
               }}
               onStartChapter={(chNum) => {
                 setAiAssistantOpen(true);
-                setAutoSendChat(`请写第${chNum}${unit}正文`);
+                if (unit === '章') useAssistantStore.getState().requestShortOutline(chNum);
+                else setAutoSendChat(`请写第${chNum}${unit}正文`);
               }}
               onBatchWriteFirstThree={() => {
                 setAiAssistantOpen(true);

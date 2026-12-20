@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Gauge,
   KeyRound,
   Loader2,
   PanelLeftClose,
@@ -27,6 +28,7 @@ import { errorMessage } from '../lib/errors';
 import {
   fetchMe,
   listModels,
+  probeLLMEndpoint,
   testLLMEndpointInline,
   runDiagnostics,
   getThinkingMode,
@@ -82,6 +84,8 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [results, setResults] = useState<Record<number, string>>({});
+  const [probingId, setProbingId] = useState<number | null>(null);
+  const [probedCaps, setProbedCaps] = useState<Record<number, Record<string, unknown>>>({});
   const [models, setModels] = useState<string[] | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [modelSearchQuery, setModelSearchQuery] = useState('');
@@ -340,6 +344,69 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const probe = async (endpointId: number, index: number) => {
+    const ticket = epoch.current;
+    setProbingId(endpointId);
+    setResults((r) => ({ ...r, [index]: '探测中…' }));
+    try {
+      const res = await probeLLMEndpoint(endpointId);
+      if (ticket !== epoch.current) return;
+      const caps = (res.capabilities || {}) as Record<string, unknown>;
+      setProbedCaps((prev) => ({ ...prev, [endpointId]: caps }));
+      setServices((prev) => prev.map((s) => ({
+        ...s,
+        models: s.models.map((mod) => (
+          mod.id === endpointId ? { ...mod, capabilities: { ...(mod.capabilities || {}), ...caps } } : mod
+        )),
+      })));
+      const statusText = caps.probe_status === 'ok' ? '探测正常' : caps.probe_status === 'degraded' ? '部分探测' : '探测完成';
+      setResults((r) => ({ ...r, [index]: res.ok ? `成功：${statusText}` : '失败：探测未完成' }));
+      toast.success(res.ok ? `能力探测完成：${res.model}` : `探测未完成：${res.model}`);
+    } catch (e) {
+      if (ticket === epoch.current) {
+        setResults((r) => ({ ...r, [index]: errorMessage(e, '探测失败') }));
+      }
+    } finally {
+      if (ticket === epoch.current) setProbingId(null);
+    }
+  };
+
+  const renderCapBadges = (endpointId?: number) => {
+    if (!endpointId) return null;
+    const savedModel = currentService?.models.find((mod) => mod.id === endpointId);
+    const caps = probedCaps[endpointId] || (savedModel?.capabilities as Record<string, unknown> | null);
+    if (!caps) return null;
+    const pills: { label: string; tone: 'ok' | 'warn' | 'muted' }[] = [];
+    if (caps.probe_status === 'ok') pills.push({ label: '探测正常', tone: 'ok' });
+    else if (caps.probe_status === 'degraded') pills.push({ label: '部分探测', tone: 'warn' });
+    else if (caps.probe_status === 'failed') pills.push({ label: '探测失败', tone: 'warn' });
+    if (typeof caps.baseline_latency_ms === 'number' && caps.baseline_latency_ms > 0) {
+      pills.push({ label: `${(caps.baseline_latency_ms / 1000).toFixed(1)}s`, tone: 'muted' });
+    }
+    if (caps.reasoning_effort_supported === true) pills.push({ label: 'low思考', tone: 'ok' });
+    if (caps.reasoning_budget_supported === true) pills.push({ label: '预算思考', tone: 'muted' });
+    if (caps.disable_thinking === true) pills.push({ label: '可关思考', tone: 'muted' });
+    if (!pills.length) return null;
+    return (
+      <div className="mt-1 flex flex-wrap gap-1" aria-label="模型推理能力">
+        {pills.map((p) => (
+          <span
+            key={p.label}
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium border ${
+              p.tone === 'ok'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
+                : p.tone === 'warn'
+                  ? 'bg-amber-50 text-amber-700 border-amber-200/70'
+                  : 'bg-stone-100 text-[#6b6557] border-stone-200/70'
+            }`}
+          >
+            {p.label}
+          </span>
+        ))}
+      </div>
+    );
   };
 
   const fetchModels = async () => {
@@ -784,7 +851,8 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                               />
                             </td>
                             <td className="svc-result" role="status">
-                              {renderResult(results[i])}
+                              <div>{renderResult(results[i])}</div>
+                              {draft.kind === 'text' && renderCapBadges(m.id)}
                             </td>
                             <td className="text-right">
                               <div className="flex items-center justify-end gap-1.5">
@@ -797,6 +865,21 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                                   <Zap size={11} className="text-stone-500" />
                                   <span>{draft.kind === 'image' ? '测试生图' : '测试'}</span>
                                 </button>
+                                {draft.kind === 'text' && m.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void probe(m.id!, i)}
+                                    disabled={busy || probingId === m.id}
+                                    title="探测思考/推理能力与基线延迟"
+                                  >
+                                    {probingId === m.id ? (
+                                      <Loader2 size={11} className="animate-spin text-stone-500" />
+                                    ) : (
+                                      <Gauge size={11} className="text-stone-500" />
+                                    )}
+                                    <span>探测</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="svc-remove"

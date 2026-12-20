@@ -1,15 +1,23 @@
 /**
- * v2 写章流程面板：写前短细纲（≤6 条可编辑 + 先确认/一键直出）与举证审稿（原文定位 + 单段 Diff）。
+ * v2 写章流程面板：写前短细纲（DB 持久化 + ≤6 条可编辑 + 多分支推演 + 技能弹窗）
+ * 与举证审稿（版本化豁免 + 正文过期提示 + 原文定位 + 邻段/字数 Diff）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   FileSearch,
+  GitBranch,
   ListOrdered,
   Loader2,
   Plus,
+  RefreshCw,
+  ShieldOff,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -18,20 +26,29 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  addChapterExemption,
+  adjustChapterLength,
   generateShortOutline,
+  generateStoryBranches,
+  getV2ChapterState,
   refineParagraphForFinding,
+  removeChapterExemption,
   reviewChapterEvidence,
+  saveShortOutline,
   SHORT_OUTLINE_TAGS,
   streamV2Draft,
+  type BranchCard,
   type EvidenceFinding,
   type EvidenceRefineResponse,
   type EvidenceReviewResponse,
   type HygieneWarning,
+  type LengthAdjustResponse,
   type ShortOutlineItem,
   type ShortOutlineTag,
 } from '../../lib/api/chapterV2';
 import { errorMessage } from '../../lib/errors';
 import { useAssistantStore } from './assistantStore';
+import StageSkillsModal from './StageSkillsModal';
 import './chapter-v2.css';
 
 const CAT_LABEL: Record<string, string> = {
@@ -69,6 +86,20 @@ function saveOutlineLocal(storyId: number, chapterNumber: number, items: ShortOu
     localStorage.setItem(outlineStorageKey(storyId, chapterNumber), JSON.stringify(items.slice(0, 6)));
   } catch {
     /* ignore storage quota */
+  }
+}
+
+async function computeShortSha256(raw: string): Promise<string> {
+  const normalized = (raw || '').trim().replace(/\r\n/g, '\n');
+  if (!normalized || typeof crypto === 'undefined' || !crypto.subtle) return '';
+  try {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized));
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .slice(0, 16);
+  } catch {
+    return '';
   }
 }
 
@@ -113,43 +144,125 @@ export default function ChapterV2Panel({
   const [planning, setPlanning] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [hygiene, setHygiene] = useState<HygieneWarning[]>([]);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [branches, setBranches] = useState<BranchCard[]>([]);
+  const [branching, setBranching] = useState(false);
+  const [lengthDiff, setLengthDiff] = useState<{ data?: LengthAdjustResponse; loading?: boolean; adopted?: boolean }>({});
   const abortRef = useRef<AbortController | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
   const lastTriggerRef = useRef(0);
+  const loadedStateRef = useRef(false);
 
   // 举证审稿状态
   const [reviewing, setReviewing] = useState(false);
   const [review, setReview] = useState<EvidenceReviewResponse | null>(null);
-  const [ignoredIds, setIgnoredIds] = useState<Record<string, boolean>>({});
+  const [reviewStale, setReviewStale] = useState(false);
+  const [showExempted, setShowExempted] = useState(false);
   const [diffMap, setDiffMap] = useState<Record<string, DiffState>>({});
 
-  // 切书或切章时加载该章本地草稿细纲，并清空旧章审稿结果
+  // 切书或切章时优先读取 DB 持久化状态（离线或接口未返回时回退 localStorage）
   useEffect(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     if (chapterNumber == null) {
       setItems([]);
       setReview(null);
+      setReviewStale(false);
       setHygiene([]);
       setUpcomingPreview('');
+      setBranches([]);
+      setLengthDiff({});
+      loadedStateRef.current = false;
       return;
     }
+    let cancelled = false;
+    loadedStateRef.current = false;
     setItems(loadSavedOutline(storyId, chapterNumber));
     setUpcomingPreview('');
     setHygiene([]);
     setReview(null);
-    setIgnoredIds({});
+    setReviewStale(false);
+    setShowExempted(false);
     setDiffMap({});
+    setBranches([]);
+    setLengthDiff({});
+
+    void getV2ChapterState(storyId, chapterNumber)
+      .then((state) => {
+        if (cancelled) return;
+        loadedStateRef.current = true;
+        if (Array.isArray(state.short_outline) && state.short_outline.length > 0) {
+          setItems(state.short_outline.slice(0, 6));
+          saveOutlineLocal(storyId, chapterNumber, state.short_outline.slice(0, 6));
+        }
+        if (state.guidance) setGuidance(state.guidance);
+        if (state.upcoming_preview) setUpcomingPreview(state.upcoming_preview);
+        if (state.review) {
+          setReview(state.review);
+          if (Array.isArray(state.review.hygiene)) setHygiene(state.review.hygiene);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) loadedStateRef.current = true;
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [storyId, chapterNumber]);
+
+  // 正文变化后标记审稿快照是否过期（通过 prose_sha256）
+  useEffect(() => {
+    if (!review?.prose_sha256 || !getChapterContent) {
+      setReviewStale(false);
+      return;
+    }
+    let cancelled = false;
+    const live = getChapterContent();
+    void computeShortSha256(live).then((hash) => {
+      if (!cancelled && hash) setReviewStale(hash !== review.prose_sha256);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [review, getChapterContent, mode]);
+
+  const scheduleSaveOutline = useCallback((nextItems: ShortOutlineItem[], nextGuidance?: string, nextPreview?: string) => {
+    if (chapterNumber == null) return;
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void saveShortOutline(storyId, chapterNumber, {
+        items: nextItems,
+        guidance: nextGuidance,
+        upcoming_preview: nextPreview,
+      }).catch(() => {
+        /* localStorage 已兜底，静默降级不打断编辑 */
+      });
+    }, 450);
+  }, [storyId, chapterNumber]);
+
+  useEffect(() => () => {
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+  }, []);
 
   const persistItems = useCallback((next: ShortOutlineItem[]) => {
     setItems(next);
-    if (chapterNumber != null) saveOutlineLocal(storyId, chapterNumber, next);
-  }, [storyId, chapterNumber]);
+    if (chapterNumber != null) {
+      saveOutlineLocal(storyId, chapterNumber, next);
+      scheduleSaveOutline(next, guidance, upcomingPreview || undefined);
+    }
+  }, [storyId, chapterNumber, guidance, upcomingPreview, scheduleSaveOutline]);
 
   const handleGenerateOutline = useCallback(async () => {
     if (chapterNumber == null || planning) return;
     setPlanning(true);
     try {
       const res = await generateShortOutline(storyId, chapterNumber, guidance.trim());
-      persistItems(res.items.slice(0, 6));
+      const next = res.items.slice(0, 6);
+      setItems(next);
+      saveOutlineLocal(storyId, chapterNumber, next);
       setUpcomingPreview(res.upcoming_preview || '');
       toast.success(`已生成第 ${chapterNumber} 章短细纲（${res.items.length} 条）`);
     } catch (err) {
@@ -157,16 +270,42 @@ export default function ChapterV2Panel({
     } finally {
       setPlanning(false);
     }
-  }, [chapterNumber, guidance, persistItems, planning, storyId]);
+  }, [chapterNumber, guidance, planning, storyId]);
 
-  // 蓝图弹窗「带去生成短细纲」触发
+  const handleGenerateBranches = useCallback(async () => {
+    if (chapterNumber == null || branching) return;
+    setBranching(true);
+    try {
+      const avoid = branches.map((b) => b.label).filter(Boolean);
+      const res = await generateStoryBranches(storyId, chapterNumber, {
+        guidance: guidance.trim(),
+        avoid_labels: avoid,
+      });
+      setBranches(res.branches || []);
+      toast.success(`已推演 ${res.branches?.length ?? 0} 条本章走向`);
+    } catch (err) {
+      toast.error(errorMessage(err, '推演走向失败'));
+    } finally {
+      setBranching(false);
+    }
+  }, [branches, branching, chapterNumber, guidance, storyId]);
+
+  const handleAdoptBranch = (branch: BranchCard) => {
+    const next = (branch.bullets || []).slice(0, 6);
+    if (!next.length) return;
+    persistItems(next);
+    setBranches([]);
+    toast.success(`已采用「${branch.label}」作为短细纲`);
+  };
+
+  // 蓝图弹窗或空白章 CTA「带去生成短细纲」触发
   useEffect(() => {
     if (outlineTriggerNonce <= 0 || outlineTriggerNonce === lastTriggerRef.current) return;
     lastTriggerRef.current = outlineTriggerNonce;
-    if (chapterNumber != null && loadSavedOutline(storyId, chapterNumber).length === 0) {
+    if (chapterNumber != null && items.length === 0 && loadSavedOutline(storyId, chapterNumber).length === 0) {
       void handleGenerateOutline();
     }
-  }, [outlineTriggerNonce, chapterNumber, storyId, handleGenerateOutline]);
+  }, [outlineTriggerNonce, chapterNumber, storyId, items.length, handleGenerateOutline]);
 
   const handleAddItem = () => {
     if (items.length >= 6) return;
@@ -196,6 +335,7 @@ export default function ChapterV2Panel({
     abortRef.current = controller;
     setDrafting(true);
     setHygiene([]);
+    setLengthDiff({});
     onWriteStart?.(chapterNumber);
     try {
       const result = await streamV2Draft(storyId, chapterNumber, {
@@ -233,13 +373,14 @@ export default function ChapterV2Panel({
       return;
     }
     setReviewing(true);
-    setIgnoredIds({});
     setDiffMap({});
+    setLengthDiff({});
     try {
       const res = await reviewChapterEvidence(storyId, chapterNumber, liveText);
       setReview(res);
+      setReviewStale(false);
       setHygiene(res.hygiene || []);
-      const issueCount = res.findings.filter((f) => f.severity !== 'pass').length;
+      const issueCount = res.findings.filter((f) => f.severity !== 'pass' && !f.exempted).length;
       if (issueCount === 0) toast.success('举证审稿通过：未发现客观矛盾');
       else toast.info(`举证审稿完成：检出 ${issueCount} 处待核对`);
     } catch (err) {
@@ -274,6 +415,7 @@ export default function ChapterV2Panel({
       return;
     }
     setDiffMap((prev) => ({ ...prev, [findingId]: { candidate, adopted: true } }));
+    setReviewStale(true);
     toast.success('已采纳该段修改（仅改此段，其余保持原样）');
   };
 
@@ -285,6 +427,155 @@ export default function ChapterV2Panel({
     }
     setDiffMap((prev) => ({ ...prev, [findingId]: { candidate, adopted: false } }));
     toast.info('已撤回该段修改');
+  };
+
+  const handleExemptFinding = async (finding: EvidenceFinding) => {
+    if (chapterNumber == null) return;
+    try {
+      const res = await addChapterExemption(storyId, chapterNumber, {
+        category: finding.category,
+        quote: finding.quote,
+        title: finding.title,
+      });
+      setReview((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          findings: prev.findings.map((f) => (
+            f.id === finding.id
+              ? { ...f, exemption_key: res.key, exempted: true, exempted_stale: false }
+              : f
+          )),
+        };
+      });
+      toast.success('已豁免此条提醒（后续重新审稿将自动沿用）');
+    } catch {
+      // 离线/单测兜底仅在当前视图隐藏
+      setReview((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          findings: prev.findings.map((f) => (f.id === finding.id ? { ...f, exempted: true } : f)),
+        };
+      });
+    }
+  };
+
+  const handleRestoreFinding = async (finding: EvidenceFinding) => {
+    if (chapterNumber == null) return;
+    try {
+      if (finding.exemption_key) {
+        await removeChapterExemption(storyId, chapterNumber, finding.exemption_key);
+      }
+    } catch {
+      /* ignore offline */
+    }
+    setReview((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        findings: prev.findings.map((f) => (f.id === finding.id ? { ...f, exempted: false, exempted_stale: false } : f)),
+      };
+    });
+  };
+
+  const handleAdjustLength = async (direction: 'expand' | 'trim') => {
+    if (chapterNumber == null || lengthDiff.loading) return;
+    const liveText = (getChapterContent?.() ?? '').trim();
+    if (liveText.length < 80) {
+      toast.info('当前正文过短，暂无法生成局部字数微调');
+      return;
+    }
+    setLengthDiff({ loading: true });
+    try {
+      const data = await adjustChapterLength(storyId, chapterNumber, {
+        content: liveText,
+        direction,
+      });
+      setLengthDiff({ data, loading: false, adopted: false });
+    } catch (err) {
+      setLengthDiff({ loading: false });
+      toast.error(errorMessage(err, '生成字数微调对比失败'));
+    }
+  };
+
+  const handleAdoptLengthDiff = () => {
+    const d = lengthDiff.data;
+    if (!d) return;
+    const ok = onApplyParagraphDiff?.(d.before, d.after) ?? false;
+    if (!ok) {
+      toast.error('当前正文已变动，未能定位待调整段落');
+      return;
+    }
+    setLengthDiff({ data: d, adopted: true });
+    toast.success(d.direction === 'expand' ? '已采纳局部扩写' : '已采纳局部精简');
+  };
+
+  const handleRevertLengthDiff = () => {
+    const d = lengthDiff.data;
+    if (!d) return;
+    const ok = onApplyParagraphDiff?.(d.after, d.before) ?? false;
+    if (!ok) {
+      toast.error('未能找到已替换段落，可按 Ctrl+Z 撤回');
+      return;
+    }
+    setLengthDiff({ data: d, adopted: false });
+    toast.info('已撤回字数微调');
+  };
+
+  const renderHygieneBox = () => {
+    if (hygiene.length === 0) return null;
+    const lengthHint = hygiene.find((w) => w.code === 'short_draft' || w.code === 'long_draft');
+    const dir: 'expand' | 'trim' | null = lengthHint
+      ? (lengthHint.code === 'short_draft' ? 'expand' : 'trim')
+      : null;
+    return (
+      <div className="cv2-hygiene" role="status">
+        <strong>后台卫生提醒（未自动改写正文）：</strong>
+        <ul>
+          {hygiene.map((w, idx) => <li key={`${w.code}-${idx}`}>{w.message}</li>)}
+        </ul>
+        {dir && getChapterContent && onApplyParagraphDiff && (
+          <div className="cv2-hygiene-ops">
+            <button
+              type="button"
+              className="cv2-btn sm"
+              disabled={Boolean(lengthDiff.loading)}
+              onClick={() => void handleAdjustLength(dir)}
+            >
+              {lengthDiff.loading ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
+              {dir === 'expand' ? '生成局部扩写对比' : '生成局部精简对比'}
+            </button>
+          </div>
+        )}
+        {lengthDiff.data && (
+          <div className="cv2-diff mt-2">
+            <div className="cv2-diff-old">
+              <span className="cv2-diff-label">原段落（{lengthDiff.data.current_words} → 目标约 {lengthDiff.data.target_words} 字）</span>
+              {lengthDiff.data.before}
+            </div>
+            <div className="cv2-diff-new">
+              <span className="cv2-diff-label">{lengthDiff.data.note}</span>
+              {lengthDiff.data.after}
+            </div>
+            <div className="cv2-diff-ops">
+              {lengthDiff.adopted ? (
+                <button type="button" className="cv2-btn sm" onClick={handleRevertLengthDiff}>
+                  <Undo2 size={11} /> 撤回微调
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="cv2-btn sm" onClick={() => setLengthDiff({})}>放弃</button>
+                  <button type="button" className="cv2-btn sm primary" onClick={handleAdoptLengthDiff}>
+                    <Check size={11} /> 采纳此段
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   if (chapterNumber == null) {
@@ -304,13 +595,52 @@ export default function ChapterV2Panel({
           <div className="cv2-head">
             <div>
               <div className="cv2-title">写前短细纲</div>
-              <div className="cv2-sub">第 {chapterNumber} 章 · 最多 6 条（计划 ≠ 已发生事实）</div>
+              <div className="cv2-sub">第 {chapterNumber} 章 · 最多 6 条（自动保存 · 计划 ≠ 事实）</div>
             </div>
-            <button type="button" className="cv2-btn" disabled={planning || drafting} onClick={() => void handleGenerateOutline()}>
-              {planning ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-              {items.length > 0 ? '重拟细纲' : '生成细纲'}
-            </button>
+            <div className="cv2-head-actions">
+              <button
+                type="button"
+                className="cv2-btn sm"
+                title="管理分阶段纯提示词技能"
+                aria-label="分阶段技能"
+                onClick={() => setSkillsOpen(true)}
+              >
+                <SlidersHorizontal size={11} /> 技能
+              </button>
+              <button
+                type="button"
+                className="cv2-btn sm"
+                disabled={branching || planning || drafting}
+                onClick={() => void handleGenerateBranches()}
+              >
+                {branching ? <Loader2 size={11} className="animate-spin" /> : <GitBranch size={11} />}
+                {branches.length > 0 ? '换一批' : '推演走向'}
+              </button>
+              <button type="button" className="cv2-btn sm" disabled={planning || drafting} onClick={() => void handleGenerateOutline()}>
+                {planning ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
+                {items.length > 0 ? '重拟' : '生成细纲'}
+              </button>
+            </div>
           </div>
+
+          {branches.length > 0 && (
+            <div className="cv2-branch-list" aria-label="走向推演方案">
+              {branches.map((b) => (
+                <div className="cv2-branch-card" key={b.id}>
+                  <div className="cv2-branch-head">
+                    <strong>{b.label}</strong>
+                    <button type="button" className="cv2-btn sm primary" onClick={() => handleAdoptBranch(b)}>
+                      采用此走向
+                    </button>
+                  </div>
+                  <div className="cv2-branch-line">{b.summary}</div>
+                  {b.twist && <div className="cv2-branch-meta">转折：{b.twist}</div>}
+                  {b.ending_hook && <div className="cv2-branch-meta">钩子：{b.ending_hook}</div>}
+                  {b.risk && <div className="cv2-branch-risk">留意：{b.risk}</div>}
+                </div>
+              ))}
+            </div>
+          )}
 
           {upcomingPreview && (
             <div className="cv2-spoiler-note">
@@ -322,7 +652,7 @@ export default function ChapterV2Panel({
           {items.length === 0 ? (
             <div className="cv2-empty">
               <ListOrdered size={18} className="mx-auto mb-1.5 opacity-60" />
-              先生成 3~6 条精简要点，删改确认后再单次直出整章；也可切换下方「一键直出」跳过确认。
+              先生成 3~6 条精简要点或推演 3 条走向，删改确认后再单次直出整章；也可切换下方「一键直出」跳过确认。
             </div>
           ) : (
             <div className="cv2-bullet-list">
@@ -375,18 +705,14 @@ export default function ChapterV2Panel({
               rows={2}
               value={guidance}
               placeholder="如：节奏紧凑些、结尾留在对方推门那一刻"
-              onChange={(e) => setGuidance(e.target.value)}
+              onChange={(e) => {
+                setGuidance(e.target.value);
+                scheduleSaveOutline(items, e.target.value, upcomingPreview || undefined);
+              }}
             />
           </label>
 
-          {hygiene.length > 0 && (
-            <div className="cv2-hygiene" role="status">
-              <strong>后台卫生提醒（未自动改写正文）：</strong>
-              <ul>
-                {hygiene.map((w, idx) => <li key={`${w.code}-${idx}`}>{w.message}</li>)}
-              </ul>
-            </div>
-          )}
+          {renderHygieneBox()}
         </div>
 
         <div className="cv2-footer">
@@ -425,14 +751,121 @@ export default function ChapterV2Panel({
             </button>
           )}
         </div>
+
+        {skillsOpen && <StageSkillsModal storyId={storyId} onClose={() => setSkillsOpen(false)} />}
       </div>
     );
   }
 
   // 举证审稿视图
-  const errorCount = review?.findings.filter((f) => f.severity === 'error' && !ignoredIds[f.id]).length ?? 0;
-  const warnCount = review?.findings.filter((f) => f.severity === 'warning' && !ignoredIds[f.id]).length ?? 0;
+  const activeFindings = review?.findings.filter((f) => !f.exempted) ?? [];
+  const exemptedFindings = review?.findings.filter((f) => Boolean(f.exempted)) ?? [];
+  const errorCount = activeFindings.filter((f) => f.severity === 'error').length;
+  const warnCount = activeFindings.filter((f) => f.severity === 'warning').length;
   const summaryTone = !review ? '' : errorCount > 0 ? 'error' : warnCount === 0 ? 'pass' : '';
+
+  const renderFindingCard = (f: EvidenceFinding) => {
+    const isExempted = Boolean(f.exempted);
+    const diffState = diffMap[f.id];
+    const isPass = f.severity === 'pass';
+    return (
+      <article key={f.id} className={`cv2-finding sev-${f.severity}${isExempted ? ' ignored' : ''}`}>
+        <div className="cv2-finding-head">
+          <span className={`cv2-badge ${f.severity}`}>{SEV_LABEL[f.severity] ?? f.severity}</span>
+          <span className="cv2-cat">{CAT_LABEL[f.category] ?? f.category}</span>
+          <span className="cv2-finding-title">{f.title}</span>
+        </div>
+        {f.exempted_stale && (
+          <div className="cv2-stale-exemption">
+            <AlertTriangle size={11} />
+            <span>审稿规则已升级（旧豁免来自 {f.exempted_prev_version || '旧版'}），请重新确认</span>
+            <button type="button" className="cv2-btn sm" onClick={() => void handleExemptFinding(f)}>
+              沿用旧判断
+            </button>
+          </div>
+        )}
+        {f.quote && <blockquote className="cv2-quote">“{f.quote}”</blockquote>}
+        <div className="cv2-desc">{f.description}</div>
+        {f.suggestion && <div className="cv2-suggest">建议：{f.suggestion}</div>}
+
+        {!isPass && !isExempted && (
+          <div className="cv2-actions">
+            {f.quote && onLocateQuote && (
+              <button type="button" className="cv2-btn sm" onClick={() => onLocateQuote(f.quote)}>
+                <Crosshair size={11} /> 定位原文
+              </button>
+            )}
+            {f.quote && !diffState?.candidate && (
+              <button
+                type="button"
+                className="cv2-btn sm"
+                disabled={Boolean(diffState?.loading)}
+                onClick={() => void handleGenerateDiff(f)}
+              >
+                {diffState?.loading ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
+                生成修改对比
+              </button>
+            )}
+            <button type="button" className="cv2-btn sm" onClick={() => void handleExemptFinding(f)}>
+              <ShieldOff size={11} /> 豁免
+            </button>
+          </div>
+        )}
+        {isExempted && (
+          <button
+            type="button"
+            className="cv2-btn sm self-start"
+            onClick={() => void handleRestoreFinding(f)}
+          >
+            撤销豁免
+          </button>
+        )}
+
+        {diffState?.candidate && (
+          <div className="cv2-diff">
+            <div className="cv2-diff-old">
+              <span className="cv2-diff-label">
+                原段落{diffState.candidate.span_paragraphs && diffState.candidate.span_paragraphs > 1 ? `（含邻段共 ${diffState.candidate.span_paragraphs} 段）` : ''}
+              </span>
+              {diffState.candidate.before}
+            </div>
+            <div className="cv2-diff-new">
+              <span className="cv2-diff-label">建议修改（最小变动）</span>
+              {diffState.candidate.after}
+            </div>
+            <div className="cv2-diff-ops">
+              {diffState.adopted ? (
+                <button
+                  type="button"
+                  className="cv2-btn sm"
+                  onClick={() => handleRevertDiff(f.id, diffState.candidate!)}
+                >
+                  <Undo2 size={11} /> 撤回修改
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="cv2-btn sm"
+                    onClick={() => setDiffMap((prev) => ({ ...prev, [f.id]: {} }))}
+                  >
+                    放弃
+                  </button>
+                  <button
+                    type="button"
+                    className="cv2-btn sm primary"
+                    onClick={() => handleAdoptDiff(f.id, diffState.candidate!)}
+                  >
+                    <Check size={11} /> 采纳此段
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </article>
+    );
+  };
 
   return (
     <div className="cv2-panel" aria-label="举证审稿">
@@ -440,18 +873,36 @@ export default function ChapterV2Panel({
         <div className="cv2-head">
           <div>
             <div className="cv2-title">举证审稿</div>
-            <div className="cv2-sub">只查事实 / 因果 / 承接矛盾，不做文风打分</div>
+            <div className="cv2-sub">只查事实 / 因果 / 道具 / 知情越界，不做文风打分</div>
           </div>
-          <button type="button" className="cv2-btn primary" disabled={reviewing} onClick={() => void handleRunReview()}>
-            {reviewing ? <Loader2 size={12} className="animate-spin" /> : <FileSearch size={12} />}
-            {review ? '重新审稿' : '开始审稿'}
-          </button>
+          <div className="cv2-head-actions">
+            <button
+              type="button"
+              className="cv2-btn sm"
+              title="管理分阶段纯提示词技能"
+              aria-label="分阶段技能"
+              onClick={() => setSkillsOpen(true)}
+            >
+              <SlidersHorizontal size={11} />
+            </button>
+            <button type="button" className="cv2-btn sm primary" disabled={reviewing} onClick={() => void handleRunReview()}>
+              {reviewing ? <Loader2 size={11} className="animate-spin" /> : <FileSearch size={11} />}
+              {review ? '重新审稿' : '开始审稿'}
+            </button>
+          </div>
         </div>
+
+        {review && reviewStale && (
+          <div className="cv2-stale-banner" role="status">
+            <RefreshCw size={12} className="shrink-0" />
+            <span>正文已改动，当前审稿结果可能过期，建议重新审稿。</span>
+          </div>
+        )}
 
         {!review && !reviewing && (
           <div className="cv2-empty">
             <FileSearch size={18} className="mx-auto mb-1.5 opacity-60" />
-            点击「开始审稿」对照前文原文、章节设计卡与人物状态，每条问题必须附原文证据，支持定位与单段 Diff 采纳。
+            点击「开始审稿」对照前文原文、道具归属、伏笔、设计卡与知情边界，每条问题须附原文证据，支持定位、豁免持久化与邻段 Diff。
           </div>
         )}
 
@@ -465,115 +916,32 @@ export default function ChapterV2Panel({
               </span>
             </div>
 
-            {review.findings.map((f) => {
-              const ignored = Boolean(ignoredIds[f.id]);
-              const diffState = diffMap[f.id];
-              const isPass = f.severity === 'pass';
-              return (
-                <article key={f.id} className={`cv2-finding sev-${f.severity}${ignored ? ' ignored' : ''}`}>
-                  <div className="cv2-finding-head">
-                    <span className={`cv2-badge ${f.severity}`}>{SEV_LABEL[f.severity] ?? f.severity}</span>
-                    <span className="cv2-cat">{CAT_LABEL[f.category] ?? f.category}</span>
-                    <span className="cv2-finding-title">{f.title}</span>
+            {activeFindings.map(renderFindingCard)}
+
+            {exemptedFindings.length > 0 && (
+              <div className="cv2-exempt-wrap">
+                <button
+                  type="button"
+                  className="cv2-exempt-toggle"
+                  onClick={() => setShowExempted((v) => !v)}
+                >
+                  {showExempted ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                  已豁免 {exemptedFindings.length} 条（重新审稿自动沿用）
+                </button>
+                {showExempted && (
+                  <div className="flex flex-col gap-2 mt-1.5">
+                    {exemptedFindings.map(renderFindingCard)}
                   </div>
-                  {f.quote && (
-                    <blockquote className="cv2-quote">“{f.quote}”</blockquote>
-                  )}
-                  <div className="cv2-desc">{f.description}</div>
-                  {f.suggestion && <div className="cv2-suggest">建议：{f.suggestion}</div>}
-
-                  {!isPass && !ignored && (
-                    <div className="cv2-actions">
-                      {f.quote && onLocateQuote && (
-                        <button type="button" className="cv2-btn sm" onClick={() => onLocateQuote(f.quote)}>
-                          <Crosshair size={11} /> 定位原文
-                        </button>
-                      )}
-                      {f.quote && !diffState?.candidate && (
-                        <button
-                          type="button"
-                          className="cv2-btn sm"
-                          disabled={Boolean(diffState?.loading)}
-                          onClick={() => void handleGenerateDiff(f)}
-                        >
-                          {diffState?.loading ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
-                          生成修改对比
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="cv2-btn sm"
-                        onClick={() => setIgnoredIds((prev) => ({ ...prev, [f.id]: true }))}
-                      >
-                        忽略
-                      </button>
-                    </div>
-                  )}
-                  {ignored && (
-                    <button
-                      type="button"
-                      className="cv2-btn sm self-start"
-                      onClick={() => setIgnoredIds((prev) => ({ ...prev, [f.id]: false }))}
-                    >
-                      恢复显示
-                    </button>
-                  )}
-
-                  {diffState?.candidate && (
-                    <div className="cv2-diff">
-                      <div className="cv2-diff-old">
-                        <span className="cv2-diff-label">原段落</span>
-                        {diffState.candidate.before}
-                      </div>
-                      <div className="cv2-diff-new">
-                        <span className="cv2-diff-label">建议修改（最小变动）</span>
-                        {diffState.candidate.after}
-                      </div>
-                      <div className="cv2-diff-ops">
-                        {diffState.adopted ? (
-                          <button
-                            type="button"
-                            className="cv2-btn sm"
-                            onClick={() => handleRevertDiff(f.id, diffState.candidate!)}
-                          >
-                            <Undo2 size={11} /> 撤回修改
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="cv2-btn sm"
-                              onClick={() => setDiffMap((prev) => ({ ...prev, [f.id]: {} }))}
-                            >
-                              放弃
-                            </button>
-                            <button
-                              type="button"
-                              className="cv2-btn sm primary"
-                              onClick={() => handleAdoptDiff(f.id, diffState.candidate!)}
-                            >
-                              <Check size={11} /> 采纳此段
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+                )}
+              </div>
+            )}
           </>
         )}
 
-        {hygiene.length > 0 && (
-          <div className="cv2-hygiene" role="status">
-            <strong>后台卫生提醒：</strong>
-            <ul>
-              {hygiene.map((w, idx) => <li key={`${w.code}-${idx}`}>{w.message}</li>)}
-            </ul>
-          </div>
-        )}
+        {renderHygieneBox()}
       </div>
+
+      {skillsOpen && <StageSkillsModal storyId={storyId} onClose={() => setSkillsOpen(false)} />}
     </div>
   );
 }

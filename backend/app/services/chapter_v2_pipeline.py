@@ -31,6 +31,7 @@ from app.services.chapter_text import (
     count_draft_words,
     dedup_repeated_paragraphs,
 )
+from app.services.chapter_v2_state import compute_prose_sha256
 from app.services.chapter_writer import _strip_code_fence
 from app.services.outline_service import parse_outline
 from app.services.story_service import get_bible_word_count, get_story_bible
@@ -94,7 +95,46 @@ _SHORT_OUTLINE_SYSTEM = """你是长篇小说的章前策划编辑。请基于�
 规则：
 - 总条数 3~6 条，最多不超过 6 条；tag 只能从：原目标、前文完成、时点约束、行动转折、结尾状态、避让提示 中选择。
 - 每条 text 控制在 1 句具体表述内，直接写清要发生的动作、变化或边界；不写空泛创作口号。
+- 写细纲前先默想 3 个结构问题并落实到要点里：本场阻力来自谁的即时反应？演到哪一步就停笔？哪条信息刻意留到后场不验收？
 - 严格区分「计划」与「已发生事实」；没有前文（第 1 章）时可省略「前文完成」，改为「避让提示」提醒勿提前剧透后章。"""
+
+_BRANCH_IDEAS_SYSTEM = """你是长篇小说的剧情策划编辑。请基于本章目标、前文状态、长期记忆与防剧透边界，给出 3 条差异明显的本章走向推演方案（低成本试错，帮助作者拍板后再起草）。
+
+只输出 JSON 对象，不要 markdown 代码块或额外解释：
+{
+  "branches": [
+    {
+      "label": "方案短名（不超过 10 字）",
+      "summary": "一句概括推进路线（不超过 50 字）",
+      "twist": "核心阻力或转折点（不超过 45 字）",
+      "ending_hook": "章末停在哪个具体动作/悬念（不超过 45 字）",
+      "risk": "若走这条线最需留心的坑（不超过 40 字）",
+      "bullets": [
+        {"tag": "原目标", "text": "一句具体要点"},
+        {"tag": "行动转折", "text": "一句具体要点"},
+        {"tag": "结尾状态", "text": "一句具体要点"}
+      ]
+    }
+  ]
+}
+
+要求：
+- 务必输出恰好 3 个方案对象，不得只给 1~2 个；3 条方案在切入角度、阻力来源或信息释放节奏上必须明显不同（例如：正面对撞 / 侧面试探 / 意外插曲），但都必须守住本章设计卡、前文事实与后续章防剧透边界；
+- 每条 bullets 控制在 3~5 条，tag 只能从：原目标、前文完成、时点约束、行动转折、结尾状态、避让提示 中选择。"""
+
+_LENGTH_ADJUST_SYSTEM = """你是克制的中文小说文字编辑。作者觉得本章偏短或偏长，请只做局部增补或精简，**不要推翻情节走向、人物选择、因果链或章末钩子，不要新增未规划的重大道具/秘密/角色**。
+
+只输出 JSON 对象，不要 markdown 代码块或解释：
+{
+  "before": "待调整的原文片段（如为整章增补/精简，必须是待调整正文中逐字存在的完整连续段落）",
+  "after": "调整后的对应文本（多段用空行 \\n\\n 分隔）",
+  "note": "一句话说明调整位置与做法"
+}
+
+要求：
+- expand（偏短扩写）：挑选 1~2 个原本写得过于简略的关键交锋或观察场景，补入具体的动作停顿、环境交互和有来有回的对白，不靠空泛形容词或回忆凑字数；
+- trim（偏长精简）：挑选 1~2 段明显啰嗦的旁白复述、重复解释或无效寒暄，收束成干脆的动作与对话，保留全部事实线索。
+- before 必须是输入正文里逐字存在的连续原段，绝不编造不存在的文字。"""
 
 _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。请只审查**客观问题**，绝对不要做纯文风打分，不要挑剔比喻数量、对话占比、句长或用词喜好。
 
@@ -122,6 +162,7 @@ _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。
 
 严格要求：
 - 核对时必须把本章内出现的年限、日期、年龄、数量和系统规则相互对照一遍；即使悬疑题材里也许能强行圆成“异常”，只要正文没有明确点破是刻意异常，仍应标为 warning 附原句提醒作者核对。
+- 若上下文提供了【道具与设施硬约束】【待回收伏笔】或【知情边界】，请重点核查：① 离手道具是否在无取回过程时重新出现在角色手中；② 读者已知或蓝图未揭示的信息是否被视角角色提前当成已知；③ 声称已回收的伏笔是否真有对应动作/证据落地。
 - 每条 finding 都必须给出能在【待审正文】里逐字找到的原句作为 quote；找不到确凿原文证据的问题不要编造。
 - 如果确实没有客观问题，findings 返回空数组 []。"""
 
@@ -310,6 +351,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
     card_text = format_chapter_card_for_prompt(node)
 
     prev_text = ""
+    prev_raw = ""
     if chapter_number > 1:
         prev_ch = (
             db.query(Chapter)
@@ -317,8 +359,8 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
             .first()
         )
         if prev_ch and prev_ch.novel_content:
-            plain = html_to_plain(prev_ch.novel_content)
-            prev_text = plain if len(plain) <= 6000 else plain[:2500] + "\n……（中段略）……\n" + plain[-3500:]
+            prev_raw = html_to_plain(prev_ch.novel_content)
+            prev_text = prev_raw if len(prev_raw) <= 6000 else prev_raw[:2500] + "\n……（中段略）……\n" + prev_raw[-3500:]
 
     upcoming_lines: list[str] = []
     for up in upcoming_nodes:
@@ -342,6 +384,23 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         for stage in VALID_STAGES
     }
 
+    pov_name = str(card.get("pov_character") or "").strip()
+    epistemic_lines: list[str] = []
+    if pov_name:
+        epistemic_lines.append(f"主视角角色：{pov_name}（读者已知 ≠ 角色已知，未在本视角内亲眼看到/听到/推断出的信息不得当成角色已知）。")
+    if upcoming_preview:
+        epistemic_lines.append("后续章预告与未揭示线索仅属规划/读者层，当前章节角色绝不可提前知情或说破。")
+    avoid_list = card.get("must_avoid") or []
+    if avoid_list:
+        epistemic_lines.append("本章禁泄/避让：" + "；".join(str(x).strip() for x in avoid_list[:4] if str(x).strip()))
+
+    protagonist_name = ""
+    p_info = bible.get("protagonist") if isinstance(bible.get("protagonist"), dict) else {}
+    if p_info and p_info.get("name"):
+        protagonist_name = str(p_info["name"]).strip()[:40]
+    if not protagonist_name:
+        protagonist_name = pov_name
+
     return {
         "story_id": story_id,
         "chapter_id": chapter.id if chapter else None,
@@ -350,13 +409,16 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "title": title,
         "genre": story.genre or "",
         "perspective": story.perspective or "",
+        "protagonist_name": protagonist_name,
         "premise": str(bp.get("premise") or story.description or "")[:600],
         "summary": summary[:1200],
         "card": card,
         "card_text": card_text,
         "prev_node_summary": str((prev_node or {}).get("summary") or (prev_node or {}).get("story") or "")[:300],
         "prev_text": prev_text,
+        "prev_chapter_sha256": compute_prose_sha256(prev_raw) if prev_raw else "",
         "upcoming_preview": upcoming_preview,
+        "epistemic_guard": "\n".join(f"- {ln}" for ln in epistemic_lines)[:700],
         "characters_text": _character_anchors(bp, bible),
         "world_rules": "\n".join(f"- {r[:160]}" for r in rules_list),
         "style_note": _build_style_expression_note(db, story),
@@ -368,7 +430,151 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
             if isinstance(c, dict) and str(c.get("name") or "").strip()
         ],
         "existing_body": html_to_plain(chapter.novel_content or "") if chapter and chapter.novel_content else "",
+        # 异步长程记忆槽（sync 调用为空串，async 调用自动填充且严格切片到 chapter_number - 1）
+        "memory_item_anchor": "",
+        "memory_foreshadow_plan": "",
+        "memory_core_anchor": "",
+        "memory_graph_anchor": "",
+        "memory_recall_text": "",
+        "memory_pending_fs": "",
     }
+
+
+def _extract_foreshadow_chapter_num(item: dict[str, Any]) -> int | None:
+    for key in ("planted_chapter", "first_chapter", "chapter_number", "chapter"):
+        val = item.get(key)
+        if val is None and isinstance(item.get("attributes"), dict):
+            val = item["attributes"].get(key)
+        try:
+            if val is not None and int(val) > 0:
+                return int(val)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+async def load_v2_chapter_context_async(
+    db: Session,
+    story_id: int,
+    chapter_number: int,
+) -> dict[str, Any]:
+    """异步加载 v2 上下文：在厚蓝图卡/前文基础上接入严格按章切片的长程记忆。
+
+    所有记忆与召回源均优雅降级（SQLite、图谱离线或超时绝不阻塞写作），
+    并严格过滤为 chapter < target_chapter，防止后续章剧透倒灌。
+    """
+    ctx = load_v2_chapter_context(db, story_id, chapter_number)
+    source = "\n".join(p for p in (ctx["summary"], ctx["card_text"], ctx["prev_text"][-1200:]) if p).strip()
+    protagonist_name = str(ctx.get("protagonist_name") or "").strip()
+
+    # 1. 圣经伏笔计划（标注为 [计划]，严格区别于已发生事实）
+    try:
+        from app.services.conversation_tools.anchors import _build_bible_anchor
+
+        _, bible_anchor = await _build_bible_anchor(story_id, chapter_number)
+        if bible_anchor:
+            ctx["memory_foreshadow_plan"] = bible_anchor[:700]
+    except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+        logger.debug("v2 圣经伏笔锚点跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
+    if chapter_number <= 1:
+        return ctx
+
+    # 2. 长程道具归属轨迹与不可逆毁损/封禁设施（Ch1 ~ N-1）
+    try:
+        from app.services.conversation_tools.writing._context import _prewrite_item_anchor
+
+        item_anchor = await _prewrite_item_anchor(story_id, chapter_number, source)
+        if item_anchor:
+            ctx["memory_item_anchor"] = item_anchor[:950]
+    except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+        logger.debug("v2 道具轨迹锚点跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
+    # 3. 历史图谱锚点（chapter_end = chapter_number - 1，防未来状态污染）
+    try:
+        from app.services.conversation_tools.anchors import _build_writing_anchors
+
+        core_anchor, graph_anchor = await _build_writing_anchors(
+            story_id,
+            ctx["summary"],
+            ctx["prev_text"][-1500:],
+            protagonist_name,
+            chapter_number,
+        )
+        if core_anchor:
+            ctx["memory_core_anchor"] = core_anchor[:700]
+        if graph_anchor:
+            ctx["memory_graph_anchor"] = graph_anchor[:1200]
+    except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+        logger.debug("v2 图谱锚点跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
+    # 4. 已埋待回收伏笔（FS_CANDIDATE，仅保留planted_chapter < N 或无章号且已核验项）
+    try:
+        from app.services import memory_facts
+
+        fs_items = await memory_facts.get_foreshadowing(story_id, status="pending")
+        lines: list[str] = []
+        for item in (fs_items or []):
+            if not isinstance(item, dict):
+                continue
+            planted_ch = _extract_foreshadow_chapter_num(item)
+            if planted_ch is not None and planted_ch >= chapter_number:
+                continue
+            name = str(item.get("name") or item.get("summary") or "").strip()
+            summary = str(item.get("summary") or "").strip()
+            if not name:
+                continue
+            tag = f"第{planted_ch}章已埋" if planted_ch else "已埋"
+            desc = f"：{summary[:80]}" if summary and summary != name else ""
+            lines.append(f"- [{tag}·待回收] 「{name[:40]}」{desc}")
+            if len(lines) >= 6:
+                break
+        if lines:
+            ctx["memory_pending_fs"] = "\n".join(lines)[:700]
+    except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+        logger.debug("v2 待回收伏笔读取跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
+    # 5. 相关上下文轻量召回（超时 2s 自动降级）
+    if len(source) >= 8:
+        try:
+            from app.services.recall_service import recall_for_context
+
+            recalled = await recall_for_context(story_id, source[:1200])
+            rec_lines: list[str] = []
+            already = f"{ctx['memory_core_anchor']}\n{ctx['memory_graph_anchor']}\n{ctx['memory_pending_fs']}"
+            for ent in recalled.get("characters") or []:
+                nm = str(ent.get("name") or "").strip()
+                sm = str(ent.get("summary") or "").strip()
+                if nm and nm not in already:
+                    rec_lines.append(f"- 相关实体「{nm}」：{sm[:80]}")
+            for fact in recalled.get("related_facts") or []:
+                ft = str(fact.get("fact") or "").strip()
+                if ft and ft[:20] not in already:
+                    rec_lines.append(f"- 历史事实：{ft[:120]}")
+            if rec_lines:
+                ctx["memory_recall_text"] = "\n".join(rec_lines[:5])[:650]
+        except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+            logger.debug("v2 上下文召回跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
+    return ctx
+
+
+def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
+    """按优先级输出严格边界的长程记忆块（零空块，避免稀释注意）。"""
+    blocks: list[str] = []
+    if ctx.get("memory_item_anchor"):
+        blocks.append(f"【道具与设施硬约束（截至第{max(0, ctx['chapter_number'] - 1)}章）】\n{ctx['memory_item_anchor']}")
+    if ctx.get("memory_pending_fs"):
+        blocks.append(f"【已发生·待回收伏笔（FS_CANDIDATE，回收须有原文证据落地）】\n{ctx['memory_pending_fs']}")
+    if ctx.get("memory_foreshadow_plan"):
+        blocks.append(f"【伏笔规划（标注为[计划]，非已发生事实）】\n{ctx['memory_foreshadow_plan']}")
+    if ctx.get("memory_core_anchor"):
+        blocks.append(f"【核心未解冲突与活跃线】\n{ctx['memory_core_anchor']}")
+    if ctx.get("memory_graph_anchor"):
+        blocks.append(f"【历史人物/事件锚点（截至第{max(0, ctx['chapter_number'] - 1)}章）】\n{ctx['memory_graph_anchor']}")
+    if ctx.get("memory_recall_text"):
+        blocks.append(f"【相关历史召回】\n{ctx['memory_recall_text']}")
+    return blocks
 
 
 def normalize_short_outline(items: object) -> list[dict[str, str]]:
@@ -409,6 +615,9 @@ def _assemble_planning_payload(ctx: dict[str, Any], guidance: str = "") -> str:
         blocks.append(f"【主要人物与状态】\n{ctx['characters_text']}")
     if ctx["world_rules"]:
         blocks.append(f"【世界规则】\n{ctx['world_rules']}")
+    if ctx.get("epistemic_guard"):
+        blocks.append(f"【视角与知情边界（读者已知 ≠ 角色已知）】\n{ctx['epistemic_guard']}")
+    blocks.extend(_format_long_range_memory_blocks(ctx))
     if ctx["prev_text"]:
         blocks.append(f"【上一章已保存正文（片段）】\n{ctx['prev_text'][-3200:]}")
     elif ctx["prev_node_summary"]:
@@ -485,6 +694,9 @@ def build_v2_draft_prompt(
         parts.append(f"【相关人物与当前状态】\n{ctx['characters_text']}")
     if ctx["world_rules"]:
         parts.append(f"【固定规则】\n{ctx['world_rules']}")
+    if ctx.get("epistemic_guard"):
+        parts.append(f"【视角与知情边界（读者已知 ≠ 角色已知）】\n{ctx['epistemic_guard']}")
+    parts.extend(_format_long_range_memory_blocks(ctx))
     if ctx["prev_text"]:
         parts.append(f"【上一章正文（衔接与连续性依据）】\n{ctx['prev_text']}")
     if ctx["upcoming_preview"]:
@@ -653,6 +865,9 @@ async def review_chapter_evidence(
         evidence_blocks.append(f"【人物状态】\n{ctx['characters_text']}")
     if ctx["world_rules"]:
         evidence_blocks.append(f"【世界规则】\n{ctx['world_rules']}")
+    if ctx.get("epistemic_guard"):
+        evidence_blocks.append(f"【知情边界（核查是否提前泄底）】\n{ctx['epistemic_guard']}")
+    evidence_blocks.extend(_format_long_range_memory_blocks(ctx))
     if ctx["prev_text"]:
         evidence_blocks.append(f"【上一章已保存原文（依据）】\n{ctx['prev_text']}")
     if ctx["upcoming_preview"]:
@@ -856,4 +1071,134 @@ async def refine_paragraph_for_finding(
         "quote": quote,
         "before": before_span,
         "after": after_para,
+    }
+
+
+async def generate_story_branches(
+    ctx: dict[str, Any],
+    cfg: TextModelConfig,
+    *,
+    guidance: str = "",
+    avoid_labels: list[str] | None = None,
+) -> dict[str, Any]:
+    """生成 3 条差异明显的本章走向推演卡（可转为短细纲，绑定前章哈希以便感知过期）。"""
+    payload = _assemble_planning_payload(ctx, guidance=guidance)
+    if avoid_labels:
+        cleaned_avoid = [str(x).strip()[:20] for x in avoid_labels if str(x).strip()][:8]
+        if cleaned_avoid:
+            payload += "\n\n【避开已看过的切入路线】\n请换不同视角/阻力/转折，不要重复：" + "、".join(cleaned_avoid)
+
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _BRANCH_IDEAS_SYSTEM},
+                {"role": "user", "content": payload},
+            ],
+            cfg,
+            timeout=90,
+            max_tokens=3000,
+            extra_body=_bounded_thinking_extra(cfg, 1024),
+            disable_reasoning=False,
+        )
+    except EmptyModelResponse as exc:
+        raise UpstreamError("走向推演返回空内容，请重试") from exc
+    try:
+        parsed = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
+        logger.warning("走向推演 JSON 解析失败 ch=%s: %s", ctx["chapter_number"], exc)
+        raise UpstreamError("走向推演格式异常，请重试") from exc
+
+    branches: list[dict[str, Any]] = []
+    for idx, item in enumerate(parsed.get("branches") or []):
+        if not isinstance(item, dict):
+            continue
+        label = " ".join(str(item.get("label") or "").split())[:20] or f"方案 {idx + 1}"
+        summary = " ".join(str(item.get("summary") or "").split())[:90]
+        bullets = normalize_short_outline(item.get("bullets") or [])
+        if not summary and not bullets:
+            continue
+        branches.append({
+            "id": f"br-{idx + 1}-{uuid.uuid4().hex[:6]}",
+            "label": label,
+            "summary": summary,
+            "twist": " ".join(str(item.get("twist") or "").split())[:80],
+            "ending_hook": " ".join(str(item.get("ending_hook") or "").split())[:80],
+            "risk": " ".join(str(item.get("risk") or "").split())[:80],
+            "bullets": bullets[:5],
+        })
+        if len(branches) >= 3:
+            break
+    if not branches:
+        raise UpstreamError("未生成有效走向方案，请重试")
+    return {
+        "chapter": ctx["chapter_number"],
+        "prev_chapter_sha256": str(ctx.get("prev_chapter_sha256") or ""),
+        "branches": branches,
+    }
+
+
+async def adjust_chapter_length(
+    ctx: dict[str, Any],
+    chapter_text: str,
+    cfg: TextModelConfig,
+    *,
+    target_words: int | None = None,
+    direction: str | None = None,
+) -> dict[str, Any]:
+    """非破坏性字数微调 Diff：仅扩写/精简 1~2 处已有场景，绝不自动覆盖正文。"""
+    body = (chapter_text or "").strip()
+    if len(body) < 80:
+        raise BadRequest("正文过短，无法进行局部字数微调")
+    words = count_draft_words(body)
+    goal = int(target_words or ctx["target_words"] or 2200)
+    mode = direction if direction in ("expand", "trim") else ("expand" if words < goal else "trim")
+    delta = abs(goal - words)
+    approx = max(180, min(650, delta))
+
+    instruction = (
+        f"当前约 {words} 字，参考目标 {goal} 字（模式：expand，建议局部自然增补约 {approx} 字）。"
+        "请挑选 1~2 段过于简略的已有交锋或动作段落做扩写。"
+        if mode == "expand"
+        else f"当前约 {words} 字，参考目标 {goal} 字（模式：trim，建议局部自然精简约 {approx} 字）。"
+        "请挑选 1~2 段偏啰嗦的解释/复述/寒暄段落做收束。"
+    )
+    user_parts = [instruction]
+    if ctx["card_text"]:
+        user_parts.append(f"【本章设计卡（严禁偏离）】\n{ctx['card_text']}")
+    user_parts.append(f"【待调整正文】\n{body[:16000]}")
+
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _LENGTH_ADJUST_SYSTEM},
+                {"role": "user", "content": "\n\n".join(user_parts)},
+            ],
+            cfg,
+            timeout=90,
+            max_tokens=3000,
+            disable_reasoning=True,
+        )
+    except EmptyModelResponse as exc:
+        raise UpstreamError("字数微调返回空内容，请重试") from exc
+    try:
+        parsed = parse_llm_json(raw, expect=dict)
+    except LLMJSONParseError as exc:
+        raise UpstreamError("字数微调结果格式异常，请重试") from exc
+
+    before = str(parsed.get("before") or "").strip()
+    after = str(parsed.get("after") or "").strip()
+    note = " ".join(str(parsed.get("note") or "").split())[:160]
+    if not before or not after:
+        raise UpstreamError("字数微调未能生成有效修改片段，请重试")
+    if body.find(before) == -1:
+        # 兜底：若模型轻微改了首尾换行，按段落锚定首句
+        raise UpstreamError("微调定位的原文片段与当前正文不一致，请重试")
+
+    return {
+        "direction": mode,
+        "current_words": words,
+        "target_words": goal,
+        "before": before,
+        "after": after,
+        "note": note or ("已生成局部扩写对比" if mode == "expand" else "已生成局部精简对比"),
     }

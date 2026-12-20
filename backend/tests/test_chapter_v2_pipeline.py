@@ -215,3 +215,100 @@ async def test_generate_short_outline_uses_reasoning_and_returns_bullets():
     assert len(items) == 3
     assert items[0]["tag"] == "原目标"
     assert captured["kwargs"]["disable_reasoning"] is False
+
+
+@pytest.mark.asyncio
+async def test_generate_story_branches_returns_normalized_cards():
+    fake_json = json.dumps({
+        "branches": [
+            {
+                "label": "正面对峙",
+                "summary": "林晚直接拨通陌生号码追问表盘来历。",
+                "twist": "对方反问她抽屉里的旧照片。",
+                "ending_hook": "电话骤然挂断，门铃响起。",
+                "risk": "容易过早消耗神秘感。",
+                "bullets": [
+                    {"tag": "原目标", "text": "查明刻字来源"},
+                    {"tag": "行动转折", "text": "主动回拨试探"},
+                ],
+            },
+            {
+                "label": "暗中查档",
+                "summary": "避开正面联系，先翻旧档案室。",
+                "twist": "档案缺了一页。",
+                "ending_hook": "发现值班表涂改。",
+                "risk": "节奏偏慢。",
+                "bullets": [{"tag": "原目标", "text": "核对诊所档案"}],
+            },
+        ]
+    }, ensure_ascii=False)
+    ctx = _mock_ctx()
+    ctx["prev_chapter_sha256"] = "deadbeef12345678"
+    with patch.object(v2, "complete_chat", new=AsyncMock(return_value=fake_json)):
+        res = await v2.generate_story_branches(ctx, SimpleNamespace(model="test"))
+    assert res["prev_chapter_sha256"] == "deadbeef12345678"
+    assert len(res["branches"]) == 2
+    assert res["branches"][0]["label"] == "正面对峙"
+    assert res["branches"][0]["bullets"][0]["tag"] == "原目标"
+
+
+@pytest.mark.asyncio
+async def test_adjust_chapter_length_validates_verbatim_before():
+    body = "夜深了，诊所前台只剩一盏台灯。\n\n林晚盯着表盖里的名字，指节微微发白。" + "。" * 60
+    fake_json = json.dumps({
+        "before": "林晚盯着表盖里的名字，指节微微发白。",
+        "after": "林晚盯着表盖里那行细小的刻字，指节微微发白。窗外雨点拍着铁皮棚，她把怀表翻了个面，重新确认了一遍时间戳。",
+        "note": "扩写了查看刻字时的细节停顿",
+    }, ensure_ascii=False)
+    with patch.object(v2, "complete_chat", new=AsyncMock(return_value=fake_json)):
+        res = await v2.adjust_chapter_length(_mock_ctx(), body, SimpleNamespace(model="test"), direction="expand")
+    assert res["direction"] == "expand"
+    assert "时间戳" in res["after"]
+
+    bad_json = json.dumps({
+        "before": "一段不存在于原文的句子",
+        "after": "替换后内容",
+        "note": "测试",
+    }, ensure_ascii=False)
+    with patch.object(v2, "complete_chat", new=AsyncMock(return_value=bad_json)):
+        with pytest.raises(v2.UpstreamError):
+            await v2.adjust_chapter_length(_mock_ctx(), body, SimpleNamespace(model="test"), direction="expand")
+
+
+def test_long_range_memory_blocks_and_foreshadow_filter():
+    assert v2._extract_foreshadow_chapter_num({"planted_chapter": 3}) == 3
+    assert v2._extract_foreshadow_chapter_num({"attributes": {"first_chapter": 5}}) == 5
+    assert v2._extract_foreshadow_chapter_num({"summary": "无章号"}) is None
+
+    ctx = _mock_ctx()
+    ctx["memory_item_anchor"] = "- 铜怀表（第1章转交→周洁【当前在周洁处/离手】）"
+    ctx["memory_pending_fs"] = "- [第1章已埋·待回收] 「停在三点十分的表」"
+    ctx["memory_foreshadow_plan"] = "- 本章要埋的伏笔：「旧钥匙」"
+    ctx["epistemic_guard"] = "- 主视角角色：林晚（读者已知 ≠ 角色已知）"
+    prompt = v2.build_v2_draft_prompt(ctx)
+    assert "道具与设施硬约束" in prompt
+    assert "FS_CANDIDATE" in prompt
+    assert "读者已知 ≠ 角色已知" in prompt
+    assert "非已发生事实" in prompt
+
+
+@pytest.mark.asyncio
+async def test_load_v2_chapter_context_async_filters_future_foreshadow():
+    base_ctx = _mock_ctx()
+    fake_fs = [
+        {"name": "旧钥匙", "summary": "第1章门缝里掉落", "planted_chapter": 1},
+        {"name": "暗门密室", "summary": "第5章才埋", "planted_chapter": 5},
+    ]
+    with (
+        patch.object(v2, "load_v2_chapter_context", return_value=base_ctx),
+        patch("app.services.conversation_tools.anchors._build_bible_anchor", new=AsyncMock(return_value=("林晚", "- 本章要埋的伏笔：「照片」"))),
+        patch("app.services.conversation_tools.writing._context._prewrite_item_anchor", new=AsyncMock(return_value="- 铜怀表已离手")),
+        patch("app.services.conversation_tools.anchors._build_writing_anchors", new=AsyncMock(return_value=("", ""))),
+        patch("app.services.memory_facts.get_foreshadowing", new=AsyncMock(return_value=fake_fs)),
+        patch("app.services.recall_service.recall_for_context", new=AsyncMock(return_value={"characters": [], "related_facts": []})),
+    ):
+        ctx = await v2.load_v2_chapter_context_async(None, 10, 2)  # type: ignore[arg-type]
+    assert "旧钥匙" in ctx["memory_pending_fs"]
+    assert "暗门密室" not in ctx["memory_pending_fs"]
+    assert "铜怀表" in ctx["memory_item_anchor"]
+    assert "照片" in ctx["memory_foreshadow_plan"]

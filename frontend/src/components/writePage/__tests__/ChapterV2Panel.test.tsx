@@ -5,18 +5,30 @@ import ChapterV2Panel from '../ChapterV2Panel';
 import { resetAssistantStore } from '../assistantStore';
 
 const mockGenerateShortOutline = vi.fn();
+const mockGenerateStoryBranches = vi.fn();
+const mockGetV2ChapterState = vi.fn();
+const mockSaveShortOutline = vi.fn();
 const mockReviewChapterEvidence = vi.fn();
 const mockRefineParagraph = vi.fn();
 const mockStreamV2Draft = vi.fn();
+const mockAddExemption = vi.fn();
+const mockRemoveExemption = vi.fn();
+const mockAdjustLength = vi.fn();
 
 vi.mock('../../../lib/api/chapterV2', async () => {
   const actual = await vi.importActual<typeof import('../../../lib/api/chapterV2')>('../../../lib/api/chapterV2');
   return {
     ...actual,
+    getV2ChapterState: (...args: unknown[]) => mockGetV2ChapterState(...args),
+    saveShortOutline: (...args: unknown[]) => mockSaveShortOutline(...args),
     generateShortOutline: (...args: unknown[]) => mockGenerateShortOutline(...args),
+    generateStoryBranches: (...args: unknown[]) => mockGenerateStoryBranches(...args),
     reviewChapterEvidence: (...args: unknown[]) => mockReviewChapterEvidence(...args),
     refineParagraphForFinding: (...args: unknown[]) => mockRefineParagraph(...args),
     streamV2Draft: (...args: unknown[]) => mockStreamV2Draft(...args),
+    addChapterExemption: (...args: unknown[]) => mockAddExemption(...args),
+    removeChapterExemption: (...args: unknown[]) => mockRemoveExemption(...args),
+    adjustChapterLength: (...args: unknown[]) => mockAdjustLength(...args),
   };
 });
 
@@ -25,6 +37,15 @@ describe('ChapterV2Panel', () => {
     resetAssistantStore();
     localStorage.clear();
     vi.clearAllMocks();
+    mockGetV2ChapterState.mockResolvedValue({
+      chapter: 2,
+      short_outline: [],
+      guidance: '',
+      upcoming_preview: '',
+      review: null,
+      exemptions: [],
+    });
+    mockSaveShortOutline.mockResolvedValue({ ok: true, chapter: 2, items: [], guidance: '', upcoming_preview: '' });
   });
 
   it('生成短细纲、允许编辑并切换一键直出模式', async () => {
@@ -114,5 +135,95 @@ describe('ChapterV2Panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /撤回修改/ }));
     expect(onApplyParagraphDiff).toHaveBeenLastCalledWith('林晚用右手慢慢拧开表盖。', '林晚用完好如初的左手拧开表盖。');
+  });
+
+  it('支持推演 3 条走向并一键采用为短细纲', async () => {
+    mockGenerateStoryBranches.mockResolvedValue({
+      chapter: 2,
+      prev_chapter_sha256: 'abc123',
+      branches: [
+        {
+          id: 'br-1',
+          label: '直接追问',
+          summary: '直接回拨陌生号码试探对方底牌。',
+          twist: '对方说出只有父亲知道的暗号。',
+          ending_hook: '门外传来轻叩声。',
+          risk: '可能偏快。',
+          bullets: [{ id: 'b1', tag: '行动转折', text: '回拨陌生号码试探对方' }],
+        },
+      ],
+    });
+
+    render(<ChapterV2Panel mode="outline" storyId={7} chapterNumber={2} />);
+    fireEvent.click(screen.getByRole('button', { name: /推演走向/ }));
+    await waitFor(() => {
+      expect(screen.getByText('直接追问')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '采用此走向' }));
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('回拨陌生号码试探对方')).toBeInTheDocument();
+    });
+  });
+
+  it('支持审稿问题豁免持久化与偏短卫生提示的一键扩写 Diff', async () => {
+    const onApplyParagraphDiff = vi.fn().mockReturnValue(true);
+    mockAddExemption.mockResolvedValue({ ok: true, key: 'ex-123', items: [] });
+    mockAdjustLength.mockResolvedValue({
+      direction: 'expand',
+      current_words: 1200,
+      target_words: 2000,
+      before: '林晚关上门。',
+      after: '林晚反手抵住门板，确认门锁落到位才缓缓松开。',
+      note: '扩写了关门时的戒备细节',
+    });
+    mockReviewChapterEvidence.mockResolvedValue({
+      chapter: 2,
+      summary: '发现 1 处提醒',
+      dropped_unverified: 0,
+      hygiene: [{ code: 'short_draft', message: '当前约 1200 字，明显低于参考目标 2000 字' }],
+      findings: [
+        {
+          id: 'ev-2',
+          category: 'logic',
+          severity: 'warning',
+          title: '入职年限差',
+          quote: '档案写三年前入职。',
+          description: '与前文七年矛盾',
+          suggestion: '核对是否为刻意异常',
+          verified: true,
+          start: 0,
+          end: 9,
+          exemption_key: 'ex-123',
+          exempted: false,
+        },
+      ],
+    });
+
+    render(
+      <ChapterV2Panel
+        mode="review"
+        storyId={7}
+        chapterNumber={2}
+        getChapterContent={() => '林晚关上门。档案写三年前入职。' + '补'.repeat(80)}
+        onApplyParagraphDiff={onApplyParagraphDiff}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /开始审稿/ }));
+    await waitFor(() => {
+      expect(screen.getByText('入职年限差')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /豁免/ }));
+    await waitFor(() => {
+      expect(mockAddExemption).toHaveBeenCalled();
+      expect(screen.getByText(/已豁免 1 条/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /生成局部扩写对比/ }));
+    await waitFor(() => {
+      expect(screen.getByText('扩写了关门时的戒备细节')).toBeInTheDocument();
+    });
   });
 });
