@@ -8,7 +8,7 @@
 # 测试（httpx 复用运行时依赖，TestClient 用同一份）
 # [浮动] pytest 8.3.3 命中 PYSEC-2026-1845（修复版 9.0.3）；
 # pytest-asyncio 必须同步升到 1.x，否则不支持 pytest 9。
-pytest>=9.0.3,<10.0
+pytest>=9.2.0,<10.0
 pytest-asyncio>=1.1,<2.0
 
 # aiosqlite：记忆/场景链的测试用 sqlite+aiosqlite 起**异步**引擎
