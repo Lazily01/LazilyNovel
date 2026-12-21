@@ -35,6 +35,8 @@ export interface CharacterOption {
   personality: string;
   background?: string;
   relationships?: string;
+  speechHabit?: string;
+  voiceSample?: string;
 }
 
 export interface AIButton {

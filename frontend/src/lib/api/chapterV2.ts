@@ -109,6 +109,9 @@ export interface ExemptionEntry {
 
 export interface V2StateResponse {
   chapter: number;
+  chapter_id?: number | null;
+  source_digest?: string;
+  canon_names?: string[];
   short_outline: ShortOutlineItem[];
   guidance: string;
   upcoming_preview: string;

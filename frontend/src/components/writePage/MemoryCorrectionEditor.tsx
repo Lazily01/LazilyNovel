@@ -6,6 +6,7 @@ import { saveMemoryCorrection, type MemoryFactCorrection, type MemoryCorrectionO
 interface Props {
   storyId: number;
   name: string;
+  nameOptions?: string[];
   kind?: 'character' | 'foreshadowing';
   entityKey?: string;
   initialText?: string;
@@ -17,8 +18,10 @@ interface Props {
   onSaved: () => void;
 }
 
-export default function MemoryCorrectionEditor({ storyId, name, kind = 'character', entityKey,
+export default function MemoryCorrectionEditor({ storyId, name, nameOptions, kind = 'character', entityKey,
   initialText = '', initialCorrection, chapterId, chapterNumber, sourceDigest, onClose, onSaved }: Props) {
+  const [selectedName, setSelectedName] = useState(name);
+  const activeName = selectedName.trim() || name;
   const canScopeChapter = kind === 'character' && !!chapterId && !!sourceDigest;
   const [scope, setScope] = useState<'chapter' | 'story'>(initialCorrection?.scope === 'story' || !canScopeChapter ? 'story' : 'chapter');
   const [field, setField] = useState<'state' | 'emotion' | 'attitude'>(
@@ -44,7 +47,7 @@ export default function MemoryCorrectionEditor({ storyId, name, kind = 'characte
       author_note: note.trim(), ...(initialCorrection?.id ? { supersedes_id: initialCorrection.id } : {}),
     };
     try {
-      await saveMemoryCorrection(storyId, kind, entityKey ?? name, clear && tagField ? '' : draft.trim(), options);
+      await saveMemoryCorrection(storyId, kind, entityKey ?? activeName, clear && tagField ? '' : draft.trim(), options);
       toast.success(scope === 'chapter' ? `已纠正第 ${chapterNumber ?? ''} 章记忆` : '已保存作者固定设定');
       onSaved(); onClose();
     } catch (cause) {
@@ -52,9 +55,24 @@ export default function MemoryCorrectionEditor({ storyId, name, kind = 'characte
     } finally { setSaving(false); }
   };
 
-  return <AppModal title={`纠正记忆 · ${name}`} size="sm" onClose={onClose} closeDisabled={saving}
+  return <AppModal title={`纠正记忆 · ${activeName}`} size="sm" onClose={onClose} closeDisabled={saving}
     description="作者纠正优先于模型推断，原文和原提取结果保持可查看。">
     <form onSubmit={(event) => void submit(event)} className="space-y-4 px-5 py-4 text-[13px]">
+      {kind === 'character' && nameOptions && nameOptions.length > 0 && (
+        <label className="block">关联角色
+          <select
+            aria-label="关联角色"
+            value={activeName}
+            disabled={saving}
+            onChange={(event) => setSelectedName(event.target.value)}
+            className="mt-1 block w-full rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-2"
+          >
+            {nameOptions.map((opt) => (
+              <option key={opt} value={opt}>{opt}</option>
+            ))}
+          </select>
+        </label>
+      )}
       {kind === 'character' && <fieldset><legend className="mb-2 font-semibold">生效范围</legend>
         <div className="flex flex-wrap gap-3">
           <label className="flex items-center gap-2"><input type="radio" name="correction-scope" value="chapter"

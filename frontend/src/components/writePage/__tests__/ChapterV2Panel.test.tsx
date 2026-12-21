@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import ChapterV2Panel from '../ChapterV2Panel';
-import { resetAssistantStore } from '../assistantStore';
+import { resetAssistantStore, useAssistantStore } from '../assistantStore';
 
 const mockGenerateShortOutline = vi.fn();
 const mockGenerateStoryBranches = vi.fn();
@@ -339,5 +339,65 @@ describe('ChapterV2Panel', () => {
       expect(mockReviewChapterEvidence).toHaveBeenCalledWith(7, 2, expect.any(String), 20);
       expect(screen.getByText(/异源复核 · 复核/)).toBeInTheDocument();
     });
+  });
+
+  it('审稿卡片支持「改记忆」打开纠正弹窗，且「角色声线」直跳统一角色面板', async () => {
+    const onOpenCharacters = vi.fn();
+    useAssistantStore.getState().bindActions({ onOpenCharacters });
+
+    mockGetV2ChapterState.mockResolvedValue({
+      chapter: 2,
+      chapter_id: 22,
+      source_digest: 'a'.repeat(64),
+      canon_names: ['林晚', '顾沉舟'],
+      short_outline: [],
+      guidance: '',
+      upcoming_preview: '',
+      review: {
+        chapter: 2,
+        summary: '发现 2 条问题',
+        dropped_unverified: 0,
+        hygiene: [],
+        findings: [
+          {
+            id: 'ev-cont',
+            category: 'continuity',
+            severity: 'error',
+            title: '伤情矛盾',
+            quote: '林晚用完好左手拧开门锁',
+            description: '图谱记成了左利手未受伤',
+            suggestion: '核对前文伤情',
+            verified: true,
+            start: 0,
+            end: 10,
+          },
+          {
+            id: 'ev-bp',
+            category: 'blueprint',
+            severity: 'warning',
+            title: '遗漏章纲目标',
+            quote: '',
+            description: '尚未提到怀表',
+            suggestion: '补写拆表过程',
+            verified: false,
+            start: -1,
+            end: -1,
+          },
+        ],
+      },
+      exemptions: [],
+    });
+
+    const { unmount } = render(<ChapterV2Panel mode="outline" storyId={7} chapterNumber={2} />);
+    fireEvent.click(screen.getByRole('button', { name: /角色声线/ }));
+    expect(onOpenCharacters).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(<ChapterV2Panel mode="review" storyId={7} chapterNumber={2} />);
+    const fixMemButtons = await screen.findAllByRole('button', { name: /改记忆/ });
+    // blueprint 类不展示「改记忆」
+    expect(fixMemButtons).toHaveLength(1);
+    fireEvent.click(fixMemButtons[0]);
+    expect(await screen.findByText('纠正记忆 · 林晚')).toBeInTheDocument();
   });
 });

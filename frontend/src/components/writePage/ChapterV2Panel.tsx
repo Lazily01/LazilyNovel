@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
+  Database,
   FileSearch,
   GitBranch,
   ListOrdered,
@@ -56,7 +57,7 @@ import { listLLMEndpoints, type LLMEndpoint } from '../../lib/api/llmEndpoints';
 import { errorMessage } from '../../lib/errors';
 import { useAssistantStore } from './assistantStore';
 import StageSkillsModal from './StageSkillsModal';
-import CharacterVoiceModal from './CharacterVoiceModal';
+import MemoryCorrectionEditor from './MemoryCorrectionEditor';
 import './chapter-v2.css';
 
 const CAT_LABEL: Record<string, string> = {
@@ -145,6 +146,10 @@ export default function ChapterV2Panel({
   const draftMode = useAssistantStore((s) => s.draftMode);
   const setDraftMode = useAssistantStore((s) => s.setDraftMode);
   const outlineTriggerNonce = useAssistantStore((s) => s.outlineTriggerNonce);
+  const blueprintRevision = useAssistantStore((s) => s.blueprintRevision);
+  const sessionChapterId = useAssistantStore((s) => s.session.currentChapterId);
+  const onOpenCharacters = useAssistantStore((s) => s.actions.onOpenCharacters);
+  const onMemoryCorrected = useAssistantStore((s) => s.actions.onMemoryCorrected);
 
   const [items, setItems] = useState<ShortOutlineItem[]>([]);
   const [upcomingPreview, setUpcomingPreview] = useState('');
@@ -153,7 +158,14 @@ export default function ChapterV2Panel({
   const [drafting, setDrafting] = useState(false);
   const [hygiene, setHygiene] = useState<HygieneWarning[]>([]);
   const [skillsOpen, setSkillsOpen] = useState(false);
-  const [voicesOpen, setVoicesOpen] = useState(false);
+  const [stateChapterId, setStateChapterId] = useState<number | null>(null);
+  const [stateSourceDigest, setStateSourceDigest] = useState('');
+  const [canonNames, setCanonNames] = useState<string[]>([]);
+  const [memoryTarget, setMemoryTarget] = useState<{
+    name: string;
+    initialText: string;
+    nameOptions?: string[];
+  } | null>(null);
   const [branches, setBranches] = useState<BranchCard[]>([]);
   const [branching, setBranching] = useState(false);
   const [lengthDiff, setLengthDiff] = useState<{ data?: LengthAdjustResponse; loading?: boolean; adopted?: boolean }>({});
@@ -223,11 +235,18 @@ export default function ChapterV2Panel({
     setProseLint(null);
     setIgnoredLintIds({});
     setPolishMap({});
+    setStateChapterId(null);
+    setStateSourceDigest('');
+    setCanonNames([]);
+    setMemoryTarget(null);
 
     void getV2ChapterState(storyId, chapterNumber)
       .then((state) => {
         if (cancelled) return;
         loadedStateRef.current = true;
+        if (typeof state.chapter_id === 'number') setStateChapterId(state.chapter_id);
+        if (typeof state.source_digest === 'string') setStateSourceDigest(state.source_digest);
+        if (Array.isArray(state.canon_names)) setCanonNames(state.canon_names);
         if (Array.isArray(state.short_outline) && state.short_outline.length > 0) {
           setItems(state.short_outline.slice(0, 6));
           saveOutlineLocal(storyId, chapterNumber, state.short_outline.slice(0, 6));
@@ -246,7 +265,7 @@ export default function ChapterV2Panel({
     return () => {
       cancelled = true;
     };
-  }, [storyId, chapterNumber]);
+  }, [storyId, chapterNumber, blueprintRevision]);
 
   // 正文变化后标记审稿快照是否过期（通过 prose_sha256）
   useEffect(() => {
@@ -692,15 +711,17 @@ export default function ChapterV2Panel({
               <div className="cv2-sub">第 {chapterNumber} 章 · 最多 6 条（自动保存 · 计划 ≠ 事实）</div>
             </div>
             <div className="cv2-head-actions">
-              <button
-                type="button"
-                className="cv2-btn sm"
-                title="编辑主要角色说话习惯与典型台词"
-                aria-label="角色声线"
-                onClick={() => setVoicesOpen(true)}
-              >
-                <MessageSquareQuote size={11} /> 声线
-              </button>
+              {onOpenCharacters && (
+                <button
+                  type="button"
+                  className="cv2-btn sm"
+                  title="打开统一角色面板编辑人设与说话声线"
+                  aria-label="角色声线"
+                  onClick={() => onOpenCharacters()}
+                >
+                  <MessageSquareQuote size={11} /> 角色声线
+                </button>
+              )}
               <button
                 type="button"
                 className="cv2-btn sm"
@@ -856,7 +877,6 @@ export default function ChapterV2Panel({
         </div>
 
         {skillsOpen && <StageSkillsModal storyId={storyId} onClose={() => setSkillsOpen(false)} />}
-        {voicesOpen && <CharacterVoiceModal storyId={storyId} onClose={() => setVoicesOpen(false)} />}
       </div>
     );
   }
@@ -867,6 +887,19 @@ export default function ChapterV2Panel({
   const errorCount = activeFindings.filter((f) => f.severity === 'error').length;
   const warnCount = activeFindings.filter((f) => f.severity === 'warning').length;
   const summaryTone = !review ? '' : errorCount > 0 ? 'error' : warnCount === 0 ? 'pass' : '';
+
+  const handleOpenMemoryCorrection = (f: EvidenceFinding) => {
+    const haystack = `${f.quote || ''} ${f.title || ''} ${f.description || ''}`;
+    const matched = canonNames.find((nm) => nm && haystack.includes(nm));
+    const options = canonNames.length > 0 ? canonNames : undefined;
+    const targetName = matched || canonNames[0] || '全书设定';
+    const note = [f.description, f.suggestion ? `参考：${f.suggestion}` : ''].filter(Boolean).join('\n');
+    setMemoryTarget({
+      name: targetName,
+      initialText: note.slice(0, 400),
+      nameOptions: options && options.length > 1 ? options : undefined,
+    });
+  };
 
   const renderFindingCard = (f: EvidenceFinding) => {
     const isExempted = Boolean(f.exempted);
@@ -908,6 +941,16 @@ export default function ChapterV2Panel({
               >
                 {diffState?.loading ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
                 生成修改对比
+              </button>
+            )}
+            {f.category !== 'blueprint' && (
+              <button
+                type="button"
+                className="cv2-btn sm"
+                title="若判断为记忆抽取有误而非正文问题，直接修正记忆"
+                onClick={() => handleOpenMemoryCorrection(f)}
+              >
+                <Database size={11} /> 改记忆
               </button>
             )}
             <button type="button" className="cv2-btn sm" onClick={() => void handleExemptFinding(f)}>
@@ -1165,7 +1208,24 @@ export default function ChapterV2Panel({
       </div>
 
       {skillsOpen && <StageSkillsModal storyId={storyId} onClose={() => setSkillsOpen(false)} />}
-      {voicesOpen && <CharacterVoiceModal storyId={storyId} onClose={() => setVoicesOpen(false)} />}
+      {memoryTarget && (
+        <MemoryCorrectionEditor
+          storyId={storyId}
+          name={memoryTarget.name}
+          nameOptions={memoryTarget.nameOptions}
+          kind="character"
+          initialText={memoryTarget.initialText}
+          chapterId={sessionChapterId ?? stateChapterId}
+          chapterNumber={chapterNumber}
+          sourceDigest={stateSourceDigest || undefined}
+          onClose={() => setMemoryTarget(null)}
+          onSaved={() => {
+            onMemoryCorrected?.();
+            setReviewStale(true);
+            toast.info('已更新记忆，建议重新审稿以应用最新事实');
+          }}
+        />
+      )}
     </div>
   );
 }

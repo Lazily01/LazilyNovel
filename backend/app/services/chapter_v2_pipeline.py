@@ -308,11 +308,54 @@ def _genre_voice_hint(genre: str) -> str:
     return ""
 
 
-def _character_anchors(bp: dict, bible: dict) -> str:
-    """简洁列出主要角色、当前状态与可选 2 行说话毛病卡（<= 1400 字）。"""
+def _parse_profile_characters(raw: str | None) -> list[dict[str, Any]]:
+    """从 Story.character_profiles JSON 中提取结构化角色列表（自由文本时安静返回空列表）。"""
+    import json
+
+    text = (raw or "").strip()
+    if not text or text[0] not in "{[":
+        return []
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    if isinstance(parsed, dict):
+        items = parsed.get("characters")
+    elif isinstance(parsed, list):
+        items = parsed
+    else:
+        return []
+    if not isinstance(items, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if name:
+            out.append(item)
+    return out
+
+
+def _character_anchors(
+    bp: dict,
+    bible: dict,
+    profile_chars: list[dict[str, Any]] | None = None,
+) -> str:
+    """简洁列出主要角色、当前状态与可选 2 行说话毛病卡（合并蓝图、圣经与角色档案，<= 1500 字）。"""
+    profile_by_name = {
+        str(c.get("name") or "").strip(): c
+        for c in (profile_chars or [])
+        if isinstance(c, dict) and str(c.get("name") or "").strip()
+    }
     rows: list[str] = []
     seen: set[str] = set()
-    for src in (bp.get("characters_state") or [], (bible.get("creation_contract") or {}).get("characters") or []):
+    sources = (
+        bp.get("characters_state") or [],
+        (bible.get("creation_contract") or {}).get("characters") or [],
+        profile_chars or [],
+    )
+    for src in sources:
         if not isinstance(src, list):
             continue
         for c in src:
@@ -322,10 +365,34 @@ def _character_anchors(bp: dict, bible: dict) -> str:
             if not name or name in seen:
                 continue
             seen.add(name)
-            role = str(c.get("role") or c.get("role_type") or "").strip()
-            state = str(c.get("state") or c.get("current_state") or c.get("motivation") or "").strip()
-            habit = str(c.get("speech_habit") or c.get("voice") or "").strip()
-            sample = str(c.get("voice_sample") or c.get("catchphrase") or "").strip()
+            prof = profile_by_name.get(name) or {}
+            role = str(c.get("role") or c.get("role_type") or c.get("roleType") or prof.get("roleType") or "").strip()
+            if role == "main":
+                role = "主要角色"
+            elif role == "secondary":
+                role = "次要角色"
+            state = str(
+                c.get("state")
+                or c.get("current_state")
+                or c.get("motivation")
+                or c.get("personality")
+                or prof.get("personality")
+                or ""
+            ).strip()
+            habit = str(
+                c.get("speech_habit")
+                or c.get("voice")
+                or c.get("speechHabit")
+                or prof.get("speechHabit")
+                or ""
+            ).strip()
+            sample = str(
+                c.get("voice_sample")
+                or c.get("catchphrase")
+                or c.get("voiceSample")
+                or prof.get("voiceSample")
+                or ""
+            ).strip()
             desc = f"{name}"
             if role:
                 desc += f"（{role}）"
@@ -341,7 +408,7 @@ def _character_anchors(bp: dict, bible: dict) -> str:
                 break
         if len(rows) >= 10:
             break
-    return "\n".join(rows)[:1400]
+    return "\n".join(rows)[:1500]
 
 
 def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> dict[str, Any]:
@@ -372,6 +439,8 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
 
     prev_text = ""
     prev_raw = ""
+    prev_html = ""
+    prev_chapter_id: int | None = None
     prev_texts: list[str] = []
     if chapter_number > 1:
         recent_rows = (
@@ -392,9 +461,24 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
             if plain.strip():
                 prev_texts.append(plain)
             if row.chapter_number == chapter_number - 1:
+                prev_chapter_id = row.id
+                prev_html = row.novel_content
                 prev_raw = plain
                 prev_text = prev_raw if len(prev_raw) <= 6000 else prev_raw[:2500] + "\n……（中段略）……\n" + prev_raw[-3500:]
     freshness_memo = build_prewrite_freshness_memo(prev_texts, chapter_number)
+    profile_chars = _parse_profile_characters(getattr(story, "character_profiles", None))
+    style_note = _build_style_expression_note(db, story)
+    style_reference = ""
+    if "声线参考" not in style_note and chapter_number > 1:
+        try:
+            from app.services.conversation_tools.writing._context import _load_style_reference
+
+            ref = _load_style_reference(db, story_id, chapter_number).strip()
+            # 若选中的样章就是当前已完整传入的上一章开头/片段，不再重复塞入浪费上下文
+            if ref and (not prev_text or ref[:120] not in prev_text):
+                style_reference = ref[:650]
+        except Exception as exc:  # noqa: BLE001 文风参考优雅降级
+            logger.debug("v2 样章声线参考跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
     upcoming_lines: list[str] = []
     for up in upcoming_nodes:
@@ -435,6 +519,14 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
     if not protagonist_name:
         protagonist_name = pov_name
 
+    canon_names: list[str] = []
+    for src in (bp.get("characters_state") or [], profile_chars):
+        for c in src:
+            if isinstance(c, dict):
+                nm = str(c.get("name") or "").strip()
+                if nm and nm not in canon_names:
+                    canon_names.append(nm)
+
     return {
         "story_id": story_id,
         "chapter_id": chapter.id if chapter else None,
@@ -449,6 +541,8 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "card": card,
         "card_text": card_text,
         "prev_node_summary": str((prev_node or {}).get("summary") or (prev_node or {}).get("story") or "")[:300],
+        "prev_chapter_id": prev_chapter_id,
+        "prev_html": prev_html,
         "prev_text": prev_text,
         "prev_texts": prev_texts,
         "prev_chapter_sha256": compute_prose_sha256(prev_raw) if prev_raw else "",
@@ -456,18 +550,19 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "genre_voice_hint": _genre_voice_hint(story.genre or ""),
         "upcoming_preview": upcoming_preview,
         "epistemic_guard": "\n".join(f"- {ln}" for ln in epistemic_lines)[:700],
-        "characters_text": _character_anchors(bp, bible),
+        "characters_text": _character_anchors(bp, bible, profile_chars),
         "world_rules": "\n".join(f"- {r[:160]}" for r in rules_list),
-        "style_note": _build_style_expression_note(db, story),
+        "style_note": style_note,
+        "style_reference": style_reference,
         "stage_skills": stage_skills,
         "target_words": target_words,
-        "canon_names": [
-            str(c.get("name") or "").strip()
-            for c in (bp.get("characters_state") or [])
-            if isinstance(c, dict) and str(c.get("name") or "").strip()
-        ],
+        "canon_names": canon_names,
         "existing_body": html_to_plain(chapter.novel_content or "") if chapter and chapter.novel_content else "",
         # 异步长程记忆槽（sync 调用为空串，async 调用自动填充且严格切片到 chapter_number - 1）
+        "memory_author_settings": "",
+        "memory_prev_setting": "",
+        "memory_prev_setting_has_time": False,
+        "memory_prev_affect": "",
         "memory_item_anchor": "",
         "memory_foreshadow_plan": "",
         "memory_core_anchor": "",
@@ -504,6 +599,30 @@ async def load_v2_chapter_context_async(
     source = "\n".join(p for p in (ctx["summary"], ctx["card_text"], ctx["prev_text"][-1200:]) if p).strip()
     protagonist_name = str(ctx.get("protagonist_name") or "").strip()
 
+    # 0. 作者永久固定设定（MemoryCorrectionEditor scope='story'，全章最高优先级）
+    try:
+        from app.services import memory_facts
+
+        world = await memory_facts.get_story_world_state(
+            story_id,
+            chapter_end=max(0, chapter_number - 1),
+            include_planned_foreshadowing=False,
+        )
+        as_lines: list[str] = []
+        for ch_item in (world.get("characters") or []):
+            if not isinstance(ch_item, dict):
+                continue
+            settings = [str(s).strip() for s in (ch_item.get("author_settings") or []) if str(s).strip()]
+            nm = str(ch_item.get("name") or "").strip()
+            if nm and settings:
+                as_lines.append(f"- {nm}：{'；'.join(settings[:4])}")
+            if len(as_lines) >= 8:
+                break
+        if as_lines:
+            ctx["memory_author_settings"] = "\n".join(as_lines)[:650]
+    except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+        logger.debug("v2 作者固定设定跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
     # 1. 圣经伏笔计划（标注为 [计划]，严格区别于已发生事实）
     try:
         from app.services.conversation_tools.anchors import _build_bible_anchor
@@ -516,6 +635,76 @@ async def load_v2_chapter_context_async(
 
     if chapter_number <= 1:
         return ctx
+
+    # 1.5 上章核验场景（时间/地点/环境）与上章人物情绪态度（源指纹严格校验）
+    prev_html = str(ctx.get("prev_html") or "")
+    prev_chapter_id = ctx.get("prev_chapter_id")
+    if prev_html:
+        try:
+            from app.services import memory_facts
+            from app.services.writing_context import chapter_scene_settings, chapter_setting
+
+            prev_fact = await memory_facts.get_chapter_memory_fact(story_id, chapter_number - 1)
+            if prev_fact is not None:
+                setting = chapter_setting(prev_html, prev_fact)
+                scenes = chapter_scene_settings(prev_html, prev_fact)
+                s_parts: list[str] = []
+                if setting.get("time"):
+                    s_parts.append(f"时间：{setting['time']}")
+                    ctx["memory_prev_setting_has_time"] = True
+                if setting.get("location"):
+                    s_parts.append(f"地点：{setting['location']}")
+                if setting.get("environment"):
+                    s_parts.append(f"环境：{setting['environment'][:60]}")
+                if s_parts:
+                    extra_scene = ""
+                    if len(scenes) >= 2:
+                        prior_loc = str(scenes[-2].get("location") or "").strip()
+                        if prior_loc and prior_loc != setting.get("location"):
+                            extra_scene = f"（前段场景：{prior_loc}）"
+                    ctx["memory_prev_setting"] = (" / ".join(s_parts) + extra_scene)[:220]
+
+                obs = await memory_facts.get_chapter_observation_entries(
+                    story_id,
+                    chapter_number - 1,
+                    fact=prev_fact,
+                    content=prev_html,
+                    chapter_id=prev_chapter_id,
+                )
+                aff_lines: list[str] = []
+                for nm, entry in (obs or {}).items():
+                    if not isinstance(entry, dict):
+                        continue
+                    emos = [
+                        str(e.get("label") or "").strip()
+                        for e in (entry.get("emotions") or [])
+                        if isinstance(e, dict) and str(e.get("label") or "").strip()
+                    ][:3]
+                    atts = [
+                        f"对{str(a.get('target') or '').strip()}={str(a.get('label') or '').strip()}"
+                        for a in (entry.get("attitudes") or [])
+                        if isinstance(a, dict) and str(a.get("target") or "").strip() and str(a.get("label") or "").strip()
+                    ][:3]
+                    notes = [
+                        str(n).strip()
+                        for n in (entry.get("author_observation_notes") or [])
+                        if str(n).strip()
+                    ][:2]
+                    segs: list[str] = []
+                    if emos:
+                        segs.append("情绪：" + "、".join(emos))
+                    if atts:
+                        segs.append("态度：" + "、".join(atts))
+                    if notes:
+                        segs.append("作者备注：" + "；".join(notes))
+                    if segs:
+                        aff_lines.append(f"- {nm}（{'；'.join(segs)}）")
+                    if len(aff_lines) >= 6:
+                        break
+                if aff_lines:
+                    ctx["memory_prev_affect"] = "\n".join(aff_lines)[:500]
+        except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+            logger.debug("v2 上章核验场景/情绪跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
     # 2. 长程道具归属轨迹与不可逆毁损/封禁设施（Ch1 ~ N-1）
     try:
@@ -599,6 +788,10 @@ async def load_v2_chapter_context_async(
 def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
     """按优先级输出严格边界的长程记忆块（零空块，避免稀释注意）。"""
     blocks: list[str] = []
+    if ctx.get("memory_author_settings"):
+        blocks.append(f"【作者固定设定（最高优先级，覆盖自动提取与模型推断）】\n{ctx['memory_author_settings']}")
+    if ctx.get("memory_prev_affect"):
+        blocks.append(f"【上章核验情绪与态度（仅上章观察，允许本章自然演进，非永久人设）】\n{ctx['memory_prev_affect']}")
     if ctx.get("memory_item_anchor"):
         blocks.append(f"【道具与设施硬约束（截至第{max(0, ctx['chapter_number'] - 1)}章）】\n{ctx['memory_item_anchor']}")
     if ctx.get("memory_pending_fs"):
@@ -744,6 +937,8 @@ def _build_transition_handoff(ctx: dict[str, Any]) -> str:
     """零 LLM 生成章节边界交接与状态转移卡（前置 / 必达 / 严禁 / 时间地名，<= 560 字）。"""
     lines: list[str] = []
     card = ctx.get("card") if isinstance(ctx.get("card"), dict) else {}
+    if ctx.get("memory_prev_setting"):
+        lines.append(f"上章核验场景：{ctx['memory_prev_setting']}")
     if int(ctx.get("chapter_number") or 1) > 1 and ctx.get("prev_text"):
         paras = [p.strip() for p in re.split(r"\n\s*\n", str(ctx["prev_text"])) if p.strip()]
         if paras:
@@ -754,7 +949,7 @@ def _build_transition_handoff(ctx: dict[str, Any]) -> str:
         if present:
             lines.append("上章结尾仍在场/被提及：" + "、".join(present))
     time_cues, place_cues = _extract_time_place_cues(ctx)
-    if time_cues:
+    if time_cues and not ctx.get("memory_prev_setting_has_time"):
         lines.append("时间承接锚点：上章提及「" + " / ".join(time_cues) + "」，本章“几天前/昨天/几点”须对表一致")
     if place_cues:
         lines.append("地名一致性锚点：" + "、".join(place_cues) + "（勿混写近似市名/地名）")
@@ -822,6 +1017,8 @@ def build_v2_draft_prompt(
         parts.append(f"【题材表达倾向】\n{ctx['genre_voice_hint']}")
     if ctx["style_note"]:
         parts.append(f"【表达风格提示（只影响文气与口吻，不改动事实）】\n{ctx['style_note']}")
+    if ctx.get("style_reference"):
+        parts.append(f"【样章声线参考（只学叙述口吻与节奏，不抄情节）】\n{ctx['style_reference']}")
     drafting_skill = str((ctx.get("stage_skills") or {}).get("drafting") or "").strip()
     if drafting_skill:
         parts.append(f"【起草阶段写作技能（仅影响表达与技法，不得改动事实或避让边界）】\n{drafting_skill}")

@@ -132,3 +132,58 @@ def test_versioned_exemption_survives_rereview_and_flags_stale_rule_version():
         remaining = state.remove_chapter_exemption(db, story_id, 1, added["key"])
         db.commit()
         assert remaining == []
+
+
+def test_get_v2_chapter_state_returns_digest_and_syncs_profile_voices():
+    import hashlib
+    import json
+
+    from app.routers.stories.characters import _sync_character_voices_to_blueprint
+    from app.services.blueprint_service import get_story_blueprint, save_story_blueprint
+    from shared.plain_text import html_to_plain
+
+    story_id = _mk_user_and_story()
+    with SessionLocal() as db:
+        story = db.get(Story, story_id)
+        profiles = json.dumps({
+            "version": 1,
+            "characters": [
+                {
+                    "id": "p1",
+                    "name": "林晚",
+                    "roleType": "main",
+                    "gender": "女",
+                    "tag": "主角",
+                    "personality": "冷静",
+                    "speechHabit": "爱反问",
+                    "voiceSample": "“证据呢？”",
+                },
+                {
+                    "id": "p2",
+                    "name": "沈策",
+                    "roleType": "secondary",
+                    "gender": "男",
+                    "tag": "同事",
+                    "personality": "急躁",
+                },
+            ],
+        }, ensure_ascii=False)
+        story.character_profiles = profiles
+        save_story_blueprint(db, story_id, {"characters_state": [{"name": "林晚", "role": "主角", "state": "值班"}]})
+        ch = Chapter(story_id=story_id, chapter_number=2, title="碎表", novel_content="<p>门没锁。</p>")
+        db.add(ch)
+        db.commit()
+
+        _sync_character_voices_to_blueprint(db, story_id, profiles)
+        db.commit()
+
+        bp = get_story_blueprint(db, story_id)
+        lin = next(c for c in bp["characters_state"] if c["name"] == "林晚")
+        assert lin["speech_habit"] == "爱反问"
+        assert lin["voice_sample"] == "“证据呢？”"
+
+        st = state.get_v2_chapter_state(db, story_id, 2)
+        assert st["chapter_id"] == ch.id
+        expected_digest = hashlib.sha256(html_to_plain("<p>门没锁。</p>").encode("utf-8")).hexdigest()
+        assert st["source_digest"] == expected_digest
+        assert st["canon_names"] == ["林晚", "沈策"]

@@ -875,6 +875,7 @@ export default function WritePage({
   // 不再向 RightAssistant 拼装 20+ props
   const setSession = useAssistantStore((s) => s.setSession);
   const bindActions = useAssistantStore((s) => s.bindActions);
+  const bumpBlueprintRevision = useAssistantStore((s) => s.bumpBlueprintRevision);
   useEffect(() => {
     setSession({ storyId: story.id, getChapterContent });
   }, [story.id, getChapterContent, setSession]);
@@ -905,12 +906,19 @@ export default function WritePage({
       ed.commands.setContent(html, false);
       editorContentChapterIdRef.current = targetId;
       const t = ed.getText();
-      setWordCount(t.replace(/\s+/g, '').length);
+      const wc = t.replace(/\s+/g, '').length;
+      setWordCount(wc);
+      setChapters((prev) => prev.map((c) => (c.id === targetId ? { ...c, novel_content: html, word_count: wc } : c)));
+      onDraftChange?.(targetId, html);
       setSaveState('saving');
       debouncedSave(targetId, html);
-      void debouncedSave.flush();
+      const flushRes = debouncedSave.flush();
+      void Promise.resolve(flushRes).finally(() => {
+        setGraphRefreshKey((k) => k + 1);
+        bumpBlueprintRevision();
+      });
     }
-  }, [debouncedSave, releaseAIEditorLock]);
+  }, [debouncedSave, releaseAIEditorLock, onDraftChange, bumpBlueprintRevision]);
 
   const handleLocateQuote = useCallback((quote: string) => {
     highlightNonceRef.current += 1;
@@ -987,6 +995,8 @@ export default function WritePage({
       onV2DraftCommit: handleV2DraftCommit,
       onLocateQuote: handleLocateQuote,
       onApplyParagraphDiff: handleApplyParagraphDiff,
+      onOpenCharacters: characterCRUD.handleOpenCharacterList,
+      onMemoryCorrected: () => setGraphRefreshKey((k) => k + 1),
       onStyleTemplateChanged: (id: number | null) => setStyleTemplateId(id),
       onOpenPostInterview: postWriteNudge.openModal,
       onSnoozePostNudge: (nextThreshold: number) => { void postWriteNudge.snoozeToFive(nextThreshold); },
@@ -1003,6 +1013,7 @@ export default function WritePage({
     handleV2DraftCommit,
     handleLocateQuote,
     handleApplyParagraphDiff,
+    characterCRUD.handleOpenCharacterList,
     setPendingAskQuote,
     postWriteNudge.openModal,
     postWriteNudge.snoozeToFive,
@@ -1247,7 +1258,11 @@ export default function WritePage({
         storyTitle={story.title}
         onClose={postWriteNudge.closeModal}
         onSnoozeThreshold={(n) => { void postWriteNudge.snoozeToFive(n); }}
-        onCommitted={postWriteNudge.handleCommitted}
+        onCommitted={(nodes) => {
+          postWriteNudge.handleCommitted(nodes);
+          bumpBlueprintRevision();
+          setGraphRefreshKey((k) => k + 1);
+        }}
       />
     </div>
   );

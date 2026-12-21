@@ -38,6 +38,8 @@ export interface AssistantActions {
   onV2DraftCommit?: (chapterNumber: number, plainText: string) => void;
   onLocateQuote?: (quote: string) => void;
   onApplyParagraphDiff?: (before: string, after: string) => boolean;
+  onOpenCharacters?: () => void;
+  onMemoryCorrected?: () => void;
   onStyleTemplateChanged?: (templateId: number | null) => void;
   onOpenPostInterview?: () => void;
   onSnoozePostNudge?: (nextThreshold: number) => void;
@@ -90,6 +92,9 @@ interface AssistantStore {
   /** 从蓝图弹窗跳转过来时指定要生成短细纲的章节号 */
   outlineTriggerNonce: number;
   requestShortOutline: (chapterNumber?: number) => void;
+  /** 读后访谈/蓝图提交后递增：通知 v2 面板刷新状态与角色列表 */
+  blueprintRevision: number;
+  bumpBlueprintRevision: () => void;
   /** 记忆 Tab 内打开的「更多分析」子面板 key（详情弹窗用） */
   activePanel: string | null;
   setActivePanel: (panel: string | null) => void;
@@ -131,6 +136,8 @@ export const useAssistantStore = create<AssistantStore>((set) => ({
     chatSubTab: 'outline',
     outlineTriggerNonce: s.outlineTriggerNonce + 1,
   })),
+  blueprintRevision: 0,
+  bumpBlueprintRevision: () => set((s) => ({ blueprintRevision: s.blueprintRevision + 1 })),
   activePanel: null,
   setActivePanel: (panel) => set({ activePanel: panel }),
   openChatTab: () => set({ activeTab: 'chat', activePanel: null }),
@@ -151,6 +158,7 @@ export function resetAssistantStore(): void {
     chatSubTab: 'chat',
     activePanel: null,
     outlineTriggerNonce: 0,
+    blueprintRevision: 0,
     session: EMPTY_SESSION,
     actions: {},
     pendingAskQuote: null,

@@ -385,22 +385,44 @@ def get_character_voices_endpoint(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    """读取主要角色的 2 行说话毛病卡（复用蓝图 characters_state，零迁移）。"""
+    """读取主要角色的 2 行说话毛病卡（合并蓝图 characters_state 与角色档案，零迁移）。"""
     from app.services.blueprint_service import get_story_blueprint
+    from app.services.chapter_v2_pipeline import _parse_profile_characters
 
     bp = get_story_blueprint(db, story.id) or {}
+    profile_chars = _parse_profile_characters(getattr(story, "character_profiles", None))
+    prof_by_name = {
+        str(p.get("name") or "").strip(): p
+        for p in profile_chars
+        if str(p.get("name") or "").strip()
+    }
     voices: list[dict[str, str]] = []
+    seen: set[str] = set()
     for c in bp.get("characters_state") or []:
         if not isinstance(c, dict):
             continue
         name = str(c.get("name") or "").strip()
-        if not name:
+        if not name or name in seen:
             continue
+        seen.add(name)
+        prof = prof_by_name.get(name) or {}
         voices.append({
             "name": name,
-            "role": str(c.get("role") or c.get("role_type") or "").strip(),
-            "speech_habit": str(c.get("speech_habit") or c.get("voice") or "").strip(),
-            "voice_sample": str(c.get("voice_sample") or c.get("catchphrase") or "").strip(),
+            "role": str(c.get("role") or c.get("role_type") or prof.get("roleType") or "").strip(),
+            "speech_habit": str(c.get("speech_habit") or c.get("voice") or prof.get("speechHabit") or "").strip(),
+            "voice_sample": str(c.get("voice_sample") or c.get("catchphrase") or prof.get("voiceSample") or "").strip(),
+        })
+    for prof in profile_chars:
+        name = str(prof.get("name") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        role_raw = str(prof.get("roleType") or "").strip()
+        voices.append({
+            "name": name,
+            "role": "主要角色" if role_raw == "main" else "次要角色" if role_raw == "secondary" else role_raw,
+            "speech_habit": str(prof.get("speechHabit") or "").strip(),
+            "voice_sample": str(prof.get("voiceSample") or "").strip(),
         })
     return {"story_id": story.id, "voices": voices}
 
@@ -411,7 +433,8 @@ def save_character_voices_endpoint(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    """保存主要角色的说话习惯与典型台词样例（零迁移写回蓝图 characters_state）。"""
+    """保存主要角色的说话习惯与典型台词样例（同步写回蓝图 characters_state 与角色档案 JSON）。"""
+    import json
     from app.services.blueprint_service import get_story_blueprint, save_story_blueprint
 
     bp = get_story_blueprint(db, story.id) or {}
@@ -421,19 +444,42 @@ def save_character_voices_endpoint(
         for c in chars
         if isinstance(c, dict) and str(c.get("name") or "").strip()
     }
+    updates: dict[str, tuple[str, str]] = {}
     for v in body.voices:
         name = v.name.strip()[:60]
         if not name:
             continue
+        habit = v.speech_habit.strip()[:120]
+        sample = v.voice_sample.strip()[:120]
+        updates[name] = (habit, sample)
         target = by_name.get(name)
         if target is None:
             target = {"name": name, "role": "", "state": ""}
             chars.append(target)
             by_name[name] = target
-        target["speech_habit"] = v.speech_habit.strip()[:120]
-        target["voice_sample"] = v.voice_sample.strip()[:120]
+        target["speech_habit"] = habit
+        target["voice_sample"] = sample
     bp["characters_state"] = chars
     version = save_story_blueprint(db, story.id, bp, base_version=bp.get("version"))
+
+    raw_prof = (getattr(story, "character_profiles", None) or "").strip()
+    if updates and raw_prof.startswith("{"):
+        try:
+            doc = json.loads(raw_prof)
+            if isinstance(doc, dict) and isinstance(doc.get("characters"), list):
+                touched = False
+                for p in doc["characters"]:
+                    if not isinstance(p, dict):
+                        continue
+                    nm = str(p.get("name") or "").strip()
+                    if nm in updates:
+                        p["speechHabit"], p["voiceSample"] = updates[nm]
+                        touched = True
+                if touched:
+                    story.character_profiles = json.dumps(doc, ensure_ascii=False, indent=2)
+        except (TypeError, ValueError):
+            pass
+
     db.commit()
     return {"ok": True, "version": version}
 

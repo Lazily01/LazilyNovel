@@ -269,6 +269,32 @@ export function CharacterEditPanel({ character, onBack, onSave, saving }: Charac
           <CharacterInput label="标签" value={draft.tag} onChange={(tag) => update({ tag })} />
           <CharacterTextarea label="背景" value={draft.background ?? ''} onChange={(background) => update({ background })} placeholder="填写角色过往经历、家庭、秘密、动机等" rows={4} />
           <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
+            <div>
+              <div className="text-sm font-bold text-stone-900">说话声线</div>
+              <div className="mt-0.5 text-xs text-stone-400">写正文时自动注入，区分角色口吻，避免全员慢半拍打哑谜</div>
+            </div>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-medium text-stone-600">说话习惯 / 口癖</span>
+              <input
+                value={draft.speechHabit ?? ''}
+                maxLength={120}
+                onChange={(event) => update({ speechHabit: event.target.value })}
+                className="h-10 w-full rounded-lg border border-stone-200 px-3 text-sm outline-none focus:border-emerald-400"
+                placeholder="例如：句短直给、爱反问、习惯先报具体数字"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-medium text-stone-600">典型台词样例</span>
+              <input
+                value={draft.voiceSample ?? ''}
+                maxLength={120}
+                onChange={(event) => update({ voiceSample: event.target.value })}
+                className="h-10 w-full rounded-lg border border-stone-200 px-3 text-sm outline-none focus:border-emerald-400"
+                placeholder="例如：“账不对，差三块二，别跟我扯大局。”"
+              />
+            </label>
+          </section>
+          <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
             <div className="text-sm font-bold text-stone-900">人物关系</div>
             <textarea
               value={draft.relationships ?? ''}

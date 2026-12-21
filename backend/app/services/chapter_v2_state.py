@@ -355,12 +355,41 @@ def save_evidence_review_state(
 
 
 def get_v2_chapter_state(db: Session, story_id: int, chapter_number: int) -> dict[str, Any]:
-    """一次读取该章已持久化的短细纲、最新举证审稿快照与作者豁免。"""
+    """一次读取该章已持久化的短细纲、最新举证审稿快照、作者豁免与记忆纠错锚点。"""
+    from shared.models.story import Story
+    from shared.plain_text import html_to_plain
+
     outline = get_short_outline_state(db, story_id, chapter_number)
     review = get_evidence_review_state(db, story_id, chapter_number)
     exemptions = get_chapter_exemptions(db, story_id, chapter_number)
+    ch = _resolve_chapter(db, story_id, chapter_number)
+    source_digest = ""
+    if ch is not None and ch.novel_content:
+        plain = html_to_plain(ch.novel_content)
+        source_digest = hashlib.sha256(plain.encode("utf-8")).hexdigest()
+
+    canon_names: list[str] = []
+    try:
+        from app.services.blueprint_service import get_story_blueprint
+        from app.services.chapter_v2_pipeline import _parse_profile_characters
+
+        bp = get_story_blueprint(db, story_id) or {}
+        story = db.get(Story, story_id)
+        profile_chars = _parse_profile_characters(getattr(story, "character_profiles", None))
+        for src in (bp.get("characters_state") or [], profile_chars):
+            for c in src:
+                if isinstance(c, dict):
+                    nm = str(c.get("name") or "").strip()
+                    if nm and nm not in canon_names:
+                        canon_names.append(nm)
+    except Exception:  # noqa: BLE001 角色列表缺失不阻塞状态读取
+        pass
+
     return {
         "chapter": chapter_number,
+        "chapter_id": ch.id if ch is not None else None,
+        "source_digest": source_digest,
+        "canon_names": canon_names,
         "short_outline": outline["items"],
         "guidance": outline["guidance"],
         "upcoming_preview": outline["upcoming_preview"],

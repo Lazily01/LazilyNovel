@@ -406,3 +406,65 @@ async def test_stream_single_pass_respects_disable_thinking_false():
         chunks = [d async for d in v2.stream_chapter_single_pass(_mock_ctx(), cfg, disable_reasoning=True)]
     assert chunks == ["正文内容"]
     assert captured["kwargs"]["disable_reasoning"] is False
+
+
+def test_character_anchors_merge_profile_voices_and_fallback():
+    bp = {
+        "characters_state": [
+            {"name": "林晚", "role": "主角", "state": "值夜班"},
+        ]
+    }
+    raw_profiles = json.dumps({
+        "version": 1,
+        "characters": [
+            {
+                "id": "c1",
+                "name": "林晚",
+                "roleType": "main",
+                "gender": "女",
+                "tag": "冷静",
+                "personality": "谨慎",
+                "speechHabit": "先问细节再给结论",
+                "voiceSample": "“表停在几点，你再说一遍。”",
+            },
+            {
+                "id": "c2",
+                "name": "老周",
+                "roleType": "secondary",
+                "gender": "男",
+                "tag": "门卫",
+                "personality": "爱唠叨",
+                "speechHabit": "句尾带反问",
+                "voiceSample": "“这年头哪有半夜修表的？”",
+            },
+        ],
+    }, ensure_ascii=False)
+    profile_chars = v2._parse_profile_characters(raw_profiles)
+    anchors = v2._character_anchors(bp, {}, profile_chars)
+    assert "林晚（主角）：值夜班" in anchors
+    assert "先问细节再给结论" in anchors
+    assert "老周（次要角色）：爱唠叨" in anchors
+    assert "这年头哪有半夜修表的？" in anchors
+
+
+def test_fused_context_blocks_author_settings_scene_affect_and_style_reference():
+    ctx = _mock_ctx()
+    ctx["memory_author_settings"] = "- 林晚：左利手，从不用右手写字"
+    ctx["memory_prev_setting"] = "时间：凌晨两点 / 地点：记忆诊所前台 / 环境：雨声敲窗"
+    ctx["memory_prev_setting_has_time"] = True
+    ctx["memory_prev_affect"] = "- 林晚（情绪：戒备；态度：对顾沉舟=试探）"
+    ctx["style_reference"] = "走廊的感应灯慢了半拍，他把钥匙捏在指缝里，没急着拧锁。"
+
+    handoff = v2._build_transition_handoff(ctx)
+    assert "上章核验场景：时间：凌晨两点 / 地点：记忆诊所前台" in handoff
+    # 已有核验时间时不再追加正则时间猜测
+    assert "时间承接锚点" not in handoff
+
+    prompt = v2.build_v2_draft_prompt(ctx)
+    assert "【作者固定设定（最高优先级" in prompt
+    assert "左利手，从不用右手写字" in prompt
+    assert "【上章核验情绪与态度" in prompt
+    assert "对顾沉舟=试探" in prompt
+    assert "【样章声线参考" in prompt
+    assert "感应灯慢了半拍" in prompt
+
