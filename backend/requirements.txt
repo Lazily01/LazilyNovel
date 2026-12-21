@@ -15,7 +15,7 @@ fastapi>=0.120,<1.0
 # [浮动] pydantic-ai 2.x 的 web extra 要求 uvicorn>=0.38；此处原钉死 0.30.6，
 # 会让 pip 解析直接失败（ResolutionImpossible）—— CI 的 Install deps 就挂在这。
 # 本地 .venv 实测跑在 0.52.1，故放开下界。
-uvicorn[standard]>=0.38,<1.0
+uvicorn[standard]>=0.58.0,<1.0
 sse-starlette==2.1.3
 
 # ─── 数据库 ──────────────────────────────────────────
