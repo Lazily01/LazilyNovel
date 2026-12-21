@@ -76,7 +76,7 @@ _SLIM_WRITER_SYSTEM = """你是一位成熟的中文长篇小说作者。请根�
 1. 直接进入场景与行动，让人物的选择、停顿和具体细节带出情绪，少做旁白总结和说教式拔高。
 2. 对白贴合人物身份与当下算盘，用说话推进冲突或试探信息，不让角色站着背设定。
 3. 叙述自然克制，句子长短有变化；少堆砌刻意比喻，少重复同一生理反应或环境意象。自然段多数控制在 1~4 句，避免动辄超过 200 字的密实大段（不必强行一句一段）。
-4. 一章聚焦 1~2 个核心物件或动作线索呼应，不临时塞入功能重复的新道具；结尾落在一个具体动作、选择或未解悬念上，不画蛇添足另开新谜团。
+4. 一章聚焦 1~2 个核心物件或动作线索呼应，不临时塞入功能重复的新道具；场景切换后不再把上一空间的物件写进当前空间，随身道具须与前文一致，不凭空摸出未交代的物件；结尾落在一个具体动作、选择或未解悬念上，不画蛇添足另开新谜团。
 5. 严格守住本章主视角与信息权限，不要跳进别人心里替对方剧透秘密。
 6. 只输出小说正文：中文双引号“”，自然段落之间空一行，不要输出标题、小标题、字数统计或元说明。"""
 
@@ -144,7 +144,7 @@ _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。
 - character：人物知情越界（知道了不该知道的事）或行为状态无依据突变；
 - blueprint：遗漏本章明确要求的核心目标，或触犯避让项/提前剧透后续章内容；
 - recap：把前文已经演完的动作/对话在本章又重新演了一遍；
-- logic：本章内部出现明显因果断裂、动作先后倒置、同一物品同时出现在两处，**或数字/年限/日期/系统状态前后自相矛盾**（例如前文写“干了七年”，后文档案写“三年前入职”；或登录界面已显示个人缩写/信息，后文却说“系统里查无此人/没有任何记录”）。
+- logic：本章内部出现明显因果断裂、动作先后倒置、同一物品同时出现在两处、场景切换后的空间错位（如钻进室内后又凭空触及室外物件）或未交代来历的新道具突然出现，**或数字/年限/日期/系统状态前后自相矛盾**（例如前文写“干了七年”，后文档案写“三年前入职”；或登录界面已显示个人缩写/信息，后文却说“系统里查无此人/没有任何记录”）。
 
 只输出 JSON 对象，不要 markdown 代码块或解释：
 {
@@ -200,6 +200,60 @@ def _bounded_thinking_extra(cfg: TextModelConfig, budget_tokens: int) -> dict | 
     if caps.get("thinking_enabled_ok") is True and caps.get("reasoning_budget_supported") is not False:
         return {"thinking": {"type": "enabled", "budget_tokens": int(budget_tokens)}}
     return None
+
+
+async def _complete_with_bounded_thinking(
+    messages: list[dict[str, str]],
+    cfg: TextModelConfig,
+    *,
+    timeout: int,
+    max_tokens: int,
+    budget_tokens: int,
+) -> str:
+    """带自动降级的有上限思考调用。
+
+    未探测端点（reasoning_effort_supported 与 thinking_enabled_ok 均为 None）若因
+    无上限思考导致 EmptyModelResponse 或超时，自动回退一次关思考（不可关思考的模型
+    回退 reasoning_effort='low' 并抬高输出预算），避免普通用户忘记点「探测」直接报错。
+    """
+    caps = getattr(cfg, "capabilities", None)
+    caps_dict = caps if isinstance(caps, dict) else {}
+    extra = _bounded_thinking_extra(cfg, budget_tokens)
+    probed_thinking = (
+        caps_dict.get("reasoning_effort_supported") is not None
+        or caps_dict.get("thinking_enabled_ok") is not None
+    )
+    eff_max = max_tokens if caps_dict.get("disable_thinking") is not False else max(max_tokens, 6144)
+    try:
+        return await complete_chat(
+            messages,
+            cfg,
+            timeout=timeout,
+            max_tokens=eff_max,
+            extra_body=extra,
+            disable_reasoning=False,
+        )
+    except (EmptyModelResponse, TimeoutError, UpstreamError):
+        if probed_thinking:
+            raise
+        if caps_dict.get("disable_thinking") is not False:
+            logger.info("未探测端点 %s 思考模式异常，自动回退关思考重试", getattr(cfg, "model", ""))
+            return await complete_chat(
+                messages,
+                cfg,
+                timeout=timeout,
+                max_tokens=eff_max,
+                disable_reasoning=True,
+            )
+        logger.info("未探测端点 %s 思考模式异常，自动回退 reasoning_effort=low 重试", getattr(cfg, "model", ""))
+        return await complete_chat(
+            messages,
+            cfg,
+            timeout=timeout,
+            max_tokens=max(eff_max, 6144),
+            extra_body={"reasoning_effort": "low"},
+            disable_reasoning=False,
+        )
 
 
 def _strip_quota_lines(style_text: str) -> str:
@@ -297,14 +351,14 @@ def _build_style_expression_note(db: Session, story: Story) -> str:
 
 
 def _genre_voice_hint(genre: str) -> str:
-    """按题材松绑表达倾向：悬疑冷冽留白，都市/轻喜/爽文保留活人感与粗糙烟火气。"""
+    """按题材松绑表达倾向：悬疑冷冽留白，都市/轻喜/爽文强化对话推进与活人感。"""
     g = (genre or "").strip()
     if not g:
         return ""
     if any(k in g for k in ("悬疑", "推理", "惊悚", "诡异", "规则", "刑侦", "恐怖")):
-        return "冷冽克制、动作先于解释；少堆砌“像……”抒情比喻，别每章都停在沉默凝视的同一收尾。"
+        return "冷冽克制、动作先于解释；少堆砌“像……”抒情比喻，避免连续用“掌心/指尖发烫 + 关灯独处”同一模板收尾。"
     if any(k in g for k in ("都市", "喜剧", "轻喜", "沙雕", "穿书", "日常", "甜宠", "言情", "爽", "系统", "职场", "娱乐")):
-        return "保留接地气的活人感：允许自然简短的内心吐槽、口语毛边、群演即时反应与干脆利落的推进，不必端着写文艺散文。"
+        return "保留接地气的活人感与推进速度：多让人物在来回对话、试探与利益拉扯里推进情节，少用大段阴沉心理独白拖慢节奏；动作干脆，允许简短内心吐槽、自然口语毛边与群演反应，避免滑进闷冷的悬疑独处腔。"
     return ""
 
 
@@ -871,16 +925,15 @@ async def generate_short_outline(
     """生成 3~6 条可编辑写前短细纲（planning 阶段使用有上限思考策略）。"""
     user_prompt = _assemble_planning_payload(ctx, guidance=guidance)
     try:
-        raw = await complete_chat(
+        raw = await _complete_with_bounded_thinking(
             [
                 {"role": "system", "content": _SHORT_OUTLINE_SYSTEM},
                 {"role": "user", "content": user_prompt},
             ],
             cfg,
             timeout=90,
-            max_tokens=2600,
-            extra_body=_bounded_thinking_extra(cfg, 1024),
-            disable_reasoning=False,
+            max_tokens=3200,
+            budget_tokens=1024,
         )
     except EmptyModelResponse as exc:
         raise UpstreamError("写前短细纲生成返回空内容，请重试") from exc
@@ -1024,7 +1077,14 @@ def build_v2_draft_prompt(
         parts.append(f"【起草阶段写作技能（仅影响表达与技法，不得改动事实或避让边界）】\n{drafting_skill}")
     if guidance.strip():
         parts.append(f"【作者本次要求（最高优先级）】\n{guidance.strip()[:800]}")
-    # 近因提醒：把跨章去重备忘与当前模型专属避坑备忘放在动笔前最后位置，防止 Ch8+ 长上下文冲淡约束
+    # 近因提醒：本章必埋伏笔、跨章去重备忘与模型专属避坑备忘放在动笔前最后位置，防止长上下文冲淡约束
+    fs_plan = str(ctx.get("memory_foreshadow_plan") or "")
+    must_plant = [ln.strip() for ln in fs_plan.splitlines() if "本章要埋的伏笔" in ln]
+    if must_plant:
+        parts.append(
+            "【本章规划必埋伏笔（务必用具体动作/物件自然带出，勿擅自换成别的物件）】\n"
+            + "\n".join(must_plant[:3])
+        )
     if ctx.get("freshness_memo"):
         parts.append(f"【跨章去重备忘（零禁用，仅提醒换新表达）】\n{ctx['freshness_memo']}")
     notes_clean = (writer_notes or "").strip()[:300]
@@ -1208,16 +1268,15 @@ async def review_chapter_evidence(
     evidence_blocks.append(f"【待审正文】\n{body[:18000]}")
 
     try:
-        raw = await complete_chat(
+        raw = await _complete_with_bounded_thinking(
             [
                 {"role": "system", "content": _EVIDENCE_REVIEW_SYSTEM},
                 {"role": "user", "content": "\n\n".join(evidence_blocks)},
             ],
             cfg,
             timeout=120,
-            max_tokens=4096,
-            extra_body=_bounded_thinking_extra(cfg, 1024),
-            disable_reasoning=False,
+            max_tokens=4600,
+            budget_tokens=1024,
         )
     except EmptyModelResponse as exc:
         raise UpstreamError("举证审稿返回空内容，请重试") from exc
@@ -1357,7 +1416,7 @@ async def refine_paragraph_for_finding(
         user_parts.append(f"【修稿阶段技能提示】\n{refine_skill}")
 
     try:
-        raw = await complete_chat(
+        raw = await _complete_with_bounded_thinking(
             [
                 {"role": "system", "content": _REFINE_PARAGRAPH_SYSTEM},
                 {"role": "user", "content": "\n\n".join(user_parts)},
@@ -1365,8 +1424,7 @@ async def refine_paragraph_for_finding(
             cfg,
             timeout=90,
             max_tokens=2048,
-            extra_body=_bounded_thinking_extra(cfg, 512),
-            disable_reasoning=False,
+            budget_tokens=512,
         )
     except EmptyModelResponse as exc:
         raise UpstreamError("单段修订返回空内容，请重试") from exc
@@ -1419,16 +1477,15 @@ async def generate_story_branches(
             payload += "\n\n【避开已看过的切入路线】\n请换不同视角/阻力/转折，不要重复：" + "、".join(cleaned_avoid)
 
     try:
-        raw = await complete_chat(
+        raw = await _complete_with_bounded_thinking(
             [
                 {"role": "system", "content": _BRANCH_IDEAS_SYSTEM},
                 {"role": "user", "content": payload},
             ],
             cfg,
             timeout=90,
-            max_tokens=3000,
-            extra_body=_bounded_thinking_extra(cfg, 1024),
-            disable_reasoning=False,
+            max_tokens=3200,
+            budget_tokens=1024,
         )
     except EmptyModelResponse as exc:
         raise UpstreamError("走向推演返回空内容，请重试") from exc

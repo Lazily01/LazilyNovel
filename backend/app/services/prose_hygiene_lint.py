@@ -42,10 +42,13 @@ _SIMILE_RE = re.compile(r"(?:像(?!是(?:很|在|要|说|什么|有|被|没|不)
 # 停用虚词：提升跨章比喻重排检测的信噪比
 _STOP_CHARS = frozenset("的一了是在有和与就都而及着把被让给向从到上下来去个只这那她他它我你很更又也才却像仿佛宛如犹如好似里中什么没不能过样边头说做")
 
-# 收尾常见静默/凝视动作标记
+# 收尾常见静默/凝视/伤疤发烫/灯灭独处模板标记
 _CLOSING_MARKERS: tuple[str, ...] = (
-    "沉默", "很久", "盯着", "看着", "指尖", "抽屉", "门把手", "窗外", "暮色", "夜色", "背影", "停了一瞬", "没有说话",
+    "沉默", "很久", "盯着", "看着", "指尖", "抽屉", "门把手", "窗外", "暮色", "夜色", "背影",
+    "停了一瞬", "没有说话", "没回头", "发烫", "灼痛", "熄灭", "吞没", "暗下来", "影子",
+    "一个人", "还没完",
 )
+_STRONG_CLOSING_CLICHES: tuple[str, ...] = ("发烫", "灼痛", "熄灭", "吞没", "还没完")
 
 
 def _content_bigrams(text: str) -> set[str]:
@@ -148,11 +151,11 @@ def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int) ->
         top_tics = sorted(tic_totals.items(), key=lambda kv: kv[1], reverse=True)[:5]
         lines.append("前文高频神态/动作套话（克制复用，改写具体行动）：" + "、".join(f"{k}({v}次)" for k, v in top_tics))
 
-    # 3. 上一章收尾动作/画面（防止章章停在“盯着门沉默很久”）
+    # 3. 上一章收尾动作/画面（防止章章停在“盯着门沉默很久”或“伤疤发烫+灯灭独处”）
     _, closing_hits = _closing_excerpt(valid[-1])
-    if len(closing_hits) >= 2:
+    if len(closing_hits) >= 2 or any(m in closing_hits for m in _STRONG_CLOSING_CLICHES):
         lines.append(
-            "上一章收尾已落点在「" + "/".join(closing_hits[:4]) + "」式画面，本章结尾请换一种落点（如新动作、冲突截断、外部声响或人物抉择）。"
+            "上一章收尾已落点在「" + "/".join(closing_hits[:4]) + "」式画面，本章结尾请换一种落点（如新动作、冲突截断、外部声响或一句关键对话）。"
         )
 
     return "\n".join(f"- {ln}" for ln in lines)

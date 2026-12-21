@@ -48,3 +48,10 @@ def test_tic_repeat_and_closing_echo_and_freshness_memo():
 
 def test_first_chapter_memo_is_empty():
     assert lint.build_prewrite_freshness_memo(["像一枚硬币掉进深井"], chapter_number=1) == ""
+
+
+def test_closing_cliche_triggers_memo_on_single_strong_marker():
+    prev = ["他站起来走出门，掌心那道旧伤疤还在发烫。"]
+    memo = lint.build_prewrite_freshness_memo(prev, chapter_number=2)
+    assert "发烫" in memo
+    assert "换一种落点" in memo

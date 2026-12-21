@@ -468,3 +468,56 @@ def test_fused_context_blocks_author_settings_scene_affect_and_style_reference()
     assert "【样章声线参考" in prompt
     assert "感应灯慢了半拍" in prompt
 
+
+def test_must_plant_foreshadow_promoted_to_recency_and_urban_voice_hint():
+    ctx = _mock_ctx()
+    ctx["memory_foreshadow_plan"] = "- 本章要埋的伏笔：「苏晚晴随身带着一张合影，上面有个侧脸像林夜」（后续约第15章回收）"
+    prompt = v2.build_v2_draft_prompt(ctx)
+    assert "【本章规划必埋伏笔" in prompt
+    assert prompt.index("【本章设计卡】") < prompt.index("【本章规划必埋伏笔")
+    assert "合影" in prompt
+    urban_hint = v2._genre_voice_hint("都市")
+    assert "对话" in urban_hint
+    assert "悬疑独处腔" in urban_hint
+
+
+@pytest.mark.asyncio
+async def test_unprobed_endpoint_auto_falls_back_from_empty_thinking():
+    from app.services.text_model import EmptyModelResponse
+
+    calls: list[dict] = []
+
+    async def fake_complete(messages, cfg, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise EmptyModelResponse("empty")
+        return '{"summary": "ok", "findings": []}'
+
+    unprobed_cfg = SimpleNamespace(model="m-unprobed", capabilities={})
+    with patch.object(v2, "complete_chat", side_effect=fake_complete):
+        out = await v2._complete_with_bounded_thinking(
+            [{"role": "user", "content": "hi"}],
+            unprobed_cfg,
+            timeout=30,
+            max_tokens=2048,
+            budget_tokens=512,
+        )
+    assert "findings" in out
+    assert len(calls) == 2
+    assert calls[0]["disable_reasoning"] is False
+    assert calls[1]["disable_reasoning"] is True
+
+    calls.clear()
+    no_disable_cfg = SimpleNamespace(model="m-nodisable", capabilities={"disable_thinking": False})
+    with patch.object(v2, "complete_chat", side_effect=fake_complete):
+        out2 = await v2._complete_with_bounded_thinking(
+            [{"role": "user", "content": "hi"}],
+            no_disable_cfg,
+            timeout=30,
+            max_tokens=2048,
+            budget_tokens=512,
+        )
+    assert "findings" in out2
+    assert calls[1]["extra_body"] == {"reasoning_effort": "low"}
+    assert calls[1]["max_tokens"] >= 6144
+
