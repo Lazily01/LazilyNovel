@@ -78,6 +78,7 @@ async def _build_writing_anchors(
     prev_ending: str,
     protagonist_name: str = "",
     chapter_number: int | None = None,
+    *, include_plan: bool = True,
 ) -> tuple[str, str]:
     """返回 **(核心约束段, 主体段)** 两段，交给调用方按各自权重分配预算。
 
@@ -101,9 +102,10 @@ async def _build_writing_anchors(
         except Exception:
             participants = set()
     try:
-        blueprint_lines = await _build_blueprint_anchor(
-            story_id, chapter_number, protagonist_name, f"{summary}\n{prev_ending}", participants
-        )
+        if include_plan:
+            blueprint_lines = await _build_blueprint_anchor(
+                story_id, chapter_number, protagonist_name, f"{summary}\n{prev_ending}", participants
+            )
     except Exception as exc:
         logger.warning("蓝图锚点构建失败 story=%s: %s", story_id, exc)
 
@@ -118,6 +120,7 @@ async def _build_writing_anchors(
             story_id, last_n=100,
             chapter_end=chapter_number - 1 if chapter_number else None,
             verified_only=True,
+            **({} if include_plan else {"include_planned_foreshadowing": False}),
         )
         characters = world.get("characters") or []
         if not any([

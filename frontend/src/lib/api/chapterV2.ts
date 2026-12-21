@@ -107,7 +107,14 @@ export interface ExemptionEntry {
   rule_version?: string;
 }
 
+export type ReadingReport = {
+  start: number;
+  end: number;
+  sections: { title: string; lines: string[] }[];
+};
+
 export interface V2StateResponse {
+  reading_report?: ReadingReport | null;
   chapter: number;
   chapter_id?: number | null;
   source_digest?: string;
@@ -186,8 +193,6 @@ export async function streamV2Draft(
     onDone?: (done: { chapter: number; text: string; hygiene: HygieneWarning[] }) => void;
   },
 ): Promise<{ text: string; hygiene: HygieneWarning[] }> {
-  let finalText = '';
-  let hygiene: HygieneWarning[] = [];
   for await (const ev of streamSse(`/api/stories/${storyId}/chapters/${chapterNumber}/v2-draft`, {
     method: 'POST',
     body: {
@@ -204,18 +209,22 @@ export async function streamV2Draft(
     } else if (ev.event === 'delta') {
       const text = String(parsed.text ?? '');
       if (text) {
-        finalText += text;
         opts.onDelta?.(text);
       }
     } else if (ev.event === 'done') {
-      finalText = String(parsed.text ?? finalText);
-      hygiene = Array.isArray(parsed.hygiene) ? parsed.hygiene : [];
+      if (opts.signal?.aborted || (parsed.chapter != null && parsed.chapter !== chapterNumber)
+          || typeof parsed.text !== 'string' || !parsed.text.trim()) {
+        throw new Error('未收到完整的本章正文，已保留原稿');
+      }
+      const finalText = parsed.text;
+      const hygiene = Array.isArray(parsed.hygiene) ? parsed.hygiene : [];
       opts.onDone?.({ chapter: chapterNumber, text: finalText, hygiene });
+      return { text: finalText, hygiene };
     } else if (ev.event === 'error') {
       throw new Error(String(parsed.error || '直出正文失败'));
     }
   }
-  return { text: finalText, hygiene };
+  throw new Error('生成流提前结束，未保存不完整的正文');
 }
 
 export function reviewChapterEvidence(

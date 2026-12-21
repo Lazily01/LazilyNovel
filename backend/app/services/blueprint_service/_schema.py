@@ -1,6 +1,9 @@
 """蓝图契约骨架与归一：empty_blueprint / normalize_blueprint / 契约章读取 / 深合并。"""
 
+from app.services.story_progress import DIMENSIONS, outline_drift, tracks_for
+
 CHAPTER_CARD_STR_FIELDS = (
+    *DIMENSIONS,
     "role",
     "purpose",
     "start_state",
@@ -45,9 +48,10 @@ def _clean_str_list(value: object, *, max_items: int = 8, max_len: int = 160) ->
 
 
 def extract_chapter_card(chapter: dict | None) -> dict:
-    """从章节点提取 8 个结构化卡片字段，缺省安全归一（不改动原 dict）。"""
+    """从章节点提取结构化卡片和冲突字段，缺省安全归一（不改动原 dict）。"""
     node = chapter if isinstance(chapter, dict) else {}
     return {
+        **{key: _clean_str(node.get(key), 160) for key in DIMENSIONS},
         "role": _clean_str(node.get("role"), 60),
         "purpose": _clean_str(node.get("purpose"), 320),
         "start_state": _clean_str(node.get("start_state"), 220),
@@ -91,6 +95,7 @@ def empty_blueprint(length_type: str = "long") -> dict:
         # story_bible.creation_contract，避免两套人物卡各自生长。
         "full_story": "",
         "story_ref": "",
+        "value_tracks": [],
         "mysteries": [],
         "rules": [],
         "acts": [],
@@ -117,6 +122,8 @@ def normalize_blueprint(blueprint: dict) -> dict:
     读取时调用（不落库）：唯一形态 long → 篇→卷→章；short/script → 单 act 平铺。
     已有 volumes 时旧 chapters 按章号去重并入首个卷，不丢数据。
     """
+    if "value_tracks" in blueprint:
+        blueprint["value_tracks"] = tracks_for(blueprint)
     # 人物状态键归一（对所有形态有效，故放在 long 分支之前）：
     # blueprint_init 早期版本写的是 current_state，而契约与全部读取方
     # （anchors._build_blueprint_anchor、前端 BlueprintModal）读的都是 state，
@@ -192,3 +199,12 @@ def _merge_blueprint(blueprint: dict, data: dict) -> None:
                     base[kk] = vv
         elif v not in (None, ""):
             blueprint[k] = v
+
+
+def planning_warnings(blueprint: dict) -> list[str]:
+    """建书即可检查规划，提醒与进度分开，避免编辑后沉淀过时警告。"""
+    nodes = [node for act in blueprint.get("acts") or []
+             for node in _contract_chapters(act, blueprint.get("length_type", "long"))
+             if isinstance(node, dict)]
+    warning = outline_drift(blueprint, nodes)
+    return [warning] if warning else []

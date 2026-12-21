@@ -194,11 +194,14 @@ _PARSE_BIBLE_SYSTEM = """你是长篇小说设定整理专家。用户会粘贴�
     "arc": "成长弧线",
     "fear": "核心恐惧",
     "desire": "内心渴望",
+    "inner_conflict": "内部矛盾",
+    "pain_point": "痛点经历与底线",
     "drive": "行为驱动",
     "speech": "说话节奏/口头禅",
     "mannerism": "习惯小动作",
     "senses": "固定感知描写"
   },
+  "value_tracks": [{"name":"轨道简称，首项为核心卖点","goal":"长期追求，不含结局真相","signals":["能表明变化的具体短语"],"setbacks":["倒退的具体短语"]}],
   "core_conflict": "核心冲突（一句话）",
   "world_rules": ["世界观铁律/能力规则/禁忌，逐条"],
   "supporting_cast": [{

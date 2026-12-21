@@ -22,7 +22,7 @@ TYPE_EVIDENCE_REVIEW = "v2_evidence_review"
 TYPE_EXEMPTIONS = "v2_exemptions"
 
 # 审稿规则版本号：规则升级后递增，旧版作者豁免不会静默吞掉新版检出的真问题，而是标记为待确认
-REVIEW_RULE_VERSION = "v2.2"
+REVIEW_RULE_VERSION = "v2.3"
 MAX_EXEMPTIONS_PER_CHAPTER = 100
 
 
@@ -368,6 +368,7 @@ def get_v2_chapter_state(db: Session, story_id: int, chapter_number: int) -> dic
         plain = html_to_plain(ch.novel_content)
         source_digest = hashlib.sha256(plain.encode("utf-8")).hexdigest()
 
+    bp: dict = {}
     canon_names: list[str] = []
     try:
         from app.services.blueprint_service import get_story_blueprint
@@ -385,7 +386,10 @@ def get_v2_chapter_state(db: Session, story_id: int, chapter_number: int) -> dic
     except Exception:  # noqa: BLE001 角色列表缺失不阻塞状态读取
         pass
 
+    from app.services.reading_check import reading_report
+
     return {
+        "reading_report": reading_report(db, story_id, chapter_number, bp, canon_names),
         "chapter": chapter_number,
         "chapter_id": ch.id if ch is not None else None,
         "source_digest": source_digest,

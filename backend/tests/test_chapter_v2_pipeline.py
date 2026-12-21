@@ -304,7 +304,7 @@ async def test_load_v2_chapter_context_async_filters_future_foreshadow():
         patch("app.services.conversation_tools.anchors._build_bible_anchor", new=AsyncMock(return_value=("林晚", "- 本章要埋的伏笔：「照片」"))),
         patch("app.services.conversation_tools.writing._context._prewrite_item_anchor", new=AsyncMock(return_value="- 铜怀表已离手")),
         patch("app.services.conversation_tools.anchors._build_writing_anchors", new=AsyncMock(return_value=("", ""))),
-        patch("app.services.memory_facts.get_foreshadowing", new=AsyncMock(return_value=fake_fs)),
+        patch("app.services.memory_facts.get_story_world_state", new=AsyncMock(return_value={"foreshadowing": fake_fs})),
         patch("app.services.recall_service.recall_for_context", new=AsyncMock(return_value={"characters": [], "related_facts": []})),
     ):
         ctx = await v2.load_v2_chapter_context_async(None, 10, 2)  # type: ignore[arg-type]

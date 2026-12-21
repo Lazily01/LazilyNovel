@@ -763,7 +763,7 @@ async def get_story_world_state(
         first_ch = f.get("first_chapter") or 0
         # 时间切片：回改旧章时，尚未埋下的伏笔不能出现（否则 AI 会写「未来」）。
         # 伏笔列表是全局的，不像 facts 那样被 chapter_end 过滤，得在这里单独拦。
-        if chapter_end and first_ch and first_ch > chapter_end:
+        if chapter_end is not None and first_ch and first_ch > chapter_end:
             continue
         # 注意用 `or` 而非 .get(k, default)：图谱侧 status 可能显式为 None，
         # 而 .get 的默认值只在「键不存在」时生效，会把 None 原样漏给下游。

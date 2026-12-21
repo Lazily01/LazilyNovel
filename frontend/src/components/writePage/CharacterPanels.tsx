@@ -269,6 +269,20 @@ export function CharacterEditPanel({ character, onBack, onSave, saving }: Charac
           <CharacterInput label="标签" value={draft.tag} onChange={(tag) => update({ tag })} />
           <CharacterTextarea label="背景" value={draft.background ?? ''} onChange={(background) => update({ background })} placeholder="填写角色过往经历、家庭、秘密、动机等" rows={4} />
           <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
+            <h3 className="text-sm font-bold text-stone-900">人物动机 <span className="text-xs font-normal text-stone-600">选填</span></h3>
+            {([
+              ['innerConflict', '内部矛盾', '嘴上说不在乎，行动却暴露了什么？'],
+              ['painPoint', '痛点经历与底线', '什么经历让这个人宁愿吃亏也不肯让步？'],
+            ] as const).map(([key, label, placeholder]) => (
+              <label key={key} className="block">
+                <span className="mb-1.5 block text-xs font-medium text-stone-700">{label}</span>
+                <textarea rows={2} maxLength={240} value={draft[key] ?? ''} placeholder={placeholder}
+                  onChange={(event) => update({ [key]: event.target.value })}
+                  className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm leading-6 focus-visible:outline-2 focus-visible:outline-emerald-600" />
+              </label>
+            ))}
+          </section>
+          <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
             <div>
               <div className="text-sm font-bold text-stone-900">说话声线</div>
               <div className="mt-0.5 text-xs text-stone-400">写正文时自动注入，区分角色口吻，避免全员慢半拍打哑谜</div>

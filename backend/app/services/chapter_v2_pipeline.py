@@ -4,7 +4,7 @@
 1. 写前短细纲：3~6 条可编辑要点（原目标 / 前文完成 / 时点约束 / 行动转折 / 结尾状态 / 避让提示），
    替代刚性 16 字段 JSON 节拍卡作为主要写作计划；明确区分「计划 ≠ 已发生事实」。
 2. 精简规则单次直出：固定系统提示词控制在 1,000 字以内，移除机械百分比/比喻上限/强制拆段
-   等 Goodhart 指标；文风仅负责表达质感，不改动事实走向；附带后续章预告用于防剧透。
+   等 Goodhart 指标；文风仅负责表达质感，不改动事实走向；未来预告仅用于审稿。
 3. 分阶段思考：尊重端点能力，在规划 / 初稿 / 审稿 / 修订环节默认允许端点按自身策略思考
    （由 text_model._apply_thinking_policy 兜底兼容不支持思考参数的端点）。
 4. 举证式审稿与单段 Diff：仅排查事实/因果/状态/承接/重复回演等客观问题，强制附带原文引用
@@ -31,6 +31,8 @@ from app.services.chapter_text import (
     count_draft_words,
     dedup_repeated_paragraphs,
 )
+from app.services.continuity import check_continuity, future_locations, snapshot
+from app.services.story_progress import planning_notes
 from app.services.chapter_v2_state import compute_prose_sha256
 from app.services.prose_hygiene_lint import build_prewrite_freshness_memo
 from app.services.chapter_writer import _strip_code_fence
@@ -69,10 +71,10 @@ _SLIM_WRITER_SYSTEM = """你是一位成熟的中文长篇小说作者。请根�
 4. 文风提示（仅影响叙述口吻、用词和节奏，不得改变情节走向、因果或人物选择）。
 
 边界要求：
-- 「后续章节预告」只用来控制节奏与防止提前剧透，绝不在本章提前揭底或抢写后章冲突。
+- 未明确给出的真相保持未知。让欲望与顾虑影响人物选择，口癖和习惯动作只作低频参考，非必要不写。
 - 「写前短细纲」是写作计划，不等于已经发生过的前情；前文已完成的事不要换个说法再演一遍。
 
-写好小说的 5 条底线：
+写好小说的 6 条底线：
 1. 直接进入场景与行动，让人物的选择、停顿和具体细节带出情绪，少做旁白总结和说教式拔高。
 2. 对白贴合人物身份与当下算盘，用说话推进冲突或试探信息，不让角色站着背设定。
 3. 叙述自然克制，句子长短有变化；少堆砌刻意比喻，少重复同一生理反应或环境意象。自然段多数控制在 1~4 句，避免动辄超过 200 字的密实大段（不必强行一句一段）。
@@ -80,7 +82,7 @@ _SLIM_WRITER_SYSTEM = """你是一位成熟的中文长篇小说作者。请根�
 5. 严格守住本章主视角与信息权限，不要跳进别人心里替对方剧透秘密。
 6. 只输出小说正文：中文双引号“”，自然段落之间空一行，不要输出标题、小标题、字数统计或元说明。"""
 
-_SHORT_OUTLINE_SYSTEM = """你是长篇小说的章前策划编辑。请基于章节蓝图、前文正文、后续章防剧透预告与作者补充要求，拟定一份「写前短细纲」。
+_SHORT_OUTLINE_SYSTEM = """你是长篇小说的章前策划编辑。请基于章节蓝图、前文正文、本章边界与作者补充要求，拟定一份「写前短细纲」。
 
 只输出 JSON 对象，格式如下，不要 markdown 代码块或额外说明：
 {
@@ -96,7 +98,7 @@ _SHORT_OUTLINE_SYSTEM = """你是长篇小说的章前策划编辑。请基于�
 规则：
 - 总条数 3~6 条，最多不超过 6 条；tag 只能从：原目标、前文完成、时点约束、行动转折、结尾状态、避让提示 中选择。
 - 每条 text 控制在 1 句具体表述内，直接写清要发生的动作、变化或边界；不写空泛创作口号。
-- 写细纲前先默想 3 个结构问题并落实到要点里：本场阻力来自谁的即时反应？演到哪一步就停笔？哪条信息刻意留到后场不验收？
+- 落实三问：哪项前因引出本场阻力？当事人如何选择并承担代价？结果如何改变处境？将答案分别落在原目标、行动转折、结尾状态里，首章可从困境起笔。
 - 严格区分「计划」与「已发生事实」；没有前文（第 1 章）时可省略「前文完成」，改为「避让提示」提醒勿提前剧透后章。"""
 
 _BRANCH_IDEAS_SYSTEM = """你是长篇小说的剧情策划编辑。请基于本章目标、前文状态、长期记忆与防剧透边界，给出 3 条差异明显的本章走向推演方案（低成本试错，帮助作者拍板后再起草）。
@@ -121,7 +123,7 @@ _BRANCH_IDEAS_SYSTEM = """你是长篇小说的剧情策划编辑。请基于本
 
 要求：
 - 务必输出恰好 3 个方案对象，不得只给 1~2 个；3 条方案在切入角度、阻力来源或信息释放节奏上必须明显不同（例如：正面对撞 / 侧面试探 / 意外插曲），但都必须守住本章设计卡、前文事实与后续章防剧透边界；
-- 每条 bullets 控制在 3~5 条，tag 只能从：原目标、前文完成、时点约束、行动转折、结尾状态、避让提示 中选择。"""
+- 每条路线写清起因、选择与后果，改变解决方式或代价。每条 bullets 控制在 3~5 条，tag 只能从：原目标、前文完成、时点约束、行动转折、结尾状态、避让提示 中选择。"""
 
 _LENGTH_ADJUST_SYSTEM = """你是克制的中文小说文字编辑。作者觉得本章偏短或偏长，请只做局部增补或精简，**不要推翻情节走向、人物选择、因果链或章末钩子，不要新增未规划的重大道具/秘密/角色**。
 
@@ -162,6 +164,7 @@ _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。
 }
 
 严格要求：
+- 按动作顺序追踪唯一道具的数量、持有者和容器，核对穿脱衣物、伤势、能力次数与冷却，注意同称呼的不同身份。仅提及地点不等于已经进入。
 - 核对时必须把本章内出现的年限、日期、年龄、数量和系统规则相互对照一遍；即使悬疑题材里也许能强行圆成“异常”，只要正文没有明确点破是刻意异常，仍应标为 warning 附原句提醒作者核对。
 - 若上下文提供了【道具与设施硬约束】【待回收伏笔】或【知情边界】，请重点核查：① 离手道具是否在无取回过程时重新出现在角色手中；② 读者已知或蓝图未揭示的信息是否被视角角色提前当成已知；③ 声称已回收的伏笔是否真有对应动作/证据落地。
 - 每条 finding 都必须给出能在【待审正文】里逐字找到的原句作为 quote；找不到确凿原文证据的问题不要编造。
@@ -296,7 +299,7 @@ def _extract_outline_leaf(story: Story, chapter_number: int) -> tuple[str, str]:
 
 
 def _find_blueprint_neighbors(bp: dict, chapter_number: int, length_type: str) -> tuple[dict, dict | None, list[dict]]:
-    """返回 (当前章节点, 上一章节点, 后 3 章节点列表)。"""
+    """返回 (当前章节点, 上一章节点, 后 5 章节点列表)。"""
     flat: list[dict] = []
     for act in (bp or {}).get("acts") or []:
         if not isinstance(act, dict):
@@ -309,7 +312,7 @@ def _find_blueprint_neighbors(bp: dict, chapter_number: int, length_type: str) -
     prev_node = next((n for n in flat if int(n.get("number") or 0) == chapter_number - 1), None)
     upcoming = [
         n for n in flat
-        if chapter_number < int(n.get("number") or 0) <= chapter_number + 3
+        if chapter_number < int(n.get("number") or 0) <= chapter_number + 5
     ]
     return cur, prev_node, upcoming
 
@@ -395,72 +398,54 @@ def _character_anchors(
     bp: dict,
     bible: dict,
     profile_chars: list[dict[str, Any]] | None = None,
+    *, scene: str | None = None,
 ) -> str:
-    """简洁列出主要角色、当前状态与可选 2 行说话毛病卡（合并蓝图、圣经与角色档案，<= 1500 字）。"""
-    profile_by_name = {
-        str(c.get("name") or "").strip(): c
-        for c in (profile_chars or [])
-        if isinstance(c, dict) and str(c.get("name") or "").strip()
-    }
-    rows: list[str] = []
-    seen: set[str] = set()
-    sources = (
-        bp.get("characters_state") or [],
-        (bible.get("creation_contract") or {}).get("characters") or [],
-        profile_chars or [],
-    )
-    for src in sources:
-        if not isinstance(src, list):
+    """当前人物动机与低频声线参考，不把蓝图的全书终局状态当作历史事实。"""
+    hero = bible.get("protagonist")
+    hero = hero if isinstance(hero, dict) else {}
+    contracts = (bible.get("creation_contract") or {}).get("characters") or []
+    people: dict[str, dict] = {}
+    for group in ([hero], bible.get("supporting_cast") or [], contracts, bp.get("characters_state") or [], profile_chars or []):
+        for raw in group:
+            if not isinstance(raw, dict) or not (name := str(raw.get("name") or "").strip()):
+                continue
+            person = people.setdefault(name, {})
+            profile = raw.get("profile")
+            if isinstance(profile, dict):
+                person.update({k: v for k, v in profile.items() if v})
+            person.update({k: v for k, v in raw.items() if v})
+            if "innerConflict" in raw or "painPoint" in raw:
+                for key, alias in (("innerConflict", "inner_conflict"), ("painPoint", "pain_point")):
+                    if key in raw:
+                        person[alias] = raw[key]
+    rows = []
+    for name, c in people.items():
+        main = name == hero.get("name") or c.get("role_type") == "protagonist" or c.get("roleType") == "main"
+        if scene is not None and name != hero.get("name") and name not in scene:
             continue
-        for c in src:
-            if not isinstance(c, dict):
-                continue
-            name = str(c.get("name") or "").strip()
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            prof = profile_by_name.get(name) or {}
-            role = str(c.get("role") or c.get("role_type") or c.get("roleType") or prof.get("roleType") or "").strip()
-            if role == "main":
-                role = "主要角色"
-            elif role == "secondary":
-                role = "次要角色"
-            state = str(
-                c.get("state")
-                or c.get("current_state")
-                or c.get("motivation")
-                or c.get("personality")
-                or prof.get("personality")
-                or ""
-            ).strip()
-            habit = str(
-                c.get("speech_habit")
-                or c.get("voice")
-                or c.get("speechHabit")
-                or prof.get("speechHabit")
-                or ""
-            ).strip()
-            sample = str(
-                c.get("voice_sample")
-                or c.get("catchphrase")
-                or c.get("voiceSample")
-                or prof.get("voiceSample")
-                or ""
-            ).strip()
-            desc = f"{name}"
-            if role:
-                desc += f"（{role}）"
-            if state:
-                desc += f"：{state[:120]}"
-            line = f"- {desc}"
-            if habit:
-                line += f"\n  说话习惯：{habit[:90]}"
-            if sample:
-                line += f"\n  典型台词：{sample[:90]}"
-            rows.append(line)
-            if len(rows) >= 10:
-                break
-        if len(rows) >= 10:
+        if scene is not None:
+            c.pop("state", None)
+            c.pop("current_state", None)
+        role = str(c.get("role") or c.get("roleType") or c.get("role_type") or "")
+        role = {"main": "主要角色", "secondary": "次要角色", "protagonist": "主角"}.get(role, role)
+        state = str(c.get("state") or c.get("current_state") or c.get("starting_state") or c.get("personality") or "")
+        line = "- " + name + (f"（{role}）" if role else "") + (f"：{state[:100]}" if state else "")
+        traits = [("desire", "想要"), ("inner_conflict", "矛盾"), ("pain_point", "底线")]
+        if main:
+            traits.extend([("fear", "害怕"), ("drive", "驱动"), ("personality", "性格")])
+        c.setdefault("desire", c.get("motivation"))
+        cues = [f"{label}·{str(c[k])[:70]}" for k, label in traits if c.get(k) and c[k] != state]
+        if cues:
+            line += "；" + "；".join(cues)
+        habit = c.get("speechHabit") or c.get("speech_habit") or c.get("speech") or c.get("voice")
+        sample = c.get("voiceSample") or c.get("voice_sample") or c.get("catchphrase")
+        voice = [f"{label}：{str(value)[:80]}" for label, value in (
+            ("说话习惯", habit), ("典型台词", sample), ("动作", c.get("mannerism") if main else "")
+        ) if value]
+        if voice:
+            line += "\n  低频参考，不必复现 · " + "；".join(voice)
+        rows.append(line)
+        if len(rows) == 10:
             break
     return "\n".join(rows)[:1500]
 
@@ -534,6 +519,14 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         except Exception as exc:  # noqa: BLE001 文风参考优雅降级
             logger.debug("v2 样章声线参考跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
+    nodes = [n for act in bp.get("acts") or [] for n in _contract_chapters(act, length_type)
+             if isinstance(n, dict) and n.get("number")]
+    notes = planning_notes(bp, nodes, chapter_number, prev_texts)
+    hero = bible.get("protagonist")
+    if isinstance(hero, dict) and hero.get("arc"):
+        # 规划可以参考弧线起点；明确写出的终局不经细纲中转到正文。
+        start = re.split(r"→|->|最终|，到", str(hero["arc"]), maxsplit=1)[0]
+        notes.append("人物弧线起点（结合前文判断当前变化）：" + start[:100])
     upcoming_lines: list[str] = []
     for up in upcoming_nodes:
         up_num = up.get("number")
@@ -581,7 +574,12 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
                 if nm and nm not in canon_names:
                     canon_names.append(nm)
 
+    if protagonist_name and protagonist_name not in canon_names:
+        canon_names.insert(0, protagonist_name)
     return {
+        "planning_notes": notes,
+        "future_locations": future_locations(upcoming_nodes, summary),
+        "core_experience": str((bp.get("spec") or {}).get("core_experience") or "")[:150],
         "story_id": story_id,
         "chapter_id": chapter.id if chapter else None,
         "chapter_number": chapter_number,
@@ -604,7 +602,10 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "genre_voice_hint": _genre_voice_hint(story.genre or ""),
         "upcoming_preview": upcoming_preview,
         "epistemic_guard": "\n".join(f"- {ln}" for ln in epistemic_lines)[:700],
-        "characters_text": _character_anchors(bp, bible, profile_chars),
+        "characters_text": _character_anchors(
+            bp, bible, profile_chars,
+            scene="\n".join([protagonist_name, title, summary, prev_text[-900:], *card["key_events"]]),
+        ),
         "world_rules": "\n".join(f"- {r[:160]}" for r in rules_list),
         "style_note": style_note,
         "style_reference": style_reference,
@@ -619,6 +620,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "memory_prev_affect": "",
         "memory_item_anchor": "",
         "memory_foreshadow_plan": "",
+        "foreshadow_seeds": _current_seeds(bible, chapter_number),
         "memory_core_anchor": "",
         "memory_graph_anchor": "",
         "memory_recall_text": "",
@@ -650,9 +652,10 @@ async def load_v2_chapter_context_async(
     并严格过滤为 chapter < target_chapter，防止后续章剧透倒灌。
     """
     ctx = load_v2_chapter_context(db, story_id, chapter_number)
-    source = "\n".join(p for p in (ctx["summary"], ctx["card_text"], ctx["prev_text"][-1200:]) if p).strip()
+    source = "\n".join(p for p in (ctx["summary"], _writing_context(ctx)["card_text"], ctx["prev_text"][-1200:]) if p).strip()
     protagonist_name = str(ctx.get("protagonist_name") or "").strip()
 
+    world: dict = {}
     # 0. 作者永久固定设定（MemoryCorrectionEditor scope='story'，全章最高优先级）
     try:
         from app.services import memory_facts
@@ -661,6 +664,7 @@ async def load_v2_chapter_context_async(
             story_id,
             chapter_end=max(0, chapter_number - 1),
             include_planned_foreshadowing=False,
+            verified_only=True,
         )
         as_lines: list[str] = []
         for ch_item in (world.get("characters") or []):
@@ -683,7 +687,7 @@ async def load_v2_chapter_context_async(
 
         _, bible_anchor = await _build_bible_anchor(story_id, chapter_number)
         if bible_anchor:
-            ctx["memory_foreshadow_plan"] = bible_anchor[:700]
+            ctx["memory_foreshadow_plan"] = bible_anchor
     except Exception as exc:  # noqa: BLE001 降级不阻塞写作
         logger.debug("v2 圣经伏笔锚点跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
@@ -780,6 +784,7 @@ async def load_v2_chapter_context_async(
             ctx["prev_text"][-1500:],
             protagonist_name,
             chapter_number,
+            include_plan=False,
         )
         if core_anchor:
             ctx["memory_core_anchor"] = core_anchor[:700]
@@ -788,17 +793,17 @@ async def load_v2_chapter_context_async(
     except Exception as exc:  # noqa: BLE001 降级不阻塞写作
         logger.debug("v2 图谱锚点跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
-    # 4. 已埋待回收伏笔（FS_CANDIDATE，仅保留planted_chapter < N 或无章号且已核验项）
+    # 4. 已埋待回收伏笔（要求有明确来源章号且早于当前章）
     try:
         from app.services import memory_facts
 
-        fs_items = await memory_facts.get_foreshadowing(story_id, status="pending")
+        fs_items = world.get("foreshadowing", [])
         lines: list[str] = []
         for item in (fs_items or []):
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or (item.get("latest_status") or item.get("status") or "pending") != "pending":
                 continue
             planted_ch = _extract_foreshadow_chapter_num(item)
-            if planted_ch is not None and planted_ch >= chapter_number:
+            if not planted_ch or planted_ch >= chapter_number:
                 continue
             name = str(item.get("name") or item.get("summary") or "").strip()
             summary = str(item.get("summary") or "").strip()
@@ -819,7 +824,7 @@ async def load_v2_chapter_context_async(
         try:
             from app.services.recall_service import recall_for_context
 
-            recalled = await recall_for_context(story_id, source[:1200])
+            recalled = await recall_for_context(story_id, source[:1200], chapter_end=chapter_number - 1)
             rec_lines: list[str] = []
             already = f"{ctx['memory_core_anchor']}\n{ctx['memory_graph_anchor']}\n{ctx['memory_pending_fs']}"
             for ent in recalled.get("characters") or []:
@@ -839,15 +844,48 @@ async def load_v2_chapter_context_async(
     return ctx
 
 
-_FORESHADOW_PAYOFF_RE = re.compile(r"[（(]后续约第[^）)]{0,20}回收[^）)]*[）)]")
+def _current_seeds(bible: dict, number: int) -> str:
+    """直接投影可见字段，不能先拼出带答案的字符串再截断。"""
+    lines = []
+    for item in bible.get("foreshadowing_plan") or []:
+        if not isinstance(item, dict) or not item.get("seed"):
+            continue
+        seed = " ".join(str(item["seed"]).split())[:100]
+        if str(item.get("payoff_chapter")) == str(number):
+            lines.append(f"- 本章要回收的伏笔：「{seed}」→ {str(item.get('payoff') or '')[:120]}")
+        elif str(item.get("setup_chapter")) == str(number):
+            lines.append(f"- 本章要埋的伏笔：「{seed}」（本章只埋不破）")
+    return "\n".join(lines)[:700]
 
 
 def _strip_foreshadow_payoffs(text: str) -> str:
-    """剥离伏笔规划里尚未发生的后续章回收真相，防止规划/起草阶段提前剧透。"""
-    return _FORESHADOW_PAYOFF_RE.sub("（后续章节回收，本章只埋不破）", text or "")
+    """旧版锚点按行截去整个回收尾注，嵌套括号、截断或换行均不能放出答案。"""
+    lines = []
+    for line in (text or "").splitlines():
+        if "本章要回收的伏笔" in line:
+            lines.append(line)
+        elif "本章要埋的伏笔" in line:
+            seed = re.split(r"[（(]后续", line, maxsplit=1)[0]
+            lines.append(seed + "（本章只埋不破）")
+    return "\n".join(lines)
 
 
-def _format_long_range_memory_blocks(ctx: dict[str, Any], *, strip_payoffs: bool = True) -> list[str]:
+def _writing_context(ctx: dict) -> dict:
+    """规划输出会流入正文。两者都只取当前章卡，审稿保留完整避让项和未来规划。"""
+    card = dict(ctx.get("card") or {})
+    if card.get("must_avoid"):
+        card["must_avoid"] = ["本章只推进已列事件，线索可出现，不解释其最终含义。"]
+    guard = "\n".join(line for line in str(ctx.get("epistemic_guard") or "").splitlines()
+                      if "本章禁泄/避让" not in line and "后续章预告" not in line)
+    seeds = ctx.get("foreshadow_seeds")
+    if seeds is None:
+        seeds = _strip_foreshadow_payoffs(ctx.get("memory_foreshadow_plan", ""))
+    return {**ctx, "card": card, "card_text": format_chapter_card_for_prompt(card),
+            "memory_foreshadow_plan": seeds,
+            "epistemic_guard": guard, "upcoming_preview": ""}
+
+
+def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
     """按优先级输出严格边界的长程记忆块（零空块，避免稀释注意）。"""
     blocks: list[str] = []
     if ctx.get("memory_author_settings"):
@@ -859,7 +897,7 @@ def _format_long_range_memory_blocks(ctx: dict[str, Any], *, strip_payoffs: bool
     if ctx.get("memory_pending_fs"):
         blocks.append(f"【已发生·待回收伏笔（FS_CANDIDATE，回收须有原文证据落地）】\n{ctx['memory_pending_fs']}")
     if ctx.get("memory_foreshadow_plan"):
-        plan_text = _strip_foreshadow_payoffs(str(ctx["memory_foreshadow_plan"])) if strip_payoffs else str(ctx["memory_foreshadow_plan"])
+        plan_text = str(ctx["memory_foreshadow_plan"])
         blocks.append(f"【伏笔规划（标注为[计划]，非已发生事实）】\n{plan_text}")
     if ctx.get("memory_core_anchor"):
         blocks.append(f"【核心未解冲突与活跃线】\n{ctx['memory_core_anchor']}")
@@ -899,6 +937,7 @@ def format_short_outline(items: list[dict[str, str]] | None) -> str:
 
 
 def _assemble_planning_payload(ctx: dict[str, Any], guidance: str = "") -> str:
+    ctx = _writing_context(ctx)
     blocks: list[str] = [f"【本章】第{ctx['chapter_number']}章《{ctx['title']}》"]
     if ctx["summary"]:
         blocks.append(f"【章纲/本章故事】\n{ctx['summary']}")
@@ -915,8 +954,9 @@ def _assemble_planning_payload(ctx: dict[str, Any], guidance: str = "") -> str:
         blocks.append(f"【上一章已保存正文（片段）】\n{ctx['prev_text'][-3200:]}")
     elif ctx["prev_node_summary"]:
         blocks.append(f"【上一章概要】\n{ctx['prev_node_summary']}")
-    if ctx["upcoming_preview"]:
-        blocks.append(f"【后续章节预告（仅防剧透，禁止提前写入）】\n{ctx['upcoming_preview']}")
+    if ctx.get("core_experience"):
+        blocks.append("【核心看点】" + ctx["core_experience"])
+    blocks.extend(ctx.get("planning_notes") or [])
     planning_skill = str((ctx.get("stage_skills") or {}).get("planning") or "").strip()
     if planning_skill:
         blocks.append(f"【规划阶段写作技能】\n{planning_skill}")
@@ -999,6 +1039,9 @@ def _build_transition_handoff(ctx: dict[str, Any]) -> str:
     """零 LLM 生成章节边界交接与状态转移卡（前置 / 必达 / 严禁 / 时间地名，<= 560 字）。"""
     lines: list[str] = []
     card = ctx.get("card") if isinstance(ctx.get("card"), dict) else {}
+    recent_state = snapshot(ctx.get("prev_text", ""), ctx.get("canon_names"))
+    if recent_state:
+        lines.append("上章原句（按顺序核实穿着、持有和冷却，不跨场景推定）：" + recent_state[:210])
     if ctx.get("memory_prev_setting"):
         lines.append(f"上章核验场景：{ctx['memory_prev_setting']}")
     if int(ctx.get("chapter_number") or 1) > 1 and ctx.get("prev_text"):
@@ -1044,6 +1087,7 @@ def build_v2_draft_prompt(
     writer_notes: str = "",
 ) -> str:
     """拼装精简、低噪音的单次直出用户提示词。"""
+    ctx = _writing_context(ctx)
     words = int(target_words or ctx["target_words"] or 2200)
     lo = max(600, round(words * 0.85))
     hi = round(words * 1.18)
@@ -1061,7 +1105,8 @@ def build_v2_draft_prompt(
         parts.append(f"【本章设计卡】\n{ctx['card_text']}")
     if ctx["summary"]:
         parts.append(f"【本章剧情概要】\n{ctx['summary']}")
-    outline_block = format_short_outline(short_outline)
+    outline_block = format_short_outline([it for it in (short_outline or [])
+                                          if isinstance(it, dict) and it.get("tag") != "避让提示"])
     if outline_block:
         parts.append(f"【写前短细纲（计划参考，非已发生事实）】\n{outline_block}")
     if ctx["characters_text"]:
@@ -1073,8 +1118,8 @@ def build_v2_draft_prompt(
     parts.extend(_format_long_range_memory_blocks(ctx))
     if ctx["prev_text"]:
         parts.append(f"【上一章正文（衔接与连续性依据）】\n{ctx['prev_text']}")
-    if ctx["upcoming_preview"]:
-        parts.append(f"【后续章节预告（仅用于控制节奏和防剧透，禁止提前写出）】\n{ctx['upcoming_preview']}")
+    if ctx.get("core_experience"):
+        parts.append("【核心看点】" + ctx["core_experience"])
     if ctx.get("genre_voice_hint"):
         parts.append(f"【题材表达倾向】\n{ctx['genre_voice_hint']}")
     if ctx["style_note"]:
@@ -1087,7 +1132,7 @@ def build_v2_draft_prompt(
     if guidance.strip():
         parts.append(f"【作者本次要求（最高优先级）】\n{guidance.strip()[:800]}")
     # 近因提醒：本章必埋伏笔（已剥离未来回收真相）、跨章去重备忘与模型专属避坑备忘放在动笔前最后位置
-    fs_plan = _strip_foreshadow_payoffs(str(ctx.get("memory_foreshadow_plan") or ""))
+    fs_plan = str(ctx.get("memory_foreshadow_plan") or "")
     must_plant = [ln.strip() for ln in fs_plan.splitlines() if "本章要埋的伏笔" in ln]
     if must_plant:
         parts.append(
@@ -1290,7 +1335,7 @@ async def review_chapter_evidence(
         evidence_blocks.append(f"【世界规则】\n{ctx['world_rules']}")
     if ctx.get("epistemic_guard"):
         evidence_blocks.append(f"【知情边界（核查是否提前泄底）】\n{ctx['epistemic_guard']}")
-    evidence_blocks.extend(_format_long_range_memory_blocks(ctx, strip_payoffs=False))
+    evidence_blocks.extend(_format_long_range_memory_blocks(ctx))
     if ctx["prev_text"]:
         evidence_blocks.append(f"【上一章已保存原文（依据）】\n{ctx['prev_text']}")
     if ctx["upcoming_preview"]:
@@ -1359,6 +1404,15 @@ async def review_chapter_evidence(
             "end": end,
         })
 
+    for item in check_continuity(body, ctx.get("prev_texts", []), ctx.get("canon_names", []), ctx.get("future_locations", {})):
+        if any(f["quote"] and f["quote"] in item["quote"] and f["category"] == item["category"] for f in findings):
+            continue
+        start = body.index(item["quote"])
+        findings.append({**item, "id": f"ev-{uuid.uuid4().hex[:10]}", "verified": True,
+                         "start": start, "end": start + len(item["quote"])})
+    if not findings and dropped_unverified:
+        # 模型声称有矛盾却无法定位，不向用户显示已通过，也不提供无依据的改文动作。
+        raise UpstreamError("审稿返回的引用均无法在原文中定位，请重新审稿或换用其他审稿模型")
     if not findings:
         findings.append({
             "id": f"ev-pass-{uuid.uuid4().hex[:6]}",
@@ -1373,9 +1427,13 @@ async def review_chapter_evidence(
             "end": -1,
         })
 
+    summary = str(parsed.get("summary") or "").strip()
+    if any(f["severity"] != "pass" for f in findings):
+        if not summary or not parsed.get("findings"):
+            summary = "发现需要核对的连续性或数字问题"
     return {
         "chapter": ctx["chapter_number"],
-        "summary": str(parsed.get("summary") or ("发现需核对的客观问题" if any(f["severity"] != "pass" for f in findings) else "未发现客观矛盾")).strip()[:200],
+        "summary": (summary or "未发现客观矛盾")[:200],
         "findings": findings,
         "dropped_unverified": dropped_unverified,
         "hygiene": hygiene_warnings_for_v2(

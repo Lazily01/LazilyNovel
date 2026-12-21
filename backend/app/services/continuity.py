@@ -1,0 +1,245 @@
+"""只从明示原句提取状态候选。跨场景、别名与回忆等歧义交给作者核对。"""
+
+from __future__ import annotations
+
+import re
+
+from shared.chinese_numbers import parse_integer
+
+_ROLE = r"保安|刑警|医生|教师|警察|司机|律师|护士|记者|店主|队长|警官|仓管|掌柜|长老|将军"
+_ALIAS = r"(?:老|小)[\u4e00-\u9fff]|[\u4e00-\u9fff](?:队|警官)"
+_CLOTH = r"外套|大衣|风衣|夹克|披风|西装|长袍"
+_WEAR = re.compile(rf"(没穿|未穿|脱下|脱掉|穿上|穿着|披上)(?:了)?(?:一件)?(?:深色|黑色|灰色|白色)?({_CLOTH})")
+_TRANSFER = re.compile(
+    r"(?:把|将)(?:那|这)?(?:唯一的?|仅有的?)?([零〇一二两三四五六七八九十百千万0-9]{1,12}[个本枚把张件台])?"
+    r"([\u4e00-\u9fff]{1,8}?)(?:拍了照，|拍照后，?|折起来|叠好|折好|卷好)?(交给|递给|还给|塞进|装进|收进|放入)(?:了)?([\u4e00-\u9fff]{2,12})"
+)
+_CONDITION = re.compile(r"冷却|还需.{0,8}(?:天|小时|分钟)|耗尽|使用.{0,5}次|受伤|骨折|缠着|伤势|单穿|只穿")
+_PLACE = re.compile(
+    r"(?:走进|闯入|潜入|来到|进入|抵达|赶到|打开|撬开|找到|发现|夜探|夜闯|重访|前往)(?:了)?([\u4e00-\u9fff0-9]{2,10}?(?:集装箱|码头|仓库|暗室|诊室|地下室|密室|会所|大厦|遗迹|秘境|宫殿|禁地|实验室|保险柜|档案室))"
+)
+_ACTION = r"走进|闯入|潜入|来到|进入|抵达|赶到|打开|撬开|找到|发现|踏入|推开|钻进"
+
+
+_NUMBER = r"[零〇一二两三四五六七八九十百千万0-9]{1,12}"
+_CASH = re.compile(
+    rf"(?:数出|掏出|拿出|抽出|递来|递过|拍出)(?:了)?({_NUMBER})张(一百|五十|二十|十|100|50|20|10)(?:元的?|的|块的|块钞票|元钞票|元纸币)"
+    rf"[^。！？]{{0,45}}(?:[。！？]\s*[“「]?[^！？”」\n]{{0,45}}?)?(?:合计|一共|总计|共计|佣金|工资|报酬|货款|现金|付了|付过|交了|结了|转了|垫了|抵了)[，：是 ]*({_NUMBER})(?:[元块]|，现金)?"
+)
+_BALANCE = re.compile(
+    rf"(?:手里|身上|卡里|账上|余额)?(?:还剩|剩下|原有|现有)(?:下)?({_NUMBER})(?:元|块)?[^，,。！？\n]{{0,8}}[，,][^。！？\n]{{0,20}}?(?:扣掉|扣除|花了|付了|转出|减去|取出)({_NUMBER})(?:元|块)?[^，,。！？\n]{{0,8}}[，,][^。！？\n]{{0,16}}?(?:还剩|剩下|余下|只剩|结余|余额)(?:下)?({_NUMBER})(?:元|块)?"
+)
+_VOUCHER_LINE = re.compile(
+    rf"(?:约定|预估|估价|报价|核实|核算|实收|收到|到手|预付|定金|付了|付清|转出|余额|还剩|剩下|结余|佣金|工资|报酬|收条|借条|凭据|发票|回单)[^。！？\n]{{0,40}}?{_NUMBER}(?:元|块|万|千|百|张|份|页|笔)?"
+)
+_ORDINAL = re.compile(rf"({_NUMBER})(张|枚|件|本|只|把|台)(?:里头|当中|之中|里面)[^。！？]{{1,32}}。\s*第({_NUMBER})\2")
+
+
+def _status_tag(sentence: str) -> str:
+    if re.search(r"已付|付了|付清|交了|转出|扣掉|扣除|花了|垫了", sentence):
+        return "已付"
+    if re.search(r"实收|收到|到手|结清|发了|打款|入账|预付|定金", sentence):
+        return "已收"
+    if re.search(r"还剩|剩下|余下|结余|余额", sentence):
+        return "结余"
+    if re.search(r"核实|核算|清点|对账|复核|查清", sentence):
+        return "核实"
+    if re.search(r"约定|预估|估价|报价|口头|打算|谈妥", sentence):
+        return "约定/预估"
+    return "凭证"
+
+
+def money_ledger(text: str) -> list[str]:
+    """从上章正文提取带状态标签（约定/预估、核实、已收、已付、结余、凭证）的金额与单据行。"""
+    entries: list[str] = []
+    seen: set[str] = set()
+    for sentence in sentences(text):
+        if not re.search(r"\d|[一二两三四五六七八九十百千万]", sentence):
+            continue
+        if not _VOUCHER_LINE.search(sentence):
+            continue
+        if not re.search(r"元|块|万|千|百|佣金|工资|余额|还剩|收条|借条|凭据|回单|定金|预付|发票", sentence):
+            continue
+        cleaned = " ".join(sentence.split())[:68]
+        if cleaned in seen:
+            continue
+        seen.add(cleaned)
+        entries.append(f"[{_status_tag(sentence)}] {cleaned}")
+    # 保留最后出现的 4 条（最新结余与凭证优先）
+    return entries[-4:]
+
+
+def _quantity_conflicts(body: str):
+    for m in _ORDINAL.finditer(body):
+        total, index = parse_integer(m[1]), parse_integer(m[3])
+        if total and index and index > total:
+            yield "序号超出前述数量", m[0], f"此前只有{total}{m[2]}，随后出现第{index}{m[2]}，请核对是否同一批。"
+    for m in _CASH.finditer(body):
+        count, unit, amount = (parse_integer(v) for v in m.groups())
+        if count and unit and amount and count * unit != amount:
+            yield (
+                "核对现金张数与总额",
+                m[0],
+                f"{count} 张 × {unit} 元等于 {count * unit} 元，后文金额为 {amount} 元，请核对是否同一笔款。",
+            )
+    for m in _BALANCE.finditer(body):
+        before, spent, after = (parse_integer(v) for v in m.groups())
+        if before is not None and spent is not None and after is not None:
+            if before >= spent and abs((before - spent) - after) > 10:
+                yield (
+                    "核对余额加减",
+                    m[0],
+                    f"{before} - {spent} = {before - spent}，文中写余 {after}，请核对金额计算。",
+                )
+
+
+def sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"[。！？\n]", text) if s.strip()]
+
+
+def state_evidence(text: str, names: list[str]) -> dict:
+    """只保留有直接证据的最新动作，不推测没有写出的数量、冷却或持有人。"""
+    items: dict[str, dict] = {}
+    worn: dict[str, str] = {}
+    conditions: list[str] = []
+    actor = ""
+    for sentence in sentences(text):
+        if re.search("次日|翌日|换好衣服|几天后|第二天", sentence):
+            worn.clear()
+            actor = ""
+        actor = min((n for n in names if n and n in sentence), key=sentence.index, default=actor)
+        for match in _WEAR.finditer(sentence):
+            worn[actor + match[2]] = sentence[:100]
+        if _CONDITION.search(sentence):
+            conditions.append(sentence[:100])
+        for obj in list(items):
+            if obj in sentence and re.search("接过|取回|夺回|拿回|归还|交还|销毁", sentence):
+                del items[obj]
+        for match in _TRANSFER.finditer(sentence):
+            count, obj, verb, dest = match.groups()
+            transfer = verb in ("交给", "递给", "还给")
+            holder = next((n for n in names if n and dest.startswith(n)), "") if transfer else actor
+            items[obj] = {
+                "object": obj,
+                "quantity": count,
+                "holder": holder,
+                "container": "" if transfer else dest,
+                "quote": sentence[:100],
+            }
+    return {"items": list(items.values())[-5:], "clothing": list(worn.values())[-3:], "conditions": conditions[-3:]}
+
+
+def snapshot(text: str, names: list[str] | None = None) -> str:
+    evidence = state_evidence(text, names or [])
+    groups = [[item["quote"] for item in evidence["items"]], evidence["clothing"], evidence["conditions"]]
+    parts = [group[-1][:68] for group in groups if group]
+    ledger = money_ledger(text)
+    if ledger:
+        parts.append("金额与凭证（原句）：" + " | ".join(ledger))
+    return "；".join(parts)
+
+
+def _roles(text: str, names: list[str]) -> dict[str, str]:
+    aliases = "|".join(re.escape(n) for n in names if len(n) >= 2)
+    names_re = f"{aliases}|{_ALIAS}" if aliases else _ALIAS
+    roles = {}
+    for m in re.finditer(rf"({_ROLE})(?:队的|的)?({names_re})", text):
+        roles[m[2]] = m[1]
+    for m in re.finditer(rf"({names_re})(?:是|是个|这名|是名|是位)({_ROLE})", text):
+        roles[m[1]] = m[2]
+    return roles
+
+
+def future_locations(nodes: list[dict], current: str) -> dict[str, int]:
+    future = {}
+    for n in nodes:
+        text = str(n.get("story") or n.get("summary") or "")
+        terms = [m[1] for m in _PLACE.finditer(text)]
+        extra = n.get("exclusive_locations")
+        if isinstance(extra, list):
+            terms.extend(t for t in extra if isinstance(t, str) and 3 <= len(t) <= 30)
+        for term in terms:
+            if term not in current:
+                future.setdefault(term, int(n["number"]))
+    return future
+
+
+def check_continuity(body: str, history: list[str], names: list[str], future: dict[str, int]) -> list[dict]:
+    issues: list[dict] = []
+
+    def warn(cat: str, title: str, quote: str, reason: str) -> None:
+        if not any(i["title"] == title for i in issues):
+            issues.append(
+                dict(
+                    category=cat,
+                    severity="warning",
+                    title=title,
+                    quote=quote[:150],
+                    description=reason,
+                    suggestion="核实原文，必要时补足交接、时间变化或身份说明。",
+                )
+            )
+
+    for title, quote, reason in _quantity_conflicts(body):
+        warn("logic", title, quote, reason)
+    prior = "\n".join(history[-3:])
+    roles = _roles(prior, names)
+    absent: dict[tuple[str, str], str] = {}
+    carried: dict[str, tuple[str, str]] = {}
+    known = sorted((n for n in names if n), key=len, reverse=True)
+    for current, text in ((False, history[-1] if history else ""), (True, body)):
+        actor = ""
+        for s in sentences(text):
+            if re.search("次日|翌日|换好衣服|几天后|第二天", s):
+                absent.clear()
+            mentioned = [n for n in known if n in s]
+            if mentioned:
+                actor = min(mentioned, key=s.index)
+            for name, role in _roles(s, known).items():
+                old = roles.get(name)
+                if current and old and old != role and not {old, role} <= {"警察", "警官", "刑警", "队长"}:
+                    warn("character", f"核对称呼「{name}」", s, f"此前身份为{old}，此处为{role}，请核实是否同一人。")
+                roles[name] = role
+            for m in _WEAR.finditer(s):
+                key = (actor, m[2])
+                if m[1] in ("没穿", "未穿", "脱下", "脱掉"):
+                    absent[key] = s[:72]
+                else:
+                    absent.pop(key, None)
+            if current:
+                for (owner, coat), evidence in absent.items():
+                    if actor == owner and re.search(coat + r"(?:的)?(?:内袋|衣袋|口袋|兜)", s):
+                        warn("continuity", f"核对{coat}去向", s, f"此前写到「{evidence}」，未见重新穿上或取回的过程。")
+                for term, number in future.items():
+                    if (
+                        term in s
+                        and re.search(rf"(?:{_ACTION}).{{0,5}}{re.escape(term)}", s)
+                        and not re.search("听说|准备|计划|明天|如果|想要|曾经|回忆|梦见|没能|没有|“", s)
+                    ):
+                        warn(
+                            "blueprint",
+                            f"核对第{number}章地点",
+                            s,
+                            f"「{term}」的实际进入或发现可能提前，口头提及可忽略。",
+                        )
+            if not actor:
+                continue
+            for m in _TRANSFER.finditer(s):
+                _, obj, verb, target = m.groups()
+                holder = next((n for n in known if target.startswith(n)), target)
+                if verb in ("塞进", "装进", "收进", "放入"):
+                    holder = actor
+                carried[obj] = (holder, s[:72])
+            for obj, (owner, evidence) in list(carried.items()):
+                if obj not in s or evidence == s[:72]:
+                    continue
+                if re.search(r"接过|归还|取回|夺回|拿回|交还|另一本|另一把|副本|复印件", s):
+                    carried.pop(obj)
+                elif (
+                    current
+                    and owner != actor
+                    and actor in s
+                    and re.search(rf"(?:怀里|手中|手里|掏出|揣着|拿着|抽出).{{0,6}}{re.escape(obj)}", s)
+                ):
+                    warn("continuity", f"核对{obj}归属", s, f"上次交接为「{evidence}」，请确认持有者、容器与数量。")
+    return issues[:6]

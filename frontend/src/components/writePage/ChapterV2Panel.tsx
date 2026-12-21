@@ -42,6 +42,7 @@ import {
   SHORT_OUTLINE_TAGS,
   streamV2Draft,
   type BranchCard,
+  type ReadingReport,
   type EvidenceFinding,
   type EvidenceRefineResponse,
   type EvidenceReviewResponse,
@@ -58,6 +59,7 @@ import { errorMessage } from '../../lib/errors';
 import { useAssistantStore } from './assistantStore';
 import StageSkillsModal from './StageSkillsModal';
 import MemoryCorrectionEditor from './MemoryCorrectionEditor';
+import { ReadingCheck } from './ReadingCheck';
 import './chapter-v2.css';
 
 const CAT_LABEL: Record<string, string> = {
@@ -151,6 +153,7 @@ export default function ChapterV2Panel({
   const onOpenCharacters = useAssistantStore((s) => s.actions.onOpenCharacters);
   const onMemoryCorrected = useAssistantStore((s) => s.actions.onMemoryCorrected);
 
+  const [report, setReport] = useState<ReadingReport | null>(null);
   const [items, setItems] = useState<ShortOutlineItem[]>([]);
   const [upcomingPreview, setUpcomingPreview] = useState('');
   const [guidance, setGuidance] = useState('');
@@ -176,7 +179,11 @@ export default function ChapterV2Panel({
   const abortRef = useRef<AbortController | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const lastTriggerRef = useRef(0);
-  const loadedStateRef = useRef(false);
+  const chapterEpoch = useRef(0);
+  useEffect(() => () => {
+    chapterEpoch.current++;
+    abortRef.current?.abort();
+  }, [storyId, chapterNumber]);
 
   // 举证审稿状态
   const [reviewing, setReviewing] = useState(false);
@@ -207,6 +214,8 @@ export default function ChapterV2Panel({
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    setReport(null);
+    setGuidance('');
     if (chapterNumber == null) {
       setItems([]);
       setReview(null);
@@ -218,11 +227,9 @@ export default function ChapterV2Panel({
       setProseLint(null);
       setIgnoredLintIds({});
       setPolishMap({});
-      loadedStateRef.current = false;
       return;
     }
     let cancelled = false;
-    loadedStateRef.current = false;
     setItems(loadSavedOutline(storyId, chapterNumber));
     setUpcomingPreview('');
     setHygiene([]);
@@ -243,7 +250,7 @@ export default function ChapterV2Panel({
     void getV2ChapterState(storyId, chapterNumber)
       .then((state) => {
         if (cancelled) return;
-        loadedStateRef.current = true;
+        setReport(state.reading_report ?? null);
         if (typeof state.chapter_id === 'number') setStateChapterId(state.chapter_id);
         if (typeof state.source_digest === 'string') setStateSourceDigest(state.source_digest);
         if (Array.isArray(state.canon_names)) setCanonNames(state.canon_names);
@@ -259,7 +266,7 @@ export default function ChapterV2Panel({
         }
       })
       .catch(() => {
-        if (!cancelled) loadedStateRef.current = true;
+        /* 接口离线时保留本地细纲 */
       });
 
     return () => {
@@ -311,9 +318,11 @@ export default function ChapterV2Panel({
 
   const handleGenerateOutline = useCallback(async () => {
     if (chapterNumber == null || planning) return;
+    const epoch = chapterEpoch.current;
     setPlanning(true);
     try {
       const res = await generateShortOutline(storyId, chapterNumber, guidance.trim());
+      if (epoch !== chapterEpoch.current) return;
       const next = res.items.slice(0, 6);
       setItems(next);
       saveOutlineLocal(storyId, chapterNumber, next);
@@ -328,6 +337,7 @@ export default function ChapterV2Panel({
 
   const handleGenerateBranches = useCallback(async () => {
     if (chapterNumber == null || branching) return;
+    const epoch = chapterEpoch.current;
     setBranching(true);
     try {
       const avoid = branches.map((b) => b.label).filter(Boolean);
@@ -335,6 +345,7 @@ export default function ChapterV2Panel({
         guidance: guidance.trim(),
         avoid_labels: avoid,
       });
+      if (epoch !== chapterEpoch.current) return;
       setBranches(res.branches || []);
       toast.success(`已推演 ${res.branches?.length ?? 0} 条本章走向`);
     } catch (err) {
@@ -398,6 +409,7 @@ export default function ChapterV2Panel({
         signal: controller.signal,
         onDelta: (delta) => onWriteDelta?.(delta),
       });
+      if (controller.signal.aborted) throw new Error('已停止生成');
       setHygiene(result.hygiene);
       onWriteEnd?.(false);
       if (result.text.trim()) {
@@ -426,11 +438,13 @@ export default function ChapterV2Panel({
       toast.info('当前正文过短，请先写一段或直出后再审稿');
       return;
     }
+    const epoch = chapterEpoch.current;
     setReviewing(true);
     setDiffMap({});
     setLengthDiff({});
     try {
       const res = await reviewChapterEvidence(storyId, chapterNumber, liveText, reviewerEpId);
+      if (epoch !== chapterEpoch.current) return;
       setReview(res);
       setReviewStale(false);
       setHygiene(res.hygiene || []);
@@ -1017,6 +1031,7 @@ export default function ChapterV2Panel({
   return (
     <div className="cv2-panel" aria-label="举证审稿">
       <div className="cv2-scroll">
+        {report && report.end === chapterNumber && <ReadingCheck report={report} />}
         <div className="cv2-head">
           <div>
             <div className="cv2-title">举证审稿</div>

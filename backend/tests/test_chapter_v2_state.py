@@ -187,3 +187,32 @@ def test_get_v2_chapter_state_returns_digest_and_syncs_profile_voices():
         expected_digest = hashlib.sha256(html_to_plain("<p>门没锁。</p>").encode("utf-8")).hexdigest()
         assert st["source_digest"] == expected_digest
         assert st["canon_names"] == ["林晚", "沈策"]
+
+
+def test_get_story_characters_falls_back_to_blueprint_when_profiles_empty():
+    import json
+
+    from app.routers.stories.characters import get_story_characters
+    from app.services.blueprint_service import save_story_blueprint
+
+    story_id = _mk_user_and_story()
+    with SessionLocal() as db:
+        story = db.get(Story, story_id)
+        save_story_blueprint(
+            db,
+            story_id,
+            {
+                "characters_state": [
+                    {"name": "林夜", "role": "protagonist", "state": "退役保安", "speech_habit": "句短"},
+                    {"name": "苏晚晴", "role": "刑警", "state": "怀疑林夜"},
+                ]
+            },
+        )
+        db.commit()
+        res = get_story_characters(story=story, db=db)
+        parsed = json.loads(res["characters"])
+        assert [c["name"] for c in parsed["characters"]] == ["林夜", "苏晚晴"]
+        assert parsed["characters"][0]["roleType"] == "main"
+        assert parsed["characters"][0]["speechHabit"] == "句短"
+        # 只读兜底，不应偷偷写回数据库
+        assert not (story.character_profiles or "").strip()

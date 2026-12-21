@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.exceptions import UpstreamError
+from app.services.story_progress import fingerprint, tracks_for
 from app.services.text_model import TextModelConfig, complete_chat
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
@@ -23,6 +24,7 @@ _BLUEPRINT_SYSTEM = """你是长篇小说创作蓝图整理专家。根据给定
   "version": 1,
   "length_type": "long|medium|short|script",
   "spec": {"genre": "题材", "total_chapters": 0, "target_words": 0, "pov": "视角", "core_experience": "核心体验一句话"},
+  "value_tracks": [{"name":"轨道简称，首项为核心卖点","goal":"长期追求，不含结局真相","signals":["能表明变化的具体短语"],"setbacks":["倒退的具体短语"]}],
   "full_story": "完整故事总览（来自素材，不要重新编造；没有就空字符串）",
   "story_ref": "建书契约 id（来自素材，没有就空字符串）",
   "premise": "一句话主线",
@@ -33,7 +35,7 @@ _BLUEPRINT_SYSTEM = """你是长篇小说创作蓝图整理专家。根据给定
      "cost": "主角代价", "climax": "篇末爆点",
      "volumes": [
        {"name": "卷名", "range": [起,止], "goal": "卷目标", "climax": "卷末高潮", "next_entry": "下一卷入品",
-        "chapters": [{"number": 1, "name": "章名", "summary": "一章一句话概要"}]}
+        "chapters": [{"number": 1, "name": "章名", "cause":"起因或前文哪个选择导致困境","goal":"当事人诉求","choice":"有代价的选择或解法","cost":"实际代价","effect":"处境变化","complication":"新麻烦", "summary": "一章一句话概要"}]}
      ]}
   ],
   "foreshadowing": [{"seed": "伏笔", "setup_chapter": 埋设章或null, "payoff": "回收方式", "payoff_chapter": 回收章或null, "status": "pending"}],
@@ -50,6 +52,7 @@ _BLUEPRINT_SYSTEM = """你是长篇小说创作蓝图整理专家。根据给定
 }
 
 结构规则：
+- 从素材提炼 2~4 条价值线，第一条回应核心体验，信号用具体行动短语。逐章检查起因、选择与结果是否相连，允许铺垫或倒退。
 - long 长篇：acts 用「篇→卷→章」三层；range 为章节区间
 - medium 中篇：acts 用单层章节平铺（40-100 章，完整收束）
 - script 短剧：acts 用「阶段→集」两层（chapters 即集），volumes 字段留空数组或省去
@@ -188,6 +191,8 @@ def blueprint_from_materials(
     ]
 
     if bible:
+        blueprint["value_tracks"] = tracks_for(bible)
+        blueprint["spec"]["core_experience"] = str(bible.get("core_experience") or "")[:160]
         protagonist = bible.get("protagonist") or {}
         blueprint["premise"] = str(bible.get("core_conflict") or bible.get("premise") or "")[:300]
         blueprint["full_story"] = str(
@@ -308,6 +313,7 @@ def blueprint_from_materials(
                     or ch.get("summary")
                     or ""
                 ),
+                **{k: v for k, v in fingerprint(ch).items() if v},
                 "beat_ids": list(ch.get("beat_ids") or []),
             }
             for ci, ch in enumerate(vol.get("chapters") or [])

@@ -354,7 +354,7 @@ def prose_lint_endpoint(
     text = body.content if body.content is not None else ctx["existing_body"]
     return {
         "chapter": chapter_number,
-        **scan_prose_slop(text, ctx.get("prev_texts") or []),
+        **scan_prose_slop(text, ctx.get("prev_texts") or [], ctx.get("canon_names")),
     }
 
 

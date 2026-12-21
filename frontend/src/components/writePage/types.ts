@@ -35,6 +35,8 @@ export interface CharacterOption {
   personality: string;
   background?: string;
   relationships?: string;
+  innerConflict?: string;
+  painPoint?: string;
   speechHabit?: string;
   voiceSample?: string;
 }

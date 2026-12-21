@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.exceptions import BadRequest
+from app.services.story_progress import fingerprint
 from shared.models.story import Story
 
 logger = get_logger("services.story_bootstrap")
@@ -341,6 +342,7 @@ async def create_story_from_outline(
                 "number": chapter_index,
                 "name": ch_name,
                 "summary": ch_summary,
+                **{k: v for k, v in fingerprint(ch).items() if v},
                 "beat_ids": contract_ch.get("beat_ids") or [],
             })
     if outline_nodes:

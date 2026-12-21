@@ -7,7 +7,9 @@ from copy import deepcopy
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-
+from app.services.continuity import state_evidence
+from app.services.story_progress import fingerprint, track_row, tracks_for
+from ._schema import _contract_chapters
 from ._materials import _plain_text
 
 logger = get_logger("services.blueprint.roll")
@@ -39,6 +41,18 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
     # 当前章号：最近一个有内容的章
     cur_ch = written_chs[-1].chapter_number if written_chs else 0
     progress["latest_chapter"] = cur_ch
+    tracks = tracks_for(bp)
+    cards = {c.get("number"): c for act in bp.get("acts", [])
+             for c in _contract_chapters(act, bp.get("length_type", "long"))}
+    names = [str(c.get("name") or "") for c in bp.get("characters_state") or [] if isinstance(c, dict)]
+    # 滑窗可由已保存正文重建。计划指纹与原文变化证据分存，防止把设计当成事实。
+    progress["recent_chapters"] = [
+        {"chapter": ch.chapter_number, "version": getattr(ch, "content_version", None),
+         "tracks": track_row(tracks, body),
+         "state_evidence": state_evidence(body, names),
+         "planned_conflict": fingerprint(cards.get(ch.chapter_number, {}))}
+        for ch in written_chs[-5:] if (body := _plain_text(ch.novel_content or ""))
+    ]
 
     # 缺失章级数据补全：蓝图必须展示整本书章纲——卷级只有 range 没有章级
     # 时，按 range 生成占位章；已写章的真实标题从 chapters 表带出（零 LLM）。

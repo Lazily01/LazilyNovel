@@ -25,6 +25,7 @@ JSON 结构（全部输出）：
   "version": 1,
   "length_type": "long|medium|short|script",
   "spec": {"genre": "题材", "total_chapters": 总章数, "target_words": 单章目标字数, "pov": "视角", "core_experience": "核心体验一句话"},
+  "value_tracks": [{"name":"轨道简称，首项为核心卖点","goal":"长期追求，不含结局真相","signals":["能表明变化的具体短语"],"setbacks":["倒退的具体短语"]}],
   "premise": "一句话主线",
   "mysteries": ["长线谜团，逐条"],
   "rules": ["世界核心规则/铁律，逐条（来自总体结构的规则部分）"],

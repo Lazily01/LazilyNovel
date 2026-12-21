@@ -1,4 +1,4 @@
-"""单章结构化蓝图卡（8 字段）：提取 / 格式化 / 局部补全 / 乐观锁保存。
+"""单章结构化蓝图卡（含因果与冲突）：提取 / 格式化 / 局部补全 / 乐观锁保存。
 
 所有字段均为可选扩展键，旧蓝图无需迁移；读写兼容 long（篇→卷→章）与 flat（篇→章）。
 """
@@ -29,6 +29,7 @@ _CARD_SYSTEM = """你是长篇网络小说的策划编辑，负责把单章大�
 
 请仅输出一个 JSON 对象，不要 markdown 代码块或额外解释，键名固定为：
 {
+  "cause":"起因或前文哪个选择导致困境","goal":"当事人诉求","choice":"有代价的选择或解法","cost":"实际代价","effect":"处境变化","complication":"新麻烦",
   "role": "本章定位，如：开局立悬念 / 冲突升级 / 线索推进 / 阶段收束（不超过 16 字）",
   "pov_character": "主视角角色名（单个名字，不知道则留空字符串）",
   "purpose": "本章要完成的叙事作用（1~2 句话）",
@@ -66,6 +67,9 @@ def format_chapter_card_for_prompt(chapter: dict | None) -> str:
         start = card["start_state"] or "（接前文）"
         end = card["end_state"] or "（待落点）"
         lines.append(f"- 状态变化：{start} → {end}")
+    for key, label in (("cause", "前因"), ("goal", "诉求"), ("choice", "选择"), ("cost", "代价"), ("effect", "后果"), ("complication", "新麻烦")):
+        if card[key]:
+            lines.append(f"- {label}：{card[key]}")
     if card["key_events"]:
         lines.append("- 关键事件：" + "；".join(card["key_events"]))
     if card["must_avoid"]:

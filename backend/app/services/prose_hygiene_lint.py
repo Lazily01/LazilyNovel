@@ -114,6 +114,48 @@ def _closing_excerpt(text: str) -> tuple[str, list[str]]:
     return tail, hits
 
 
+# 词频仅用于提醒。模式归一折叠「转了转左手腕 / 转手腕」等字面变体。
+_HABITS = {
+    **{term: re.compile(term) for term in (
+        "慢悠悠", "慢吞吞", "下意识", "不动声色", "目光", "视线", "指尖", "太阳穴", "手腕", "喉结", "没接",
+    )},
+    "转手腕": re.compile(r"转(?:了)?(?:转|下|一下)?(?:自己(?:的)?)?[左右]?手腕"),
+    "指尖敲击": re.compile(r"(?:指尖.{0,5}?(?:敲|叩)|敲(?:了)?(?:敲|下)?指尖)"),
+    "慢悠悠开口": re.compile(r"慢(?:悠悠|吞吞)(?:地)?(?:开口|说|问|道|应声)"),
+    "抬眼看": re.compile(r"抬(?:了抬)?眼(?:睛)?(?:望|看)"),
+}
+_SUBJECT_ACTION = re.compile(r"(他|她|我)(?:又|也|便|才|却|只是)?(抿嘴|摇头|点头|低头|抬手|皱眉|偏头|笑了笑|扯了扯嘴角|没接话)")
+
+
+def recurring_phrases(texts: list[str], names: list[str] | None = None) -> list[dict]:
+    """仅报告至少跨两章的高密度表达，保留最后命中在末章的精确位置。"""
+    window = texts[-4:]
+    if len(window) < 2:
+        return []
+    size = sum(len(re.sub(r"\s+", "", t)) for t in window)
+    hits: dict[str, list[tuple[int, int, int]]] = {}
+    subjects = [re.escape(n) for n in (names or [])[:25] if 2 <= len(n) <= 20]
+    pattern = _SUBJECT_ACTION
+    if subjects:
+        pattern = re.compile(pattern.pattern.replace("(他|她|我)", "(他|她|我|" + "|".join(subjects) + ")"))
+    for chapter, body in enumerate(window):
+        for label, regex in _HABITS.items():
+            for match in regex.finditer(body):
+                hits.setdefault(label, []).append((chapter, *match.span()))
+        for match in pattern.finditer(body):
+            hits.setdefault(match[1] + match[2], []).append((chapter, *match.span()))
+    out = []
+    for label, spans in hits.items():
+        density = len(spans) * 1000 / max(1, size)
+        combo = label not in _HABITS or label != _HABITS[label].pattern
+        if len(spans) < (3 if combo else 5) or density < (.4 if combo else 1.1) or spans[0][0] == spans[-1][0]:
+            continue
+        idx, start, end = spans[-1]
+        out.append({"term": label, "count": len(spans), "per_thousand": round(density, 2),
+                    "quote": _sentence_around(window[idx], start, end), "last": idx})
+    return sorted(out, key=lambda x: -x["count"])
+
+
 def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int) -> str:
     """生成 2~4 行写前去重备忘（仅在前文确实存在高频/重复表达时返回非空）。"""
     if chapter_number <= 1 or not prev_texts:
@@ -123,6 +165,10 @@ def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int) ->
         return ""
 
     lines: list[str] = []
+
+    frequent = recurring_phrases(valid[-3:])
+    if frequent:
+        lines.append("近章常用表达，可删去重复动作或改用具体行动：" + "、".join(x["term"] for x in frequent[:5]))
 
     # 1. 前文已用比喻（优先挑最近两章最显眼的 4~6 个）
     recent_similes: list[str] = []
@@ -161,7 +207,7 @@ def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int) ->
     return "\n".join(f"- {ln}" for ln in lines)
 
 
-def scan_prose_slop(body: str, prev_texts: list[str] | None = None) -> dict[str, Any]:
+def scan_prose_slop(body: str, prev_texts: list[str] | None = None, names: list[str] | None = None) -> dict[str, Any]:
     """扫描当前正文的套话/跨章复读/负向平行连发，返回可定位的局部微修建议。"""
     text = (body or "").strip()
     if not text:
@@ -250,6 +296,12 @@ def scan_prose_slop(body: str, prev_texts: list[str] | None = None) -> dict[str,
                 f"本章出现 {len(cur_hits)} 次（前文近 3 章 {prev_cnt} 次），建议换一个具体且带人物性格的动作。",
                 count=len(cur_hits),
             )
+
+    window = [*prev_valid[-3:], text]
+    for hit in recurring_phrases(window, names)[:4]:
+        if hit["last"] == len(window) - 1:
+            _add("tic_repeat", "info", f"跨章高频 · {hit['term']}", hit["quote"],
+                 f"近 {len(window)} 章出现 {hit['count']} 次，可省略重复动作。", hit["count"])
 
     # 5. 收尾雷同检测
     if prev_valid:

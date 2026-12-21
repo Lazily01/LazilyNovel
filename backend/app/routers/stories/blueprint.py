@@ -18,6 +18,7 @@ from shared.models.story import Story
 from app.schemas.story import ChapterCardIn, ChapterCardSaveIn, ChapterStoryIn, ChapterStorySaveIn
 from app.services import blueprint_service, story_service
 
+from app.services.blueprint_service._schema import planning_warnings
 from app.routers.stories._router import logger, router  # noqa: F401  (router 供装饰器使用)
 
 
@@ -255,6 +256,7 @@ def get_blueprint(
     total_words = story_service.story_total_chars(story.chapters)
     return {
         "blueprint": blueprint,
+        "planning_warnings": planning_warnings(blueprint),
         "total_words": total_words,
         "length_type": story.length_type or "long",
     }
@@ -486,7 +488,8 @@ async def generate_blueprint_endpoint(
     except Exception as exc:  # noqa: BLE001
         logger.warning("章故事补齐失败 story=%s: %s", story.id, exc)
     db.commit()
-    return {"blueprint": blueprint_service.get_story_blueprint(db, story.id)}
+    latest = blueprint_service.get_story_blueprint(db, story.id) or {}
+    return {"blueprint": latest, "planning_warnings": planning_warnings(latest)}
 
 
 @router.post("/{story_id}/blueprint/backfill-stories")
@@ -586,7 +589,7 @@ def save_chapter_card_endpoint(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    """保存作者编辑的单章 8 字段设计卡（带 base_version 乐观锁）。"""
+    """保存作者编辑的单章设计卡（带 base_version 乐观锁）。"""
     from app.exceptions import BadRequest
     from app.services.blueprint_service import save_chapter_card
 

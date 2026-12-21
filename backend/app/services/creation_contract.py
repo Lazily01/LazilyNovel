@@ -102,7 +102,7 @@ def _character_profile(raw: dict[str, Any]) -> dict[str, str]:
     nested = raw.get("profile") if isinstance(raw.get("profile"), dict) else {}
     keys = (
         "personality", "motivation", "starting_state", "arc", "fear", "desire",
-        "drive", "speech", "mannerism", "senses", "role", "function", "contempt",
+        "inner_conflict", "pain_point", "drive", "speech", "mannerism", "senses", "role", "function", "contempt",
         "feedback", "habit",
     )
     profile: dict[str, str] = {}

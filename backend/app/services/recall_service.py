@@ -28,7 +28,7 @@ def _empty(degraded: bool = False) -> dict:
     }
 
 
-async def recall_for_context(story_id: int, context: str) -> dict:
+async def recall_for_context(story_id: int, context: str, *, chapter_end: int | None = None) -> dict:
     """召回与 context 相关的角色/伏笔/事实。"""
     if len((context or "").strip()) < MIN_CONTEXT_CHARS:
         return _empty()
@@ -37,7 +37,7 @@ async def recall_for_context(story_id: int, context: str) -> dict:
         from app.services import memory_facts
 
         result = await asyncio.wait_for(
-            memory_facts.search_graph(story_id, context, num_results=12),
+            memory_facts.search_graph(story_id, context, num_results=12, **({"chapter_end": chapter_end} if chapter_end is not None else {})),
             timeout=TIMEOUT_S,
         )
     except Exception:
