@@ -87,4 +87,4 @@ greenlet==3.5.5
 # entity_pre_scanner 分词 / 地图生成噪声与地貌插值（scipy）等裸 import
 jieba==0.42.1
 opensimplex==0.4.5.1
-scipy>=1.13.0
+scipy>=1.18.1
