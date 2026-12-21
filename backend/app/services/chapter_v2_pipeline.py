@@ -839,7 +839,15 @@ async def load_v2_chapter_context_async(
     return ctx
 
 
-def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
+_FORESHADOW_PAYOFF_RE = re.compile(r"[（(]后续约第[^）)]{0,20}回收[^）)]*[）)]")
+
+
+def _strip_foreshadow_payoffs(text: str) -> str:
+    """剥离伏笔规划里尚未发生的后续章回收真相，防止规划/起草阶段提前剧透。"""
+    return _FORESHADOW_PAYOFF_RE.sub("（后续章节回收，本章只埋不破）", text or "")
+
+
+def _format_long_range_memory_blocks(ctx: dict[str, Any], *, strip_payoffs: bool = True) -> list[str]:
     """按优先级输出严格边界的长程记忆块（零空块，避免稀释注意）。"""
     blocks: list[str] = []
     if ctx.get("memory_author_settings"):
@@ -851,7 +859,8 @@ def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
     if ctx.get("memory_pending_fs"):
         blocks.append(f"【已发生·待回收伏笔（FS_CANDIDATE，回收须有原文证据落地）】\n{ctx['memory_pending_fs']}")
     if ctx.get("memory_foreshadow_plan"):
-        blocks.append(f"【伏笔规划（标注为[计划]，非已发生事实）】\n{ctx['memory_foreshadow_plan']}")
+        plan_text = _strip_foreshadow_payoffs(str(ctx["memory_foreshadow_plan"])) if strip_payoffs else str(ctx["memory_foreshadow_plan"])
+        blocks.append(f"【伏笔规划（标注为[计划]，非已发生事实）】\n{plan_text}")
     if ctx.get("memory_core_anchor"):
         blocks.append(f"【核心未解冲突与活跃线】\n{ctx['memory_core_anchor']}")
     if ctx.get("memory_graph_anchor"):
@@ -1077,12 +1086,12 @@ def build_v2_draft_prompt(
         parts.append(f"【起草阶段写作技能（仅影响表达与技法，不得改动事实或避让边界）】\n{drafting_skill}")
     if guidance.strip():
         parts.append(f"【作者本次要求（最高优先级）】\n{guidance.strip()[:800]}")
-    # 近因提醒：本章必埋伏笔、跨章去重备忘与模型专属避坑备忘放在动笔前最后位置，防止长上下文冲淡约束
-    fs_plan = str(ctx.get("memory_foreshadow_plan") or "")
+    # 近因提醒：本章必埋伏笔（已剥离未来回收真相）、跨章去重备忘与模型专属避坑备忘放在动笔前最后位置
+    fs_plan = _strip_foreshadow_payoffs(str(ctx.get("memory_foreshadow_plan") or ""))
     must_plant = [ln.strip() for ln in fs_plan.splitlines() if "本章要埋的伏笔" in ln]
     if must_plant:
         parts.append(
-            "【本章规划必埋伏笔（务必用具体动作/物件自然带出，勿擅自换成别的物件）】\n"
+            "【本章规划必埋伏笔（务必用具体动作/物件自然带出，勿擅自换成别的物件或提前揭底）】\n"
             + "\n".join(must_plant[:3])
         )
     if ctx.get("freshness_memo"):
@@ -1101,10 +1110,16 @@ async def stream_chapter_single_pass(
     short_outline: list[dict[str, str]] | None = None,
     guidance: str = "",
     target_words: int | None = None,
-    disable_reasoning: bool = True,
+    disable_reasoning: bool | None = None,
     on_chunk: Callable[[str], None] | None = None,
 ) -> AsyncGenerator[str, None]:
-    """单次流式直出整章正文（默认关思考以保首字与节奏；对不支持关思考的模型自动降级）。"""
+    """单次流式直出整章正文。
+
+    默认（disable_reasoning=None）按已探测端点能力选最优档位：
+    - 支持 ``reasoning_effort`` → 使用 ``reasoning_effort="low"``（实测更控字数、更少错位且不一定更慢）；
+    - 不可关思考 → 沿用有上限思考参数；
+    - 其余情况 → 关思考以保首字与节奏。
+    """
     words = int(target_words or ctx["target_words"] or 2200)
     prompt = build_v2_draft_prompt(
         ctx,
@@ -1114,18 +1129,36 @@ async def stream_chapter_single_pass(
         writer_notes=_model_writing_notes(cfg),
     )
     caps = getattr(cfg, "capabilities", None)
-    eff_disable = disable_reasoning
-    if eff_disable and isinstance(caps, dict) and caps.get("disable_thinking") is False:
-        eff_disable = False
-    max_tokens = min(LONG_FORM_MAX_TOKENS, max(4096, round(words * 2.6)))
+    caps_dict = caps if isinstance(caps, dict) else {}
+    extra_body: dict | None = None
+    if disable_reasoning is None:
+        if caps_dict.get("reasoning_effort_supported") is True:
+            eff_disable = False
+            extra_body = {"reasoning_effort": "low"}
+        elif caps_dict.get("disable_thinking") is False:
+            eff_disable = False
+            extra_body = _bounded_thinking_extra(cfg, 1024)
+        else:
+            eff_disable = True
+    else:
+        eff_disable = disable_reasoning
+        if eff_disable and caps_dict.get("disable_thinking") is False:
+            eff_disable = False
+    base_tokens = max(6144 if not eff_disable else 4096, round(words * (2.8 if not eff_disable else 2.6)))
+    max_tokens = min(LONG_FORM_MAX_TOKENS, base_tokens)
+    stream_kwargs: dict[str, Any] = {
+        "system_prompt": _SLIM_WRITER_SYSTEM,
+        "timeout": 300,
+        "first_token_timeout": 180,
+        "max_tokens": max_tokens,
+        "disable_reasoning": eff_disable,
+    }
+    if extra_body:
+        stream_kwargs["extra_body"] = extra_body
     async for delta in stream_with_system(
         [{"role": "user", "content": prompt}],
         cfg,
-        system_prompt=_SLIM_WRITER_SYSTEM,
-        timeout=300,
-        first_token_timeout=180,
-        max_tokens=max_tokens,
-        disable_reasoning=eff_disable,
+        **stream_kwargs,
     ):
         if on_chunk:
             on_chunk(delta)
@@ -1257,7 +1290,7 @@ async def review_chapter_evidence(
         evidence_blocks.append(f"【世界规则】\n{ctx['world_rules']}")
     if ctx.get("epistemic_guard"):
         evidence_blocks.append(f"【知情边界（核查是否提前泄底）】\n{ctx['epistemic_guard']}")
-    evidence_blocks.extend(_format_long_range_memory_blocks(ctx))
+    evidence_blocks.extend(_format_long_range_memory_blocks(ctx, strip_payoffs=False))
     if ctx["prev_text"]:
         evidence_blocks.append(f"【上一章已保存原文（依据）】\n{ctx['prev_text']}")
     if ctx["upcoming_preview"]:

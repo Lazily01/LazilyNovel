@@ -476,6 +476,8 @@ def test_must_plant_foreshadow_promoted_to_recency_and_urban_voice_hint():
     assert "【本章规划必埋伏笔" in prompt
     assert prompt.index("【本章设计卡】") < prompt.index("【本章规划必埋伏笔")
     assert "合影" in prompt
+    assert "后续约第15章回收" not in prompt
+    assert "本章只埋不破" in prompt
     urban_hint = v2._genre_voice_hint("都市")
     assert "对话" in urban_hint
     assert "悬疑独处腔" in urban_hint
@@ -520,4 +522,21 @@ async def test_unprobed_endpoint_auto_falls_back_from_empty_thinking():
     assert "findings" in out2
     assert calls[1]["extra_body"] == {"reasoning_effort": "low"}
     assert calls[1]["max_tokens"] >= 6144
+
+
+@pytest.mark.asyncio
+async def test_stream_single_pass_auto_uses_low_reasoning_when_supported():
+    captured: dict = {}
+
+    async def fake_stream(messages, cfg, **kwargs):
+        captured["kwargs"] = kwargs
+        yield "正文"
+
+    cfg = SimpleNamespace(model="m-effort", capabilities={"disable_thinking": True, "reasoning_effort_supported": True})
+    with patch.object(v2, "stream_with_system", side_effect=fake_stream):
+        chunks = [d async for d in v2.stream_chapter_single_pass(_mock_ctx(), cfg)]
+    assert chunks == ["正文"]
+    assert captured["kwargs"]["disable_reasoning"] is False
+    assert captured["kwargs"]["extra_body"] == {"reasoning_effort": "low"}
+    assert captured["kwargs"]["max_tokens"] >= 6144
 
