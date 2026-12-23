@@ -33,6 +33,10 @@ _VOUCHER_LINE = re.compile(
     rf"(?:约定|预估|估价|报价|核实|核算|实收|收到|到手|预付|定金|付了|付清|转出|余额|还剩|剩下|结余|佣金|工资|报酬|收条|借条|凭据|发票|回单)[^。！？\n]{{0,40}}?{_NUMBER}(?:元|块|万|千|百|张|份|页|笔)?"
 )
 _ORDINAL = re.compile(rf"({_NUMBER})(张|枚|件|本|只|把|台)(?:里头|当中|之中|里面)[^。！？]{{1,32}}。\s*第({_NUMBER})\2")
+_DIGIT_WORD = {"五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9}
+_WAN_AMOUNT = re.compile(rf"(?:差额|相差|亏空|缺口|合计|总计|约|一共|至少)[^。！？\n]{{0,8}}?({_NUMBER})万")
+_KEY_FEE = re.compile(rf"(手术费|月薪|年薪|底薪|房租|学费|彩礼|悬赏|债务|欠款|定金|预付)(?:需要|要|约|是|为|高达|一共|才|只有|竟要|达)?({_NUMBER})(万|千|百|块|元)?")
+_FATHER_SURNAME = re.compile(r"([\u4e00-\u9fff])[\u4e00-\u9fff]{1,2}[^。\n]{0,20}?(?:的儿子|儿子[\u4e00-\u9fff]|单亲父亲|是[\u4e00-\u9fff]{1,3}的父亲)")
 
 
 def _status_tag(sentence: str) -> str:
@@ -91,6 +95,70 @@ def _quantity_conflicts(body: str):
                     m[0],
                     f"{before} - {spent} = {before - spent}，文中写余 {after}，请核对金额计算。",
                 )
+    # 差额/金额与“六位数/七位数”量级不一致（如 480万 vs 六位数）
+    sents = sentences(body)
+    for i, s in enumerate(sents):
+        dm = re.search(r"([五六七八九56789])位数", s)
+        if not dm:
+            continue
+        expected_digits = _DIGIT_WORD.get(dm[1])
+        window_text = "。".join(sents[max(0, i - 2) : i + 1])
+        wm = _WAN_AMOUNT.search(window_text)
+        if not wm or not expected_digits:
+            continue
+        wan = parse_integer(wm[1])
+        if wan and wan > 0:
+            actual_digits = len(str(wan * 10000))
+            if actual_digits != expected_digits:
+                yield (
+                    "核对金额位数",
+                    s[:100],
+                    f"邻近提到 {wan} 万（{actual_digits} 位数），此处写作「{dm[0]}」，请核对。",
+                )
+
+
+def _to_yuan(num_text: str, unit: str) -> int | None:
+    val = parse_integer(num_text)
+    if val is None or val <= 0:
+        return None
+    mult = {"万": 10000, "千": 1000, "百": 100}.get(unit, 1)
+    return val * mult
+
+
+def _anchor_conflicts(body: str, anchor_text: str):
+    if not anchor_text:
+        return
+    anchored: dict[str, tuple[int, str]] = {}
+    for m in _KEY_FEE.finditer(anchor_text):
+        yuan = _to_yuan(m[2], m[3] or "")
+        if yuan is not None and yuan >= 100:
+            anchored.setdefault(m[1], (yuan, m[0]))
+    if anchored:
+        for s in sentences(body):
+            for m in _KEY_FEE.finditer(s):
+                yuan = _to_yuan(m[2], m[3] or "")
+                if yuan is None or yuan < 100 or m[1] not in anchored:
+                    continue
+                base, base_src = anchored[m[1]]
+                if base != yuan and max(base, yuan) / min(base, yuan) >= 1.5:
+                    yield (
+                        "continuity",
+                        f"核对「{m[1]}」金额",
+                        s,
+                        f"设定/前提中写为「{base_src}」，正文写作「{m[0]}」，请核对是否误漂。",
+                    )
+    # 若设定中明确 X 姓为父亲，正文出现“你X叔叔”提醒核对亲属称谓
+    father_surnames = {m[1] for m in _FATHER_SURNAME.finditer(anchor_text)}
+    if father_surnames:
+        for s in sentences(body):
+            for sur in father_surnames:
+                if f"你{sur}叔叔" in s:
+                    yield (
+                        "character",
+                        f"核对称谓「你{sur}叔叔」",
+                        s,
+                        f"设定中 {sur} 姓角色疑似当事人父亲，此处称「你{sur}叔叔」，请核对说话对象。",
+                    )
 
 
 def sentences(text: str) -> list[str]:
@@ -164,7 +232,14 @@ def future_locations(nodes: list[dict], current: str) -> dict[str, int]:
     return future
 
 
-def check_continuity(body: str, history: list[str], names: list[str], future: dict[str, int]) -> list[dict]:
+def check_continuity(
+    body: str,
+    history: list[str],
+    names: list[str],
+    future: dict[str, int],
+    *,
+    anchor_text: str = "",
+) -> list[dict]:
     issues: list[dict] = []
 
     def warn(cat: str, title: str, quote: str, reason: str) -> None:
@@ -182,6 +257,8 @@ def check_continuity(body: str, history: list[str], names: list[str], future: di
 
     for title, quote, reason in _quantity_conflicts(body):
         warn("logic", title, quote, reason)
+    for cat, title, quote, reason in _anchor_conflicts(body, anchor_text):
+        warn(cat, title, quote, reason)
     prior = "\n".join(history[-3:])
     roles = _roles(prior, names)
     absent: dict[tuple[str, str], str] = {}

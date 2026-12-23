@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,12 +21,16 @@ from typing import Any
 from app.core.logging import get_logger
 from app.exceptions import UpstreamError
 from app.services.chapter_v2_pipeline import _complete_with_bounded_thinking
-from app.services.text_model import EmptyModelResponse, TextModelConfig
+from app.services.text_model import EmptyModelResponse, TextModelConfig, complete_chat
 from app.utils.llm_json import LLMJSONParseError, parse_llm_json
 
 logger = get_logger("services.staged_outline")
 
 _LITERARY_TOKENS = ("纯文学", "征文", "散文", "意识流", "文艺片")
+
+
+def outline_engine_name() -> str:
+    return os.getenv("LAZILY_OUTLINE_ENGINE", "legacy").strip().lower()
 
 _STAGE1_PREMISE = """你是资深网文与类型小说总策划。这一步只做【定调与故事前提】，不写人物表和分章大纲。
 只输出严格 JSON（无 markdown 代码块或额外解释）：
@@ -52,7 +57,8 @@ _STAGE1_PREMISE = """你是资深网文与类型小说总策划。这一步只�
 1. 除非用户需求明确要求“纯文学/征文/散文”，否则一律按【大众好读、强场景、口语对话多、少比喻】定调。
 2. 赌注必须具体可感（例如“月薪三千二 vs 手术费五十万”“今晚不接到孩子就会出事”），别写空泛的“证明自己”“找回尊严”。
 3. 若有金手指，必须在 opening 里写清“第一次让读者亲眼看见能力生效并带来回报/代价”是什么，不能拖到好几章以后。
-4. value_tracks 给 2~3 条即可，别铺太散。"""
+4. value_tracks 给 2~3 条即可，别铺太散。
+5. 全程用直白、具体的动作和事实表述，不要在大纲/总览里堆砌比喻（别写“地裂如龟壳”“血丝般”“像根发丝”等修辞）。"""
 
 _STAGE2_CHARACTERS = """你是小说人物架构师。基于已锁定的【定调与故事前提】，设计主角和首批核心配角。
 只输出严格 JSON（无 markdown 代码块或额外解释）：
@@ -95,7 +101,8 @@ _STAGE2_CHARACTERS = """你是小说人物架构师。基于已锁定的【定�
 - 短篇（≤10章）：supporting_cast 严格 2~4 人。
 - 中/长篇（>10章）：首批 supporting_cast 严格 3~5 人！只建首批 10~12 章真正出场的核心人物，不要提前塞进 8~10 个未来角色。
 - 前 3 章同时登场的配角（intro_chapter <= 3）最多 3~4 人，让读者迅速记住人。
-- 姓名不得撞姓（避免“老赵/老王”这种容易写混的路人称呼），每人身份单一清晰。"""
+- 姓名不得撞姓（避免“老赵/老王”这种容易写混的路人称呼），每人身份单一清晰。
+- 描述角色性格、动作和习惯时用直白事实，少写“像……似的”类比喻，防止污染正文文风。"""
 
 _STAGE3_RULES_AUDIT = """你是挑剔的小说逻辑与连续性总编。基于【定调与前提】+【核心人物卡】，产出世界硬规则、伏笔和禁泄项，同时**主动揪出并修复上游材料里的自相矛盾与常识漏洞**。
 只输出严格 JSON（无 markdown 代码块或额外解释）：
@@ -119,16 +126,19 @@ _STAGE3_RULES_AUDIT = """你是挑剔的小说逻辑与连续性总编。基于�
     "1-3条明确禁泄项（与 full_story 的真相口径必须完全一致，不得互相否定）"
   ],
   "repaired_full_story": "如发现 full_story 与伏笔/人物身份/forbidden 有冲突，输出修复后的完整故事总览；无冲突则原样保留",
+  "repaired_roles": {
+    "角色名": "仅当某配角的 role 存在身份冲突或错位（如主摊主写成老主顾）时填写修正后的单一身份，无冲突则留空对象 {}"
+  },
   "audit_notes": [
     "逐条列出你发现并修掉的逻辑矛盾、身份打架或常识漏洞（无则空数组）"
   ]
 }
 
 必查 4 件事：
-1. 身份与行为自洽：例如主角父亲自己是馄饨摊主，绝不能写“父亲在摊上买馄饨多放一枚铜板”；有唯一身份的配角不得冒出冲突副业。
+1. 身份与行为自洽：例如主角父亲自己是馄饨摊主，绝不能写“父亲在摊上买馄饨多放一枚铜板”；有唯一身份的配角不得冒出冲突副业，若需修正同步填入 repaired_roles。
 2. 真相与禁泄一致：full_story 里写的事件真相必须和 foreshadowing_plan、forbidden 完全一致（绝不能一边写“母亲救落水娃而死”，一边写“母亲是落水娃”）。
 3. 堵住最直观的现实替代方案：读者第一反应会问“为什么不直接 XX（例如带着另一个孩子一起去 / 直接报警 / 直接查监控）”，必须在 world_rules 里给出合理阻碍。
-4. 伏笔范围合法：setup_chapter <= payoff_chapter，且均在首批章数范围内。"""
+4. 伏笔范围合法：setup_chapter <= payoff_chapter，且均在首批章数范围内。伏笔和规则全部用平实事实写法，不要写“像根发丝/像一粒小珠子/地裂如龟壳”等比喻。"""
 
 _STAGE4_OUTLINE = """你是专精连载开篇留存的章纲编辑。基于已通过自检的【前提】【人物卡】【硬规则与伏笔】，编写首批章节大纲。
 只输出严格 JSON（无 markdown 代码块或额外解释）：
@@ -163,7 +173,8 @@ _STAGE4_OUTLINE = """你是专精连载开篇留存的章纲编辑。基于已�
    - 第 3 章：继续围绕第 1~2 章已经拉开的冲突和悬念推进（交差、露馅、追查或两难抉择），**禁止**在第 3 章突然拐去无关配角/支线（如房东收租）打断主线！
 2. **严守人物出场章**：第 N 章只能出现 intro_chapter <= N 的配角，禁止提前点名未登场角色。
 3. **禁止跨章重演**：第 N 章必须从第 N-1 章的 effect 之后开场。已经接下的委托、收下的钱、宣布的消息，下章不许再演一遍“接单/收钱/宣布”。
-4. **不要提前泄密**：forbidden 指定的禁泄真相在前置章节不得揭破。"""
+4. **不要提前泄密**：forbidden 指定的禁泄真相在前置章节不得揭破。
+5. **数字锚定与去比喻**：核心金额/期限（如手术费 50 万、期限半年）在章纲里写原数，别含糊省略或乱改；所有章纲字段只写动作、状态和结果，不要写“像树枝分杈/像闪电/像刀割”等比喻。"""
 
 
 @dataclass
@@ -293,11 +304,15 @@ def merge_staged_outline(
 ) -> dict[str, Any]:
     """将四步 JSON 合并为 story_bootstrap.create_story_from_outline 兼容结构。"""
     full_story = str(stage3.get("repaired_full_story") or "").strip() or str(stage1.get("full_story") or "").strip()
+    repaired_roles = stage3.get("repaired_roles") if isinstance(stage3.get("repaired_roles"), dict) else {}
     supporting = []
     for c in stage2.get("supporting_cast") or []:
         if not isinstance(c, dict) or not str(c.get("name") or "").strip():
             continue
         item = dict(c)
+        name = str(item["name"]).strip()
+        if str(repaired_roles.get(name) or "").strip():
+            item["role"] = str(repaired_roles[name]).strip()
         try:
             item["intro_chapter"] = max(1, int(item.get("intro_chapter") or 1))
         except (TypeError, ValueError):
@@ -340,20 +355,31 @@ async def _call_stage_json(
     stage_name: str,
     *,
     max_tokens: int = 3600,
+    thinking_mode: str = "off",
 ) -> dict[str, Any]:
     last_exc: Exception | None = None
     for attempt in range(1, 3):
         try:
-            raw = await _complete_with_bounded_thinking(
-                [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                cfg,
-                timeout=120,
-                max_tokens=max_tokens,
-                budget_tokens=1024,
-            )
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
+            if thinking_mode == "off":
+                raw = await complete_chat(
+                    messages,
+                    cfg,
+                    timeout=120,
+                    max_tokens=max_tokens,
+                    disable_reasoning=True,
+                )
+            else:
+                raw = await _complete_with_bounded_thinking(
+                    messages,
+                    cfg,
+                    timeout=120,
+                    max_tokens=max_tokens,
+                    budget_tokens=1024,
+                )
             return parse_llm_json(raw, expect=dict)
         except (EmptyModelResponse, LLMJSONParseError, TimeoutError, UpstreamError) as exc:
             last_exc = exc
@@ -370,11 +396,17 @@ async def generate_staged_outline(
     cfg: TextModelConfig,
     *,
     on_stage: Callable[[str], None] | None = None,
+    thinking_mode: str = "off",
 ) -> tuple[dict[str, Any], StagedBuildReport]:
-    """执行四阶段建书并做确定性校验，返回 (plan_data, report)。"""
+    """执行四阶段建书并做确定性校验，返回 (plan_data, report)。
+
+    thinking_mode: "off"（默认，快档，对齐 plan.full）或 "low"（低思考档，仅 rules_audit/全部阶段）。
+    """
     init_chapters = _target_initial_chapters(req.length, req.total_chapters)
     brief = _brief_text(req, init_chapters)
     report = StagedBuildReport()
+    # "hybrid" 仅在 Stage 3（矛盾自检）与 Stage 4（首批章纲）开低思考，前提与人物走快档。
+    mode_for = lambda stage: "low" if (thinking_mode == "low" or (thinking_mode == "hybrid" and stage in ("rules_audit", "outline"))) else "off"  # noqa: E731
 
     def _notify(name: str) -> None:
         report.stages.append(name)
@@ -382,13 +414,13 @@ async def generate_staged_outline(
             on_stage(name)
 
     _notify("premise")
-    stage1 = await _call_stage_json(_STAGE1_PREMISE, brief, cfg, "定调与前提", max_tokens=2800)
+    stage1 = await _call_stage_json(_STAGE1_PREMISE, brief, cfg, "定调与前提", max_tokens=2800, thinking_mode=mode_for("premise"))
     if not str(stage1.get("premise") or "").strip():
         raise UpstreamError("定调与前提阶段缺少 premise，请重试")
 
     _notify("characters")
     stage2_prompt = f"{brief}\n\n【已锁定：定调与故事前提】\n{_dump(stage1)}"
-    stage2 = await _call_stage_json(_STAGE2_CHARACTERS, stage2_prompt, cfg, "核心人物卡", max_tokens=3200)
+    stage2 = await _call_stage_json(_STAGE2_CHARACTERS, stage2_prompt, cfg, "核心人物卡", max_tokens=3200, thinking_mode=mode_for("characters"))
     if not isinstance(stage2.get("protagonist"), dict) or not stage2.get("supporting_cast"):
         raise UpstreamError("人物卡阶段缺少主角或配角，请重试")
 
@@ -396,7 +428,7 @@ async def generate_staged_outline(
     stage3_prompt = (
         f"{brief}\n\n【已锁定：定调与故事前提】\n{_dump(stage1)}\n\n【已锁定：核心人物卡】\n{_dump(stage2)}"
     )
-    stage3 = await _call_stage_json(_STAGE3_RULES_AUDIT, stage3_prompt, cfg, "硬规则与矛盾自检", max_tokens=3200)
+    stage3 = await _call_stage_json(_STAGE3_RULES_AUDIT, stage3_prompt, cfg, "硬规则与矛盾自检", max_tokens=3200, thinking_mode=mode_for("rules_audit"))
     report.audit_notes = [str(x).strip() for x in (stage3.get("audit_notes") or []) if str(x).strip()]
 
     audited_stage1 = dict(stage1)
@@ -411,7 +443,7 @@ async def generate_staged_outline(
         f"【核心人物卡（严守 intro_chapter 出场纪律）】\n{_dump(stage2)}\n\n"
         f"【世界硬规则、伏笔与禁泄项】\n{_dump({k: stage3.get(k) for k in ('world_rules', 'foreshadowing_plan', 'forbidden')})}"
     )
-    stage4 = await _call_stage_json(_STAGE4_OUTLINE, stage4_prompt, cfg, "首批章纲", max_tokens=4200)
+    stage4 = await _call_stage_json(_STAGE4_OUTLINE, stage4_prompt, cfg, "首批章纲", max_tokens=4200, thinking_mode=mode_for("outline"))
     outline = stage4.get("outline")
     if not isinstance(outline, list) or not any((v or {}).get("chapters") for v in outline if isinstance(v, dict)):
         raise UpstreamError("首批章纲为空，请重试")

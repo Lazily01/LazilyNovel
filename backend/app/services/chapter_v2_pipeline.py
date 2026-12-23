@@ -1305,6 +1305,11 @@ def hygiene_warnings_for_v2(
             "code": "unclosed_ascii_quote",
             "message": f"半角双引号数量为奇数（{ascii_quotes} 个）",
         })
+    elif re.search(r'"[^"\n]*[\u4e00-\u9fff][^"\n]*"', text):
+        warnings.append({
+            "code": "ascii_quote_style",
+            "message": "正文中混入了成对英文半角双引号，建议统一为中文引号“”",
+        })
 
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     seen: set[str] = set()
@@ -1467,7 +1472,14 @@ async def review_chapter_evidence(
             "end": end,
         })
 
-    for item in check_continuity(body, ctx.get("prev_texts", []), ctx.get("canon_names", []), ctx.get("future_locations", {})):
+    anchor_text = "\n".join(str(ctx.get(k) or "") for k in ("premise", "characters_text", "summary"))
+    for item in check_continuity(
+        body,
+        ctx.get("prev_texts", []),
+        ctx.get("canon_names", []),
+        ctx.get("future_locations", {}),
+        anchor_text=anchor_text,
+    ):
         if any(f["quote"] and f["quote"] in item["quote"] and f["category"] == item["category"] for f in findings):
             continue
         start = body.index(item["quote"])

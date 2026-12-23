@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -709,24 +710,51 @@ def gen_outline(
         try:
             if job_id is not None:
                 yield sse_event("job", str(job_id))
-            from app.services import llm_gateway
+            from app.services import llm_gateway, staged_outline
 
-            plan_profile = llm_gateway.profile(
-                "plan.skeleton" if profile["id"] in ("short", "medium") else "plan.full"
-            )
-            async for delta in stream_with_system(
-                [{"role": "user", "content": user_content}],
-                cfg,
-                system_prompt=_GEN_OUTLINE_SYSTEM,
-                max_tokens=plan_profile["max_tokens"],
-                disable_reasoning=plan_profile["disable_reasoning"],
-                first_token_timeout=plan_profile["first_token_timeout"],
-            ):
-                job_chars += len(delta)
-                if job_chars - job_flushed >= 2000:
-                    job_flushed = job_chars
-                    generation_job_service.update_job(job_id, chars=job_chars)
-                yield sse_event("delta", delta)
+            if staged_outline.outline_engine_name() == "staged":
+                staged_req = staged_outline.StagedBuildRequest(
+                    prompt=prompt,
+                    genre=payload.genre,
+                    audience=payload.audience,
+                    length=payload.length,
+                    title=payload.title,
+                    style=payload.style,
+                    platform=payload.platform,
+                    viewpoint=payload.viewpoint or "第三人称",
+                    protagonist=payload.protagonist,
+                    opening=payload.opening,
+                    golden_finger=payload.golden_finger,
+                    word_count=payload.word_count or 2000,
+                    total_chapters=payload.total_chapters or 8,
+                    adjust=payload.adjust,
+                )
+                plan_data, _ = await staged_outline.generate_staged_outline(
+                    staged_req,
+                    cfg,
+                    thinking_mode=os.getenv("LAZILY_OUTLINE_THINKING", "hybrid").strip().lower(),
+                )
+                raw_json = json.dumps(plan_data, ensure_ascii=False)
+                job_chars += len(raw_json)
+                generation_job_service.update_job(job_id, chars=job_chars)
+                yield sse_event("delta", raw_json)
+            else:
+                plan_profile = llm_gateway.profile(
+                    "plan.skeleton" if profile["id"] in ("short", "medium") else "plan.full"
+                )
+                async for delta in stream_with_system(
+                    [{"role": "user", "content": user_content}],
+                    cfg,
+                    system_prompt=_GEN_OUTLINE_SYSTEM,
+                    max_tokens=plan_profile["max_tokens"],
+                    disable_reasoning=plan_profile["disable_reasoning"],
+                    first_token_timeout=plan_profile["first_token_timeout"],
+                ):
+                    job_chars += len(delta)
+                    if job_chars - job_flushed >= 2000:
+                        job_flushed = job_chars
+                        generation_job_service.update_job(job_id, chars=job_chars)
+                    yield sse_event("delta", delta)
             generation_job_service.finish_job(
                 job_id, GenerationJobStatus.succeeded, chars=job_chars,
             )

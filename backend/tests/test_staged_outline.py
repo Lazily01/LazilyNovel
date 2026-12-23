@@ -83,7 +83,12 @@ async def test_generate_staged_outline_runs_four_stages_and_preserves_contract()
         total_chapters=24,
     )
     with patch.object(so, "_complete_with_bounded_thinking", side_effect=fake_complete):
-        plan_data, report = await so.generate_staged_outline(req, SimpleNamespace(model="m"), on_stage=seen_stages.append)
+        plan_data, report = await so.generate_staged_outline(
+            req,
+            SimpleNamespace(model="m"),
+            on_stage=seen_stages.append,
+            thinking_mode="low",
+        )
 
     assert seen_stages == ["premise", "characters", "rules_audit", "outline"]
     assert report.stages == ["premise", "characters", "rules_audit", "outline"]
@@ -122,3 +127,62 @@ def test_validate_flags_literary_drift_and_repeated_actions():
     assert any("配角偏多" in w for w in warnings)
     assert any("伏笔章号异常" in w for w in warnings)
     assert any("疑似重演" in w for w in warnings)
+
+
+@pytest.mark.asyncio
+async def test_thinking_mode_off_and_repaired_roles():
+    s1, s2, s3, s4 = _stage_outputs()
+    s3["repaired_roles"] = {"陈默": "夜班保安副队长"}
+    responses = [json.dumps(x, ensure_ascii=False) for x in (s1, s2, s3, s4)]
+    calls = []
+
+    async def fake_off(messages, cfg, **kwargs):
+        calls.append(kwargs.get("disable_reasoning"))
+        return responses.pop(0)
+
+    req = so.StagedBuildRequest(prompt="测试快档", genre="都市", length="短篇", total_chapters=6)
+    with patch.object(so, "complete_chat", side_effect=fake_off):
+        plan_data, _ = await so.generate_staged_outline(req, SimpleNamespace(model="m"), thinking_mode="off")
+    assert calls == [True, True, True, True]
+    roles = {c["name"]: c["role"] for c in plan_data["bible"]["supporting_cast"]}
+    assert roles["陈默"] == "夜班保安副队长"
+
+
+def test_continuity_catches_magnitude_amount_kinship_and_ascii_quotes():
+    from app.services.chapter_v2_pipeline import hygiene_warnings_for_v2
+    from app.services.continuity import check_continuity
+
+    anchor = "他需要手术费五十万。顾明远是单亲父亲，带着儿子小宇。"
+    body = "手术费八万，他攒了不到五千。差额四百八十万。林夜说：“差额差不多有六位数往上。”她哄小宇说：“你顾叔叔回来我就走。”"
+    issues = check_continuity(body, [], ["林夜", "顾明远", "小宇"], {}, anchor_text=anchor)
+    titles = {i["title"] for i in issues}
+    assert "核对金额位数" in titles
+    assert "核对「手术费」金额" in titles
+    assert "核对称谓「你顾叔叔」" in titles
+
+    hygiene = hygiene_warnings_for_v2('他指着纸上的"南坡禾苗，三日不雨即枯"。')
+    assert any(w["code"] == "ascii_quote_style" for w in hygiene)
+
+
+@pytest.mark.asyncio
+async def test_thinking_mode_hybrid_only_thinks_on_audit_and_outline():
+    s1, s2, s3, s4 = _stage_outputs()
+    off_resps = [json.dumps(s1, ensure_ascii=False), json.dumps(s2, ensure_ascii=False)]
+    low_resps = [json.dumps(s3, ensure_ascii=False), json.dumps(s4, ensure_ascii=False)]
+    trace = []
+
+    async def fake_off(messages, cfg, **kwargs):
+        trace.append(("off", kwargs.get("disable_reasoning")))
+        return off_resps.pop(0)
+
+    async def fake_low(messages, cfg, **kwargs):
+        trace.append(("low", kwargs.get("budget_tokens")))
+        return low_resps.pop(0)
+
+    req = so.StagedBuildRequest(prompt="测试混合档", genre="都市", length="短篇", total_chapters=6)
+    with (
+        patch.object(so, "complete_chat", side_effect=fake_off),
+        patch.object(so, "_complete_with_bounded_thinking", side_effect=fake_low),
+    ):
+        await so.generate_staged_outline(req, SimpleNamespace(model="m"), thinking_mode="hybrid")
+    assert trace == [("off", True), ("off", True), ("low", 1024), ("low", 1024)]
