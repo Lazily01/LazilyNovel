@@ -12,6 +12,7 @@ from app.models.task_model import TASK_BEATS, TASK_CHECK, TASK_REVISE, TASK_WRIT
 from shared.models.user import User
 from app.routers._sse import sse_event, sse_response
 from app.routers.stories._router import logger, router  # noqa: F401
+from app.services import scene_draft
 from app.services.chapter_v2_pipeline import (
     adjust_chapter_length,
     clean_v2_draft_output,
@@ -194,6 +195,9 @@ async def stream_v2_draft_endpoint(
     cfg = get_text_config_for_task(user, db, task=TASK_WRITE)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     target_words = body.target_words or ctx["target_words"]
+    planner = None
+    if scene_draft.enabled(ctx) and not body.short_outline:
+        planner = get_text_config_for_task(user, db, task=TASK_BEATS)
 
     async def gen() -> AsyncGenerator[dict, None]:
         yield sse_event("meta", {
@@ -206,6 +210,7 @@ async def stream_v2_draft_endpoint(
         async for delta in stream_chapter_single_pass(
             ctx,
             cfg,
+            planner=planner,
             short_outline=body.short_outline,
             guidance=body.guidance,
             target_words=target_words,

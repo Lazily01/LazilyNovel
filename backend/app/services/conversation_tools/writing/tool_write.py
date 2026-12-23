@@ -1,13 +1,12 @@
 """写第 N 章正文：按作品类型选文体策略落库。"""
 from __future__ import annotations
 
-import os
-
 from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
 from app.exceptions import AppError
-from app.models.task_model import TASK_WRITE
+from app.models.task_model import TASK_BEATS, TASK_WRITE
+from app.services import scene_draft
 
 from ..deps import _ConvDeps
 from ._context import _load_chapter_context
@@ -62,7 +61,7 @@ async def write_chapter(
         info = await _load_chapter_context(ctx, chapter_number)
         story = info.get("story")
         is_script = story is not None and getattr(story, "length_type", None) == "script"
-        if not is_script and os.getenv("LAZILY_PROSE_ENGINE", "legacy").strip().lower() == "v2":
+        if not is_script and scene_draft.engine_name() in ("v2", "scene"):
             return await _write_prose_v2(
                 ctx, cfg, chapter_number, info, (guidance or "").strip(),
             )
@@ -102,7 +101,7 @@ async def _write_prose_v2(
     info: dict,
     guidance: str,
 ) -> str:
-    """opt-in v2 写章链路（LAZILY_PROSE_ENGINE=v2）：复用既有版本校验落盘与图谱联动。"""
+    """可选整章流程共用版本校验、落盘与图谱联动。"""
     from shared.text_stats import count_content_words
 
     from app.core.database import SessionLocal
@@ -132,6 +131,7 @@ async def _write_prose_v2(
         guidance=merged_guidance,
         target_words=info.get("target_words") or v2_ctx["target_words"],
         on_chunk=ctx.deps.progress,
+        planner=ctx.deps.cfg_for(TASK_BEATS) if scene_draft.enabled(v2_ctx) else None,
     ):
         chunks.append(delta)
 

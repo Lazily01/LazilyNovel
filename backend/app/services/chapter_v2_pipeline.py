@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.exceptions import BadRequest, UpstreamError
+from app.services import scene_draft
 from app.services.blueprint_service import (
     extract_chapter_card,
     format_chapter_card_for_prompt,
@@ -481,6 +482,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
     prev_html = ""
     prev_chapter_id: int | None = None
     prev_texts: list[str] = []
+    earlier_chapters: list[tuple[int, str]] = []
     if chapter_number > 1:
         recent_rows = (
             db.query(Chapter)
@@ -499,6 +501,8 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
             plain = html_to_plain(row.novel_content)
             if plain.strip():
                 prev_texts.append(plain)
+                if row.chapter_number < chapter_number - 1:
+                    earlier_chapters.append((row.chapter_number, plain))
             if row.chapter_number == chapter_number - 1:
                 prev_chapter_id = row.id
                 prev_html = row.novel_content
@@ -597,6 +601,8 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "prev_html": prev_html,
         "prev_text": prev_text,
         "prev_texts": prev_texts,
+        "earlier_chapters": earlier_chapters,
+        "length_type": length_type,
         "prev_chapter_sha256": compute_prose_sha256(prev_raw) if prev_raw else "",
         "freshness_memo": freshness_memo,
         "genre_voice_hint": _genre_voice_hint(story.genre or ""),
@@ -908,15 +914,26 @@ def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
     return blocks
 
 
+def _trim_outline_text(raw: str, limit: int = 320) -> str:
+    text = " ".join(str(raw or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    last_end = max(cut.rfind(p) for p in ("。", "！", "？", "；"))
+    if last_end >= limit // 2:
+        return cut[: last_end + 1]
+    return cut
+
+
 def normalize_short_outline(items: object) -> list[dict[str, str]]:
-    """清洗短细纲列表：最多 6 条，tag 归一到合法集合。"""
+    """清洗短细纲列表：最多 6 条，tag 归一到合法集合，超长按句末截断。"""
     if not isinstance(items, (list, tuple)):
         return []
     out: list[dict[str, str]] = []
     for idx, raw in enumerate(items):
         if not isinstance(raw, dict):
             continue
-        text = " ".join(str(raw.get("text") or "").split())[:200]
+        text = _trim_outline_text(raw.get("text") or "", 320)
         if not text:
             continue
         tag = str(raw.get("tag") or "行动转折").strip()
@@ -965,6 +982,25 @@ def _assemble_planning_payload(ctx: dict[str, Any], guidance: str = "") -> str:
     return "\n\n".join(blocks)
 
 
+def _scene_materials(ctx: dict, guidance: str) -> scene_draft.SceneMaterials:
+    visible = _writing_context(ctx)
+    handoff = _build_transition_handoff(visible) if int(visible.get("chapter_number") or 1) > 1 else ""
+    return scene_draft.assemble(
+        visible,
+        _format_long_range_memory_blocks(visible),
+        guidance,
+        handoff=handoff,
+    )
+
+
+def _scene_outline(items: object, previous: str) -> list[dict[str, str]]:
+    # 旧细纲中的避让提示可能写明谜底。只有原文可定位的前情才可作为已发生事实。
+    return [
+        item for item in normalize_short_outline(items)
+        if item["tag"] != "避让提示" and (item["tag"] != "前文完成" or item["text"] in previous)
+    ]
+
+
 async def generate_short_outline(
     ctx: dict[str, Any],
     cfg: TextModelConfig,
@@ -972,11 +1008,25 @@ async def generate_short_outline(
     guidance: str = "",
 ) -> list[dict[str, str]]:
     """生成 3~6 条可编辑写前短细纲（planning 阶段使用有上限思考策略）。"""
-    user_prompt = _assemble_planning_payload(ctx, guidance=guidance)
+    material = _scene_materials(ctx, guidance) if scene_draft.enabled(ctx) else None
+    return await _plan_outline(ctx, cfg, guidance, material)
+
+
+async def _plan_outline(
+    ctx: dict[str, Any],
+    cfg: TextModelConfig,
+    guidance: str,
+    material: scene_draft.SceneMaterials | None,
+) -> list[dict[str, str]]:
+    if material:
+        system, user_prompt = material.plan_request()
+    else:
+        system = _SHORT_OUTLINE_SYSTEM
+        user_prompt = _assemble_planning_payload(ctx, guidance=guidance)
     try:
         raw = await _complete_with_bounded_thinking(
             [
-                {"role": "system", "content": _SHORT_OUTLINE_SYSTEM},
+                {"role": "system", "content": system},
                 {"role": "user", "content": user_prompt},
             ],
             cfg,
@@ -992,6 +1042,10 @@ async def generate_short_outline(
         logger.warning("短细纲 JSON 解析失败 ch=%s: %s", ctx["chapter_number"], exc)
         raise UpstreamError("写前短细纲格式异常，请重试") from exc
     items = normalize_short_outline(parsed.get("items"))
+    if material:
+        items = _scene_outline(items, material.previous)
+        if not any(item["tag"] in ("原目标", "行动转折", "结尾状态") for item in items):
+            raise UpstreamError("细纲没有本章可写的内容，请重新生成或手动填写")
     if not items:
         raise UpstreamError("写前短细纲未生成有效要点，请重试")
     return items
@@ -1157,6 +1211,7 @@ async def stream_chapter_single_pass(
     target_words: int | None = None,
     disable_reasoning: bool | None = None,
     on_chunk: Callable[[str], None] | None = None,
+    planner: TextModelConfig | None = None,
 ) -> AsyncGenerator[str, None]:
     """单次流式直出整章正文。
 
@@ -1166,13 +1221,21 @@ async def stream_chapter_single_pass(
     - 其余情况 → 关思考以保首字与节奏。
     """
     words = int(target_words or ctx["target_words"] or 2200)
-    prompt = build_v2_draft_prompt(
-        ctx,
-        short_outline=short_outline,
-        guidance=guidance,
-        target_words=words,
-        writer_notes=_model_writing_notes(cfg),
-    )
+    if scene_draft.enabled(ctx):
+        material = _scene_materials(ctx, guidance)
+        outline = _scene_outline(short_outline, material.previous)
+        if not outline:
+            outline = await _plan_outline(ctx, planner or cfg, guidance, material)
+        system, prompt = material.draft_request(format_short_outline(outline), words, _model_writing_notes(cfg))
+    else:
+        system = _SLIM_WRITER_SYSTEM
+        prompt = build_v2_draft_prompt(
+            ctx,
+            short_outline=short_outline,
+            guidance=guidance,
+            target_words=words,
+            writer_notes=_model_writing_notes(cfg),
+        )
     caps = getattr(cfg, "capabilities", None)
     caps_dict = caps if isinstance(caps, dict) else {}
     extra_body: dict | None = None
@@ -1192,7 +1255,7 @@ async def stream_chapter_single_pass(
     base_tokens = max(6144 if not eff_disable else 4096, round(words * (2.8 if not eff_disable else 2.6)))
     max_tokens = min(LONG_FORM_MAX_TOKENS, base_tokens)
     stream_kwargs: dict[str, Any] = {
-        "system_prompt": _SLIM_WRITER_SYSTEM,
+        "system_prompt": system,
         "timeout": 300,
         "first_token_timeout": 180,
         "max_tokens": max_tokens,
