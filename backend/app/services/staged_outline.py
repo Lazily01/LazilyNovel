@@ -1,0 +1,425 @@
+"""分阶段建书规划服务（对标书童分步架构，保持既有 bible/outline 落库契约不变）。
+
+四步流水线：
+1. premise   定调与前提：先锁赛道/阅读语气（禁止商业或日常题材默认滑向纯文学散文腔），明确现实利害差距与金手指首秀回报；
+2. characters 核心人物卡：严控首批人数（短篇 2~4 人，中长篇首批 3~5 人），锁定每位配角的首次登场章 intro_chapter；
+3. rules     世界硬规则 + 伏笔 + 语义矛盾自检（对照修复 full_story / foreshadowing / forbidden 与常识漏洞）；
+4. outline   首批章纲：前 3 章死扣核心冲突与金手指/前提兑现，按 intro_chapter 控出场，禁止跨章重演已完成动作。
+
+返回 (plan_data, report)：plan_data 可直接喂给 story_bootstrap.create_story_from_outline()。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.core.logging import get_logger
+from app.exceptions import UpstreamError
+from app.services.chapter_v2_pipeline import _complete_with_bounded_thinking
+from app.services.text_model import EmptyModelResponse, TextModelConfig
+from app.utils.llm_json import LLMJSONParseError, parse_llm_json
+
+logger = get_logger("services.staged_outline")
+
+_LITERARY_TOKENS = ("纯文学", "征文", "散文", "意识流", "文艺片")
+
+_STAGE1_PREMISE = """你是资深网文与类型小说总策划。这一步只做【定调与故事前提】，不写人物表和分章大纲。
+只输出严格 JSON（无 markdown 代码块或额外解释）：
+{
+  "title": "书名（4-10字；用户给了书名必须原样沿用）",
+  "platform": "目标平台与赛道（用户未指定纯文学/征文时，绝不要选纯文学/征文）",
+  "style_note": "一句话文风（明确：口语对话推进、短段干脆、直白好读、少用装饰比喻）",
+  "premise": "100-160字故事前提：主角是谁、具体困境和量化赌注、开篇事件、核心悬念",
+  "core_experience": "一句话核心追读期待",
+  "golden_finger": "金手指/核心设定：机制、直观呈现、限制、代价（现实题材无金手指则写“无金手指”并写清现实约束）",
+  "core_conflict": "主线核心冲突（谁vs谁、具体利益/情感赌注、为什么躲不开）",
+  "mainline": {
+    "opening": "开局1-3章必须达成的抓手与第一次兑现",
+    "midpoint": "中段大转折",
+    "ending": "结局方向"
+  },
+  "value_tracks": [
+    {"name": "轨道名（首项为主卖点）", "goal": "长期追求", "signals": ["具体行动短语"], "setbacks": ["具体倒退短语"]}
+  ],
+  "full_story": "完整故事总览（短篇300-450字，中长篇450-750字）。必须因果自洽，不留前后打架的设定。"
+}
+
+铁律：
+1. 除非用户需求明确要求“纯文学/征文/散文”，否则一律按【大众好读、强场景、口语对话多、少比喻】定调。
+2. 赌注必须具体可感（例如“月薪三千二 vs 手术费五十万”“今晚不接到孩子就会出事”），别写空泛的“证明自己”“找回尊严”。
+3. 若有金手指，必须在 opening 里写清“第一次让读者亲眼看见能力生效并带来回报/代价”是什么，不能拖到好几章以后。
+4. value_tracks 给 2~3 条即可，别铺太散。"""
+
+_STAGE2_CHARACTERS = """你是小说人物架构师。基于已锁定的【定调与故事前提】，设计主角和首批核心配角。
+只输出严格 JSON（无 markdown 代码块或额外解释）：
+{
+  "protagonist": {
+    "name": "主角名",
+    "personality": "性格与致命弱点（20-40字）",
+    "motivation": "具体动机（20-40字）",
+    "starting_state": "开篇处境（20-40字）",
+    "arc": "成长弧线（起点→终点）",
+    "fear": "最怕失去什么",
+    "desire": "最想得到什么",
+    "drive": "恐惧和渴望如何驱动行动",
+    "speech": "说话方式（简短口语特征，少掉书袋）",
+    "inner_conflict": "口头立场与真实行动的矛盾",
+    "pain_point": "决定底线的旧事或痛点",
+    "mannerism": "低频动作参考（非每章必演）",
+    "senses": "感知偏好（低频参考）"
+  },
+  "supporting_cast": [
+    {
+      "name": "唯一姓名（全书固定，不得改姓或混称）",
+      "role": "身份及与主角的明确关系（只给一种主身份，别既写房东又写保洁）",
+      "intro_chapter": 1,
+      "function": "在主线中的具体作用",
+      "desire": "自己想要什么",
+      "fear": "最怕失去什么",
+      "drive": "如何推动其行动",
+      "speech": "说话腔调（与主角明显区分）",
+      "mannerism": "标志性小动作",
+      "contempt": "反派轻蔑台词习惯（非反派写“无”）"
+    }
+  ],
+  "emotion_agents": [
+    {"name": "必须来自 supporting_cast", "feedback": "提供哪种情绪反馈/读者嘴替", "habit": "反应方式"}
+  ]
+}
+
+严控人数（非常重要，宁精勿多）：
+- 短篇（≤10章）：supporting_cast 严格 2~4 人。
+- 中/长篇（>10章）：首批 supporting_cast 严格 3~5 人！只建首批 10~12 章真正出场的核心人物，不要提前塞进 8~10 个未来角色。
+- 前 3 章同时登场的配角（intro_chapter <= 3）最多 3~4 人，让读者迅速记住人。
+- 姓名不得撞姓（避免“老赵/老王”这种容易写混的路人称呼），每人身份单一清晰。"""
+
+_STAGE3_RULES_AUDIT = """你是挑剔的小说逻辑与连续性总编。基于【定调与前提】+【核心人物卡】，产出世界硬规则、伏笔和禁泄项，同时**主动揪出并修复上游材料里的自相矛盾与常识漏洞**。
+只输出严格 JSON（无 markdown 代码块或额外解释）：
+{
+  "world_rules": [
+    "3-4条真正影响剧情的硬规则（包含常见现实疑问的堵口，例如为何不能直接带另一个孩子一起接、能力使用次数与代价、单次道具不可复原）"
+  ],
+  "foreshadowing_plan": [
+    {
+      "seed": "具体物件/反常细节（短篇2-4条闭环，中长篇首批4-6条即可，宁精勿散）",
+      "scope": "story|volume|stage",
+      "setup_chapter": 1,
+      "echo_chapters": [2],
+      "payoff": "回收方式",
+      "payoff_chapter": 5,
+      "owner": "关联角色名（必须在人物卡里）",
+      "status": "planned"
+    }
+  ],
+  "forbidden": [
+    "1-3条明确禁泄项（与 full_story 的真相口径必须完全一致，不得互相否定）"
+  ],
+  "repaired_full_story": "如发现 full_story 与伏笔/人物身份/forbidden 有冲突，输出修复后的完整故事总览；无冲突则原样保留",
+  "audit_notes": [
+    "逐条列出你发现并修掉的逻辑矛盾、身份打架或常识漏洞（无则空数组）"
+  ]
+}
+
+必查 4 件事：
+1. 身份与行为自洽：例如主角父亲自己是馄饨摊主，绝不能写“父亲在摊上买馄饨多放一枚铜板”；有唯一身份的配角不得冒出冲突副业。
+2. 真相与禁泄一致：full_story 里写的事件真相必须和 foreshadowing_plan、forbidden 完全一致（绝不能一边写“母亲救落水娃而死”，一边写“母亲是落水娃”）。
+3. 堵住最直观的现实替代方案：读者第一反应会问“为什么不直接 XX（例如带着另一个孩子一起去 / 直接报警 / 直接查监控）”，必须在 world_rules 里给出合理阻碍。
+4. 伏笔范围合法：setup_chapter <= payoff_chapter，且均在首批章数范围内。"""
+
+_STAGE4_OUTLINE = """你是专精连载开篇留存的章纲编辑。基于已通过自检的【前提】【人物卡】【硬规则与伏笔】，编写首批章节大纲。
+只输出严格 JSON（无 markdown 代码块或额外解释）：
+{
+  "outline": [
+    {
+      "volume": "卷名",
+      "goal": "本卷核心目标",
+      "opponents": "本卷主要对手或核心阻力",
+      "cost": "主角在本卷付出的代价",
+      "climax": "本卷爆点",
+      "chapters": [
+        {
+          "name": "章名（3-8字）",
+          "summary": "一句干脆的本章具体事件（谁要干什么、遇什么阻力、最后发生什么变化）",
+          "cause": "承接上章结果的前因",
+          "goal": "本章主角眼前诉求",
+          "choice": "关键选择或行动",
+          "cost": "代价或风险",
+          "effect": "章末已经落地的状态变化（下章只能从这之后推进）",
+          "complication": "引出下章的新麻烦"
+        }
+      ]
+    }
+  ]
+}
+
+硬纪律（专门解决开篇拖沓、乱跳支线、重复演戏）：
+1. **前 3 章死扣主线核心冲突**：
+   - 第 1 章：直接亮出具体处境与赌注，若有金手指/核心奇遇，本章内必须**亲眼生效一次**（不是靠猜或推理糊弄）。
+   - 第 2 章：从第 1 章的结果升级矛盾，出现正面对撞、具体交易或第一笔回报/代价，让主角与核心对手/盟友直接交手。
+   - 第 3 章：继续围绕第 1~2 章已经拉开的冲突和悬念推进（交差、露馅、追查或两难抉择），**禁止**在第 3 章突然拐去无关配角/支线（如房东收租）打断主线！
+2. **严守人物出场章**：第 N 章只能出现 intro_chapter <= N 的配角，禁止提前点名未登场角色。
+3. **禁止跨章重演**：第 N 章必须从第 N-1 章的 effect 之后开场。已经接下的委托、收下的钱、宣布的消息，下章不许再演一遍“接单/收钱/宣布”。
+4. **不要提前泄密**：forbidden 指定的禁泄真相在前置章节不得揭破。"""
+
+
+@dataclass
+class StagedBuildRequest:
+    prompt: str
+    genre: str = ""
+    audience: str = ""
+    length: str = "短篇"
+    title: str = ""
+    style: str = ""
+    platform: str = ""
+    viewpoint: str = "第三人称"
+    protagonist: str = ""
+    opening: str = ""
+    golden_finger: str = ""
+    word_count: int = 2000
+    total_chapters: int = 8
+    adjust: str = ""
+
+
+@dataclass
+class StagedBuildReport:
+    stages: list[str] = field(default_factory=list)
+    audit_notes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    early_cast_count: int = 0
+    total_cast_count: int = 0
+    chapter_count: int = 0
+
+
+def _target_initial_chapters(length: str, total_chapters: int) -> int:
+    if length == "短篇" or (0 < total_chapters <= 10):
+        return max(3, total_chapters or 8)
+    return min(max(total_chapters or 12, 10), 12)
+
+
+def _brief_text(req: StagedBuildRequest, init_chapters: int) -> str:
+    lines = [f"创作需求：{req.prompt.strip()}"]
+    if req.title.strip():
+        lines.append(f"书名（必须沿用）：{req.title.strip()}")
+    if req.genre.strip():
+        lines.append(f"题材：{req.genre.strip()}")
+    if req.audience.strip():
+        lines.append(f"目标读者：{req.audience.strip()}")
+    lines.append(f"篇幅形态：{req.length}（全书目标约 {req.total_chapters or init_chapters} 章，本次首批规划 {init_chapters} 章）")
+    lines.append(f"叙事视角：{req.viewpoint or '第三人称'}")
+    lines.append(f"每章目标字数：约 {req.word_count or 2000} 字")
+    if req.style.strip():
+        lines.append(f"作者指定文风：{req.style.strip()}")
+    if req.platform.strip():
+        lines.append(f"作者指定平台/赛道：{req.platform.strip()}")
+    if req.protagonist.strip():
+        lines.append(f"主角要求：{req.protagonist.strip()}")
+    if req.opening.strip():
+        lines.append(f"开篇要求：{req.opening.strip()}")
+    if req.golden_finger.strip():
+        lines.append(f"金手指要求：{req.golden_finger.strip()}")
+    if req.adjust.strip():
+        lines.append(f"补充调整：{req.adjust.strip()}")
+    return "\n".join(lines)
+
+
+def _is_explicit_literary(req: StagedBuildRequest) -> bool:
+    combined = f"{req.prompt} {req.genre} {req.style} {req.platform}"
+    return any(tok in combined for tok in _LITERARY_TOKENS)
+
+
+def validate_staged_consistency(
+    plan_data: dict[str, Any],
+    req: StagedBuildRequest,
+    init_chapters: int,
+) -> list[str]:
+    """零 LLM 硬校验：抓纯文学漂移、前 3 章人数超标、未登场角色偷跑、伏笔越界。"""
+    warnings: list[str] = []
+    bible = plan_data.get("bible") or {}
+    outline = plan_data.get("outline") or []
+    flat_chapters = [ch for vol in outline for ch in (vol.get("chapters") or []) if isinstance(ch, dict)]
+
+    if not _is_explicit_literary(req):
+        tone_text = f"{bible.get('platform', '')} {plan_data.get('style_note', '')}"
+        hit = [tok for tok in _LITERARY_TOKENS if tok in tone_text]
+        if hit:
+            warnings.append(f"未要求纯文学，但定调中出现了 {'/'.join(hit)}")
+
+    cast = [c for c in (bible.get("supporting_cast") or []) if isinstance(c, dict) and c.get("name")]
+    early_cast = [c for c in cast if int(c.get("intro_chapter") or 1) <= 3]
+    if len(early_cast) > 4:
+        warnings.append(f"前 3 章配角偏多（{len(early_cast)} 人），建议控制在 3~4 人内")
+
+    early_text = " ".join(
+        " ".join(str(ch.get(k) or "") for k in ("name", "summary", "cause", "goal", "choice", "cost", "effect", "complication"))
+        for ch in flat_chapters[:3]
+    )
+    for c in cast:
+        intro = int(c.get("intro_chapter") or 1)
+        name = str(c["name"]).strip()
+        if intro > 3 and name and name in early_text:
+            warnings.append(f"角色「{name}」设定第 {intro} 章登场，但前 3 章章纲已提前提到")
+
+    max_ch = max(len(flat_chapters), init_chapters)
+    for fs in bible.get("foreshadowing_plan") or []:
+        if not isinstance(fs, dict):
+            continue
+        setup = fs.get("setup_chapter")
+        payoff = fs.get("payoff_chapter")
+        if isinstance(setup, int) and isinstance(payoff, int):
+            if setup < 1 or payoff < setup or payoff > max_ch:
+                warnings.append(f"伏笔章号异常：setup={setup}, payoff={payoff}（首批共 {max_ch} 章）")
+
+    # 简单核查章纲相邻重复（相同金额或核心动作原词复现仅提醒）
+    for idx in range(1, len(flat_chapters)):
+        prev_eff = str(flat_chapters[idx - 1].get("effect") or "")
+        cur_sum = str(flat_chapters[idx].get("summary") or "")
+        for m in re.findall(r"(?:收下|接到|签下|拿到).{1,8}(?:卡|单|钱|合同|委托)", prev_eff):
+            if m in cur_sum:
+                warnings.append(f"第 {idx}→{idx + 1} 章疑似重演已完成动作「{m}」")
+
+    return warnings
+
+
+def merge_staged_outline(
+    stage1: dict[str, Any],
+    stage2: dict[str, Any],
+    stage3: dict[str, Any],
+    stage4: dict[str, Any],
+    req: StagedBuildRequest,
+) -> dict[str, Any]:
+    """将四步 JSON 合并为 story_bootstrap.create_story_from_outline 兼容结构。"""
+    full_story = str(stage3.get("repaired_full_story") or "").strip() or str(stage1.get("full_story") or "").strip()
+    supporting = []
+    for c in stage2.get("supporting_cast") or []:
+        if not isinstance(c, dict) or not str(c.get("name") or "").strip():
+            continue
+        item = dict(c)
+        try:
+            item["intro_chapter"] = max(1, int(item.get("intro_chapter") or 1))
+        except (TypeError, ValueError):
+            item["intro_chapter"] = 1
+        supporting.append(item)
+
+    bible = {
+        "full_story": full_story,
+        "platform": str(stage1.get("platform") or req.platform or "").strip(),
+        "core_experience": str(stage1.get("core_experience") or "").strip(),
+        "value_tracks": stage1.get("value_tracks") or [],
+        "golden_finger": str(stage1.get("golden_finger") or req.golden_finger or "无").strip(),
+        "protagonist": stage2.get("protagonist") or {},
+        "core_conflict": str(stage1.get("core_conflict") or "").strip(),
+        "mainline": stage1.get("mainline") or {},
+        "world_rules": [str(r).strip() for r in (stage3.get("world_rules") or []) if str(r).strip()],
+        "supporting_cast": supporting,
+        "emotion_agents": stage2.get("emotion_agents") or [],
+        "foreshadowing_plan": stage3.get("foreshadowing_plan") or [],
+        "forbidden": [str(x).strip() for x in (stage3.get("forbidden") or []) if str(x).strip()],
+    }
+    if req.word_count > 0:
+        bible["word_count"] = req.word_count
+    if req.total_chapters > 0:
+        bible["total_chapters"] = req.total_chapters
+
+    return {
+        "title": str(req.title.strip() or stage1.get("title") or "未命名作品"),
+        "style_note": str(stage1.get("style_note") or "").strip(),
+        "premise": str(stage1.get("premise") or "").strip(),
+        "bible": bible,
+        "outline": stage4.get("outline") or [],
+    }
+
+
+async def _call_stage_json(
+    system_prompt: str,
+    user_prompt: str,
+    cfg: TextModelConfig,
+    stage_name: str,
+    *,
+    max_tokens: int = 3600,
+) -> dict[str, Any]:
+    last_exc: Exception | None = None
+    for attempt in range(1, 3):
+        try:
+            raw = await _complete_with_bounded_thinking(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                cfg,
+                timeout=120,
+                max_tokens=max_tokens,
+                budget_tokens=1024,
+            )
+            return parse_llm_json(raw, expect=dict)
+        except (EmptyModelResponse, LLMJSONParseError, TimeoutError, UpstreamError) as exc:
+            last_exc = exc
+            logger.warning("分阶段建书 %s 第 %d 次失败: %s", stage_name, attempt, exc)
+    raise UpstreamError(f"建书阶段「{stage_name}」生成失败，请重试") from last_exc
+
+
+def _dump(data: dict[str, Any]) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+async def generate_staged_outline(
+    req: StagedBuildRequest,
+    cfg: TextModelConfig,
+    *,
+    on_stage: Callable[[str], None] | None = None,
+) -> tuple[dict[str, Any], StagedBuildReport]:
+    """执行四阶段建书并做确定性校验，返回 (plan_data, report)。"""
+    init_chapters = _target_initial_chapters(req.length, req.total_chapters)
+    brief = _brief_text(req, init_chapters)
+    report = StagedBuildReport()
+
+    def _notify(name: str) -> None:
+        report.stages.append(name)
+        if on_stage:
+            on_stage(name)
+
+    _notify("premise")
+    stage1 = await _call_stage_json(_STAGE1_PREMISE, brief, cfg, "定调与前提", max_tokens=2800)
+    if not str(stage1.get("premise") or "").strip():
+        raise UpstreamError("定调与前提阶段缺少 premise，请重试")
+
+    _notify("characters")
+    stage2_prompt = f"{brief}\n\n【已锁定：定调与故事前提】\n{_dump(stage1)}"
+    stage2 = await _call_stage_json(_STAGE2_CHARACTERS, stage2_prompt, cfg, "核心人物卡", max_tokens=3200)
+    if not isinstance(stage2.get("protagonist"), dict) or not stage2.get("supporting_cast"):
+        raise UpstreamError("人物卡阶段缺少主角或配角，请重试")
+
+    _notify("rules_audit")
+    stage3_prompt = (
+        f"{brief}\n\n【已锁定：定调与故事前提】\n{_dump(stage1)}\n\n【已锁定：核心人物卡】\n{_dump(stage2)}"
+    )
+    stage3 = await _call_stage_json(_STAGE3_RULES_AUDIT, stage3_prompt, cfg, "硬规则与矛盾自检", max_tokens=3200)
+    report.audit_notes = [str(x).strip() for x in (stage3.get("audit_notes") or []) if str(x).strip()]
+
+    audited_stage1 = dict(stage1)
+    if str(stage3.get("repaired_full_story") or "").strip():
+        audited_stage1["full_story"] = str(stage3["repaired_full_story"]).strip()
+
+    _notify("outline")
+    stage4_prompt = (
+        f"{brief}\n\n"
+        f"本次首批必须严格输出恰好 {init_chapters} 章（连续编号，单卷或多卷皆可），每章都有非空 summary/cause/goal/choice/cost/effect/complication。\n\n"
+        f"【定调与故事前提】\n{_dump(audited_stage1)}\n\n"
+        f"【核心人物卡（严守 intro_chapter 出场纪律）】\n{_dump(stage2)}\n\n"
+        f"【世界硬规则、伏笔与禁泄项】\n{_dump({k: stage3.get(k) for k in ('world_rules', 'foreshadowing_plan', 'forbidden')})}"
+    )
+    stage4 = await _call_stage_json(_STAGE4_OUTLINE, stage4_prompt, cfg, "首批章纲", max_tokens=4200)
+    outline = stage4.get("outline")
+    if not isinstance(outline, list) or not any((v or {}).get("chapters") for v in outline if isinstance(v, dict)):
+        raise UpstreamError("首批章纲为空，请重试")
+
+    plan_data = merge_staged_outline(stage1, stage2, stage3, stage4, req)
+    cast = plan_data["bible"]["supporting_cast"]
+    report.total_cast_count = len(cast)
+    report.early_cast_count = sum(1 for c in cast if int(c.get("intro_chapter") or 1) <= 3)
+    report.chapter_count = sum(len(v.get("chapters") or []) for v in plan_data["outline"] if isinstance(v, dict))
+    report.warnings = validate_staged_consistency(plan_data, req, init_chapters)
+    return plan_data, report
