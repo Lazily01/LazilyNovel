@@ -226,6 +226,17 @@ export async function startWizardPlanRun({
           patch({ jobId: id });
           persistDraft({ generating: true, chars: acc.length, jobId: id });
         }
+      } else if (ev.event === 'stage' && ev.data) {
+        const stageProgress: Record<string, number> = {
+          premise: 18,
+          characters: 38,
+          rules_audit: 62,
+          outline: 82,
+        };
+        const pct = stageProgress[ev.data.trim()];
+        if (pct) {
+          patch({ progress: Math.max(snapshot.progress, pct) });
+        }
       } else if (ev.event === 'delta' && ev.data) {
         acc += ev.data;
         const nextProgress = Math.max(snapshot.progress, 10);

@@ -56,7 +56,7 @@ def _thinking_controllable(cfg: TextModelConfig) -> bool:
     （实测 火山 /api/coding + glm-5.3-flash），每次调用白付 2~3 轮重试。
     未探测（None）时按 True 处理，保持历史行为不变。
     """
-    return resolve_quirk(getattr(cfg, "capabilities", None), cfg.base_url, "disable_thinking") is not False
+    return resolve_quirk(getattr(cfg, "capabilities", None), getattr(cfg, "base_url", ""), "disable_thinking") is not False
 
 
 def _thinking_injectable(cfg: TextModelConfig) -> bool:
@@ -101,6 +101,58 @@ def _reserve_text_room(payload: dict, cfg: TextModelConfig, text_budget: int | N
     payload["max_tokens"] = min(_THINKING_TEXT_FLOOR, _output_cap(cfg))
 
 
+_REASONING_PARAM_KEYS = ("thinking", "reasoning_effort", "enable_thinking", "thinking_budget")
+_EFFORT_ORDER = ("off", "low", "medium", "high")
+_EFFORT_HEADROOM = {"off": 0, "low": 1024, "medium": 2048, "high": 4096}
+
+
+def resolve_reasoning_effort(cfg: TextModelConfig, requested: str | None) -> str:
+    """将请求档位（off/low/medium/high/auto）向下钳制到端点已探测支持的能力，绝不静默升档。"""
+    req = (requested or "auto").strip().lower()
+    if req in ("none", "disabled", "0"):
+        req = "off"
+    if req not in (*_EFFORT_ORDER, "auto"):
+        req = "auto"
+    caps = getattr(cfg, "capabilities", None)
+    caps_d = caps if isinstance(caps, dict) else {}
+    if req == "auto":
+        return "off"
+    if req == "off":
+        return "off" if _thinking_controllable(cfg) else "low"
+    # 支持 reasoning_effort 列表时严格向下钳制；未探出列表但 reasoning_effort_supported=True 时允许 low（保守）
+    supported_list = caps_d.get("reasoning_efforts")
+    if isinstance(supported_list, list) and supported_list:
+        allowed = [e for e in _EFFORT_ORDER[1:] if e in supported_list]
+        if allowed:
+            req_idx = _EFFORT_ORDER.index(req)
+            capped = [e for e in allowed if _EFFORT_ORDER.index(e) <= req_idx]
+            return capped[-1] if capped else allowed[0]
+    if caps_d.get("reasoning_effort_supported") is True:
+        # 已确认 low 可用；若用户显式要求 medium/high 而尚未复探列表，也允许透传（400 会剥参降级）
+        return req
+    if caps_d.get("thinking_enabled_ok") is True and caps_d.get("reasoning_budget_supported") is not False:
+        return req
+    return "off" if _thinking_controllable(cfg) else "low"
+
+
+def reasoning_extra_for_effort(cfg: TextModelConfig, effort: str) -> dict | None:
+    """按有效档位生成对应的上游参数（reasoning_effort 或 thinking.budget_tokens）。"""
+    eff = resolve_reasoning_effort(cfg, effort)
+    if eff == "off":
+        return None
+    caps = getattr(cfg, "capabilities", None)
+    caps_d = caps if isinstance(caps, dict) else {}
+    if caps_d.get("reasoning_effort_supported") is True:
+        return {"reasoning_effort": eff}
+    if caps_d.get("thinking_enabled_ok") is True and caps_d.get("reasoning_budget_supported") is not False:
+        return {"thinking": {"type": "enabled", "budget_tokens": _EFFORT_HEADROOM.get(eff, 1024)}}
+    return None
+
+
+def reasoning_headroom(effort: str) -> int:
+    return _EFFORT_HEADROOM.get((effort or "off").strip().lower(), 0)
+
+
 def _apply_thinking_policy(
     payload: dict,
     cfg: TextModelConfig,
@@ -112,11 +164,17 @@ def _apply_thinking_policy(
 
     策略（按优先级）：
     0. 端点连 enabled 都拒绝 → 一律不注入（省掉必然的 400）；
+    0b. 调用方已显式传入非 none 的 reasoning_effort → 不要再注入冲突的 thinking:disabled；
     1. 调用方要求关思考 + 端点支持关 → disabled（短任务/结构化任务不需要思考）；
     2. 端点**不能**关思考 → 不发 disabled，避免上游拒绝；
     3. 思考开着但**没有**预算上限（关不掉、或模型默认思考）→ 正文预算不足地板时抬到地板，
        否则紧预算会被思考吃光，正文一个 token 都不剩。
     """
+    explicit_effort = str(payload.get("reasoning_effort") or "").strip().lower()
+    if explicit_effort and explicit_effort not in ("none", "off"):
+        if _thinks_by_default(cfg):
+            _reserve_text_room(payload, cfg, max_tokens)
+        return
     if not _thinking_injectable(cfg):
         payload.pop("thinking", None)
         logger.debug(
@@ -189,6 +247,8 @@ class TextModelConfig:
     max_output_tokens: int | None = None
     # 端点探测出的模型能力（见 shared/llm/quirks.py）。None=未探测，按 base_url 猜。
     capabilities: dict | None = None
+    # 按任务槽位配置的思考强度（None/"auto" / "off" / "low" / "medium" / "high"）。
+    reasoning_effort: str | None = None
 
     def __post_init__(self) -> None:
         normalize_text_protocol(self.protocol)
@@ -222,6 +282,7 @@ def build_text_config(
     thinking_budget: int = 2048,
     max_output_tokens: int | None = None,
     capabilities: dict | None = None,
+    reasoning_effort: str | None = None,
 ) -> TextModelConfig:
     """构造文本模型配置，做一次性的清洗 + URL 安全校验。"""
     url = (base_url or "").strip().rstrip("/")
@@ -244,6 +305,7 @@ def build_text_config(
         thinking_budget=thinking_budget,
         max_output_tokens=max_output_tokens,
         capabilities=capabilities,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -264,7 +326,8 @@ from shared.constants import LONG_FORM_MAX_TOKENS
 
 def _output_cap(cfg: TextModelConfig) -> int:
     """该端点允许的单次 max_tokens 上限（输出 + 思考共享）。"""
-    return int(cfg.max_output_tokens) if cfg.max_output_tokens else _DEFAULT_MAX_OUTPUT_TOKENS_CAP
+    raw = getattr(cfg, "max_output_tokens", None)
+    return int(raw) if raw else _DEFAULT_MAX_OUTPUT_TOKENS_CAP
 
 
 def _clamp_output_tokens(payload: dict, cfg: TextModelConfig) -> None:
@@ -275,7 +338,12 @@ def _clamp_output_tokens(payload: dict, cfg: TextModelConfig) -> None:
 
 
 from shared.llm.errors import LLMAuthError, LLMContentBlocked, LLMInvalidParams
-from shared.llm.errors import LLMQuotaError, classify_upstream_failure, extract_error_reason
+from shared.llm.errors import (
+    LLMQuotaError,
+    classify_upstream_failure,
+    extract_error_reason,
+    is_thinking_param_rejection,
+)
 
 # 这几类 400 重试毫无意义（重试结果相同），应立即抛人话错误：
 # 内容审核拦截 / 鉴权失败 / 欠费 / 参数非法
@@ -494,20 +562,25 @@ async def _stream_chat_completions(
                                 cfg.display_name, type(classified).__name__, body_text[:200],
                             )
                             raise UpstreamError(str(classified)) from classified
-                        logger.warning(
-                            "上游 %s 返回 400，尝试去掉禁用推理参数重试: %s",
-                            cfg.display_name,
-                            body_text[:200],
-                        )
-                        stripped = {
-                            k: v for k, v in payload.items()
-                            if k not in ("thinking",)
-                        }
-                        async for delta in _stream_chat_completions(
-                            stripped, cfg, timeout=timeout, _strip_reasoning_params=True,
-                        ):
-                            yield delta
-                        return
+                        has_r_param = any(k in payload for k in _REASONING_PARAM_KEYS)
+                        if has_r_param and is_thinking_param_rejection(body_text):
+                            logger.warning(
+                                "上游 %s 返回 400，尝试去掉推理参数重试: %s",
+                                cfg.display_name,
+                                body_text[:200],
+                            )
+                            stripped = {
+                                k: v for k, v in payload.items()
+                                if k not in _REASONING_PARAM_KEYS
+                            }
+                            async for delta in _stream_chat_completions(
+                                stripped, cfg, timeout=timeout, _strip_reasoning_params=True,
+                            ):
+                                yield delta
+                            return
+                        raise UpstreamError(
+                            f"上游返回 HTTP 400：{extract_error_reason(body_text) or '请求被拒绝'}"
+                        ) from classified
                     resp.raise_for_status()
                     async for line in resp.aiter_lines():
                         now = time.monotonic()
@@ -629,11 +702,16 @@ async def _complete_with_payload(
                     resp.raise_for_status()
                 except httpx.HTTPStatusError as exc:
                     status = resp.status_code
-                    # 400 可能只是不认 thinking 参数：剥掉重试一次，再走分类。
-                    if status == 400 and not _strip_reasoning_params and "thinking" in payload:
-                        stripped = {k: v for k, v in payload.items() if k != "thinking"}
+                    # 400 若为思考/推理参数被拒：剥掉全部推理参数重试一次，再走分类。
+                    if (
+                        status == 400
+                        and not _strip_reasoning_params
+                        and any(k in payload for k in _REASONING_PARAM_KEYS)
+                        and is_thinking_param_rejection(resp.text)
+                    ):
+                        stripped = {k: v for k, v in payload.items() if k not in _REASONING_PARAM_KEYS}
                         logger.warning(
-                            "上游 %s 非流式 400，去掉 thinking 参数重试",
+                            "上游 %s 非流式 400，去掉推理参数重试",
                             cfg.display_name or cfg.model,
                         )
                         return await _complete_with_payload(

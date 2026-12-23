@@ -131,7 +131,9 @@ def is_thinking_param_rejection(body_text: str) -> bool:
         haystack = body_text[:500]
     lowered = haystack.lower()
     signals = (
-        "thinking",                      # 显式提到 thinking
+        "thinking",                      # 显式提到 thinking / thinking_budget / enable_thinking
+        "reasoning_effort",              # OpenAI 兼容推理档位
+        "reasoning",                     # reasoning 参数不被识别
         "extra_forbidden",               # OpenAI 系：unknown param
         "unexpected keyword",            # 另一种未知参数措辞
         "unrecognized request argument",  # OpenAI 经典措辞

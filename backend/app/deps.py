@@ -151,6 +151,7 @@ def get_text_config_for_task(
     未配置或端点已失效时回退到激活端点。
     """
     endpoint = llm_endpoint_service.get_active(db, user.id, LLMEndpointKind.text)
+    task_effort: str | None = None
     if task:
         from shared.models.llm_endpoint import LLMEndpoint
         from app.models.task_model import UserTaskModel
@@ -161,6 +162,7 @@ def get_text_config_for_task(
             .first()
         )
         if row is not None:
+            task_effort = getattr(row, "reasoning_effort", None)
             routed = db.get(LLMEndpoint, row.endpoint_id)
             if (
                 routed is not None
@@ -184,6 +186,7 @@ def get_text_config_for_task(
         thinking_budget=user.thinking_budget,
         max_output_tokens=getattr(endpoint, "max_output_tokens", None),
         capabilities=getattr(endpoint, "capabilities", None),
+        reasoning_effort=task_effort,
     )
 
 

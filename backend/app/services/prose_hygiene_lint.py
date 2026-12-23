@@ -36,8 +36,11 @@ _NEG_PARALLEL_RE = re.compile(
     r"(?:不是|并非)[^。！？!?\n“”]{1,18}[。，,；;]\s*(?:而是|是)[^。！？!?\n“”]{1,22}[。！？!?]?"
 )
 
-# 明喻片段抽取（仅抽中文常见明喻短语，过滤「像我」「像你」「像是很…」等泛推断）
-_SIMILE_RE = re.compile(r"(?:像(?!是(?:很|在|要|说|什么|有|被|没|不))|仿佛|宛如|犹如|好似)([^，。！？；：、\n“”\"']{4,20})")
+# 明喻片段抽取（兼容 如同/宛若/恰似/……般 以及 2~20 字比喻，过滤「像我」「像你」「像是很…」等泛推断）
+_SIMILE_RE = re.compile(
+    r"(?:像(?!是(?:很|在|要|说|什么|有|被|没|不))|仿佛|宛如|宛若|犹如|如同|好似|恰似)([^，。！？；：、\n“”\"']{2,20})"
+    r"|([\u4e00-\u9fff]{2,8}般)"
+)
 
 # 停用虚词：提升跨章比喻重排检测的信噪比
 _STOP_CHARS = frozenset("的一了是在有和与就都而及着把被让给向从到上下来去个只这那她他它我你很更又也才却像仿佛宛如犹如好似里中什么没不能过样边头说做")
@@ -61,8 +64,11 @@ def _content_bigrams(text: str) -> set[str]:
 def _extract_similes(text: str) -> list[tuple[str, int, int]]:
     out: list[tuple[str, int, int]] = []
     for m in _SIMILE_RE.finditer(text or ""):
-        core = m.group(1).strip()
-        if len([c for c in core if "\u4e00" <= c <= "\u9fff" and c not in _STOP_CHARS]) < 3:
+        core = (m.group(1) or m.group(2) or "").strip()
+        if core in ("一般", "这般", "那般", "百般", "万般"):
+            continue
+        content_len = len([c for c in core if "\u4e00" <= c <= "\u9fff" and c not in _STOP_CHARS])
+        if content_len < 2:
             continue
         out.append((m.group(0), m.start(), m.end()))
     return out
@@ -117,8 +123,9 @@ def _closing_excerpt(text: str) -> tuple[str, list[str]]:
 # 词频仅用于提醒。模式归一折叠「转了转左手腕 / 转手腕」等字面变体。
 _HABITS = {
     **{term: re.compile(term) for term in (
-        "慢悠悠", "慢吞吞", "下意识", "不动声色", "目光", "视线", "指尖", "太阳穴", "手腕", "喉结", "没接",
+        "慢悠悠", "慢吞吞", "下意识", "不动声色", "目光", "视线", "指尖", "太阳穴", "手腕", "喉结",
     )},
+    "没接话": re.compile(r"没接(?:话|茬|口|下去)"),
     "转手腕": re.compile(r"转(?:了)?(?:转|下|一下)?(?:自己(?:的)?)?[左右]?手腕"),
     "指尖敲击": re.compile(r"(?:指尖.{0,5}?(?:敲|叩)|敲(?:了)?(?:敲|下)?指尖)"),
     "慢悠悠开口": re.compile(r"慢(?:悠悠|吞吞)(?:地)?(?:开口|说|问|道|应声)"),
@@ -156,7 +163,7 @@ def recurring_phrases(texts: list[str], names: list[str] | None = None) -> list[
     return sorted(out, key=lambda x: -x["count"])
 
 
-def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int) -> str:
+def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int, names: list[str] | None = None) -> str:
     """生成 2~4 行写前去重备忘（仅在前文确实存在高频/重复表达时返回非空）。"""
     if chapter_number <= 1 or not prev_texts:
         return ""
@@ -166,7 +173,7 @@ def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int) ->
 
     lines: list[str] = []
 
-    frequent = recurring_phrases(valid[-3:])
+    frequent = recurring_phrases(valid[-3:], names=names)
     if frequent:
         lines.append("近章常用表达，可删去重复动作或改用具体行动：" + "、".join(x["term"] for x in frequent[:5]))
 
@@ -255,15 +262,15 @@ def scan_prose_slop(body: str, prev_texts: list[str] | None = None, names: list[
                 f"与前文已用比喻「{matched_prev}」高度相似，建议换成新画面或直接白描。",
             )
 
-    # 2. 章内明喻过于密集提醒（仅在 ≥4 个时列出较模板化的后几个，不硬禁止）
-    if len(cur_similes) >= 5:
-        for phrase, start, end in cur_similes[4:7]:
+    # 2. 章内明喻过于密集提醒（与注释一致：≥4 处即提示后几处，鼓励直白白描）
+    if len(cur_similes) >= 4:
+        for phrase, start, end in cur_similes[3:7]:
             _add(
                 "simile_density",
                 "info",
                 "明喻偏密",
                 _sentence_around(text, start, end),
-                f"本章已出现 {len(cur_similes)} 处“像/仿佛”明喻，可将此处改为直接动作或感官白描，减少文艺腔。",
+                f"本章已出现 {len(cur_similes)} 处“像/仿佛/如同/……般”比喻，可将此处改为直接动作或感官白描，减少文艺腔。",
                 count=len(cur_similes),
             )
 

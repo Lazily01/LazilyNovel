@@ -161,7 +161,7 @@ export function generateShortOutline(
   return request(`/api/stories/${storyId}/chapters/${chapterNumber}/short-outline`, {
     method: 'POST',
     body: { guidance },
-    timeoutMs: 120_000,
+    timeoutMs: 180_000,
   });
 }
 
@@ -176,7 +176,7 @@ export function generateStoryBranches(
       guidance: payload.guidance ?? '',
       avoid_labels: payload.avoid_labels ?? [],
     },
-    timeoutMs: 120_000,
+    timeoutMs: 180_000,
   });
 }
 
@@ -239,7 +239,7 @@ export function reviewChapterEvidence(
   return request(`/api/stories/${storyId}/chapters/${chapterNumber}/evidence-review`, {
     method: 'POST',
     body,
-    timeoutMs: 150_000,
+    timeoutMs: 240_000,
   });
 }
 
@@ -251,7 +251,7 @@ export function refineParagraphForFinding(
   return request(`/api/stories/${storyId}/chapters/${chapterNumber}/evidence-refine`, {
     method: 'POST',
     body: payload,
-    timeoutMs: 120_000,
+    timeoutMs: 180_000,
   });
 }
 
@@ -263,7 +263,7 @@ export function adjustChapterLength(
   return request<LengthAdjustResponse>(`/api/stories/${storyId}/chapters/${chapterNumber}/adjust-length`, {
     method: 'POST',
     body: payload,
-    timeoutMs: 120_000,
+    timeoutMs: 180_000,
   });
 }
 

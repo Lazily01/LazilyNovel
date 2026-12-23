@@ -44,6 +44,13 @@ def reading_report(db: Session, story_id: int, number: int, bp: dict, names: lis
         for n in _contract_chapters(a, bp.get("length_type", "long"))
         if isinstance(n, dict) and str(n.get("number", "")).isdigit()
     }
+    anchor_parts = [str(bp.get("premise") or "")]
+    for rule in bp.get("world_rules") or []:
+        anchor_parts.append(str(rule))
+    for ch_state in bp.get("characters_state") or []:
+        if isinstance(ch_state, dict):
+            anchor_parts.append(f"{ch_state.get('name', '')} {ch_state.get('role', '')}")
+    anchor_text = "\n".join(p for p in anchor_parts if p)
     for i, body in enumerate(window, start):
         current = nodes.get(i, {})
         future = future_locations(
@@ -51,7 +58,7 @@ def reading_report(db: Session, story_id: int, number: int, bp: dict, names: lis
             str(current.get("story") or current.get("summary") or ""),
         )
         history = [chapters.get(k, "") for k in range(max(1, number - 3), i)]
-        for f in check_continuity(body, history, names, future):
+        for f in check_continuity(body, history, names, future, anchor_text=anchor_text):
             issues.append(f"第{i}章 · {f['title']}「{f['quote'][:48]}」")
     sections = []
     if progress:

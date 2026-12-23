@@ -460,6 +460,7 @@ export default function ChapterV2Panel({
 
   const handleGenerateDiff = async (finding: EvidenceFinding) => {
     if (chapterNumber == null) return;
+    const epoch = chapterEpoch.current;
     const liveText = getChapterContent?.() ?? '';
     setDiffMap((prev) => ({ ...prev, [finding.id]: { ...prev[finding.id], loading: true } }));
     try {
@@ -469,8 +470,10 @@ export default function ChapterV2Panel({
         description: finding.description,
         suggestion: finding.suggestion,
       });
+      if (epoch !== chapterEpoch.current) return;
       setDiffMap((prev) => ({ ...prev, [finding.id]: { candidate, loading: false, adopted: false } }));
     } catch (err) {
+      if (epoch !== chapterEpoch.current) return;
       setDiffMap((prev) => ({ ...prev, [finding.id]: { ...prev[finding.id], loading: false } }));
       toast.error(errorMessage(err, '生成单段修改对比失败'));
     }
@@ -549,6 +552,7 @@ export default function ChapterV2Panel({
 
   const handleAdjustLength = async (direction: 'expand' | 'trim') => {
     if (chapterNumber == null || lengthDiff.loading) return;
+    const epoch = chapterEpoch.current;
     const liveText = (getChapterContent?.() ?? '').trim();
     if (liveText.length < 80) {
       toast.info('当前正文过短，暂无法生成局部字数微调');
@@ -560,8 +564,10 @@ export default function ChapterV2Panel({
         content: liveText,
         direction,
       });
+      if (epoch !== chapterEpoch.current) return;
       setLengthDiff({ data, loading: false, adopted: false });
     } catch (err) {
+      if (epoch !== chapterEpoch.current) return;
       setLengthDiff({ loading: false });
       toast.error(errorMessage(err, '生成字数微调对比失败'));
     }
@@ -569,6 +575,7 @@ export default function ChapterV2Panel({
 
   const handleRunProseLint = async () => {
     if (chapterNumber == null || linting) return;
+    const epoch = chapterEpoch.current;
     const liveText = (getChapterContent?.() ?? '').trim();
     if (liveText.length < 20) {
       toast.info('当前正文过短，暂无法扫描套话');
@@ -579,18 +586,21 @@ export default function ChapterV2Panel({
     setPolishMap({});
     try {
       const res = await lintProseHygiene(storyId, chapterNumber, liveText);
+      if (epoch !== chapterEpoch.current) return;
       setProseLint(res);
       if (res.findings.length === 0) toast.success('未检出明显跨章复读或高频套话');
       else toast.info(`扫出 ${res.findings.length} 处可打磨表达`);
     } catch (err) {
+      if (epoch !== chapterEpoch.current) return;
       toast.error(errorMessage(err, '扫描表达套话失败'));
     } finally {
-      setLinting(false);
+      if (epoch === chapterEpoch.current) setLinting(false);
     }
   };
 
   const handleGeneratePolishDiff = async (finding: ProseLintFinding) => {
     if (chapterNumber == null) return;
+    const epoch = chapterEpoch.current;
     const liveText = getChapterContent?.() ?? '';
     setPolishMap((prev) => ({ ...prev, [finding.id]: { loading: true } }));
     try {
@@ -599,8 +609,10 @@ export default function ChapterV2Panel({
         quote: finding.quote,
         reason: finding.reason,
       });
+      if (epoch !== chapterEpoch.current) return;
       setPolishMap((prev) => ({ ...prev, [finding.id]: { candidate, loading: false, adopted: false } }));
     } catch (err) {
+      if (epoch !== chapterEpoch.current) return;
       setPolishMap((prev) => ({ ...prev, [finding.id]: { loading: false } }));
       toast.error(errorMessage(err, '生成局部微修对比失败'));
     }

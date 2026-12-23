@@ -1222,10 +1222,10 @@ function ThinkingPreferenceSection() {
       <div className="svc-heading svc-think-head">
         <div>
           <div className="svc-think-title-row">
-            <h3 id="svc-think-title">全局思考偏好</h3>
+            <h3 id="svc-think-title">全局思考偏好（旧版开关）</h3>
             <span className="svc-think-live">切换即生效</span>
           </div>
-          <p>控制创作生成与记忆分析时的推理深度；不支持思考的模型会自动忽略。</p>
+          <p>仅用于旧版对话编排（0=关闭，&gt;0=开启）；各阶段具体思考强度（关/低/中/高）请在上方任务列表按槽位选择。</p>
         </div>
       </div>
 
@@ -1298,7 +1298,9 @@ function TaskAssignments({
     setSaving(true);
     setError('');
     try {
-      for (const row of rows) await setTaskModel(row.task, row.endpoint_id);
+      for (const row of rows) {
+        await setTaskModel(row.task, row.endpoint_id, row.reasoning_effort ?? null);
+      }
       onDirty(false);
       changed();
       toast.success('任务分配已保存');
@@ -1337,24 +1339,54 @@ function TaskAssignments({
                   label: `${e.service_name} / ${e.name} · ${e.model}`,
                 })),
               ];
+              const effortId = `${baseId}-effort-${row.task}`;
+              const effortOptions: SelectOption[] = [
+                { value: 'auto', label: '自动' },
+                { value: 'off', label: '关' },
+                { value: 'low', label: '低' },
+                { value: 'medium', label: '中' },
+                { value: 'high', label: '高' },
+              ];
               return (
                 <div className="svc-task-row" key={row.task}>
                   <label htmlFor={triggerId}>{row.label}</label>
-                  <SvcSelect
-                    id={triggerId}
-                    ariaLabel={row.label}
-                    disabled={saving || !endpoints.length}
-                    placeholder="请先添加模型"
-                    value={row.endpoint_id != null ? String(row.endpoint_id) : ''}
-                    options={options}
-                    onEscapeClose={onSelectEscape}
-                    onValueChange={(v) => {
-                      setRows((r) =>
-                        r.map((t) => (t.task === row.task ? { ...t, endpoint_id: Number(v) } : t)),
-                      );
-                      onDirty(true);
-                    }}
-                  />
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <div className="min-w-0 flex-1">
+                      <SvcSelect
+                        id={triggerId}
+                        ariaLabel={row.label}
+                        disabled={saving || !endpoints.length}
+                        placeholder="请先添加模型"
+                        value={row.endpoint_id != null ? String(row.endpoint_id) : ''}
+                        options={options}
+                        onEscapeClose={onSelectEscape}
+                        onValueChange={(v) => {
+                          setRows((r) =>
+                            r.map((t) => (t.task === row.task ? { ...t, endpoint_id: Number(v) } : t)),
+                          );
+                          onDirty(true);
+                        }}
+                      />
+                    </div>
+                    <div className="w-[82px] shrink-0">
+                      <SvcSelect
+                        id={effortId}
+                        ariaLabel={`${row.label}思考强度`}
+                        disabled={saving || !endpoints.length}
+                        placeholder="自动"
+                        value={row.reasoning_effort ?? 'auto'}
+                        options={effortOptions}
+                        onEscapeClose={onSelectEscape}
+                        onValueChange={(v) => {
+                          const next = v === 'auto' ? null : (v as 'off' | 'low' | 'medium' | 'high');
+                          setRows((r) =>
+                            r.map((t) => (t.task === row.task ? { ...t, reasoning_effort: next } : t)),
+                          );
+                          onDirty(true);
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
               );
             })}

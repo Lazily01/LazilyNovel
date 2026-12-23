@@ -23,20 +23,33 @@ def parse_integer(text: str) -> int | None:
         return int("".join(str(digits[c]) for c in text))
     total, current = 0, 0
     previous_digit = False
+    last_unit = 0
+    saw_zero = False
     for c in text:
         if c in digits:
+            val = digits[c]
             if previous_digit and current:
                 return None
-            current = digits[c]
-            previous_digit = True
+            if val == 0:
+                saw_zero = True
+                current = 0
+                previous_digit = True
+            else:
+                current = val
+                previous_digit = True
         elif c in units:
             unit = units[c]
             if unit == 10000:
                 total = (total + current) * unit
             else:
                 total += (current or 1) * unit
+            last_unit = unit
             current = 0
             previous_digit = False
+            saw_zero = False
         else:
             return None
+    if current and last_unit >= 100 and not saw_zero:
+        # 口语缩写：三千二 → 3200，两万五 → 25000，三百五 → 350；三千零二 → 3002
+        return total + current * (last_unit // 10)
     return total + current if text else None

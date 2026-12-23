@@ -52,6 +52,7 @@ class UserTaskModel(Base):
     endpoint_id: Mapped[int] = mapped_column(
         ForeignKey("llm_endpoints.id", ondelete="CASCADE"), nullable=False
     )
+    reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
     )

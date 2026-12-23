@@ -713,6 +713,7 @@ def gen_outline(
             from app.services import llm_gateway, staged_outline
 
             if staged_outline.outline_engine_name() == "staged":
+                stage_queue: asyncio.Queue[str] = asyncio.Queue()
                 staged_req = staged_outline.StagedBuildRequest(
                     prompt=prompt,
                     genre=payload.genre,
@@ -725,15 +726,58 @@ def gen_outline(
                     protagonist=payload.protagonist,
                     opening=payload.opening,
                     golden_finger=payload.golden_finger,
+                    reference_work=payload.reference_work,
+                    pack_block=pack_block,
+                    interview_block=interview_block,
+                    profile_block=profile_prompt_block(profile),
                     word_count=payload.word_count or 2000,
-                    total_chapters=payload.total_chapters or 8,
+                    total_chapters=payload.total_chapters or 0,
                     adjust=payload.adjust,
                 )
-                plan_data, _ = await staged_outline.generate_staged_outline(
-                    staged_req,
-                    cfg,
-                    thinking_mode=os.getenv("LAZILY_OUTLINE_THINKING", "hybrid").strip().lower(),
+
+                def _on_stage(name: str) -> None:
+                    stage_queue.put_nowait(name)
+                    generation_job_service.update_job(job_id, chars=job_chars)
+
+                outline_thinking = (
+                    os.getenv("LAZILY_OUTLINE_THINKING")
+                    or getattr(cfg, "reasoning_effort", None)
+                    or "hybrid"
+                ).strip().lower()
+                task = asyncio.create_task(
+                    staged_outline.generate_staged_outline(
+                        staged_req,
+                        cfg,
+                        on_stage=_on_stage,
+                        thinking_mode=outline_thinking,
+                    )
                 )
+                try:
+                    while not task.done():
+                        try:
+                            stage_name = await asyncio.wait_for(stage_queue.get(), timeout=1.0)
+                            yield sse_event("stage", stage_name)
+                        except TimeoutError:
+                            continue
+                    while not stage_queue.empty():
+                        yield sse_event("stage", stage_queue.get_nowait())
+                    plan_data, report = await task
+                except (asyncio.CancelledError, GeneratorExit):
+                    task.cancel()
+                    raise
+                if report.audit_notes or report.warnings:
+                    logger.info(
+                        "staged_outline 完成 audits=%d warnings=%d",
+                        len(report.audit_notes),
+                        len(report.warnings),
+                    )
+                    yield sse_event(
+                        "audit",
+                        json.dumps(
+                            {"audit_notes": report.audit_notes, "warnings": report.warnings},
+                            ensure_ascii=False,
+                        ),
+                    )
                 raw_json = json.dumps(plan_data, ensure_ascii=False)
                 job_chars += len(raw_json)
                 generation_job_service.update_job(job_id, chars=job_chars)
@@ -758,7 +802,7 @@ def gen_outline(
             generation_job_service.finish_job(
                 job_id, GenerationJobStatus.succeeded, chars=job_chars,
             )
-        except GeneratorExit:
+        except (GeneratorExit, asyncio.CancelledError):
             # 用户取消（关弹窗/断开）：任务账本标记取消，生成器正常关闭
             generation_job_service.finish_job(
                 job_id, GenerationJobStatus.cancelled, chars=job_chars,

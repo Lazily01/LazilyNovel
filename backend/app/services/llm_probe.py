@@ -194,14 +194,26 @@ async def probe_text_endpoint(
         if not _first_text(data or "").strip():
             notes.append("基础调用返回了空正文（模型可能把预算全花在思考上）")
 
-        # ── 探测 2：能否关闭思考（今天故障的根源） ──
+        # ── 探测 2：能否关闭思考（含行为核对，防网关 200 静默忽略） ──
         try:
-            payload = {"model": model, "max_tokens": 64, "messages": _PING,
+            payload = {"model": model, "max_tokens": 128, "messages": _PING,
                        "thinking": {"type": "disabled"}}
-            status, err, _ = await _post(client, url, payload, headers)
+            status, err, resp_data = await _post(client, url, payload, headers)
             if status == 200:
-                caps["disable_thinking"] = True
-                notes.append("可以关闭思考（会发 thinking:disabled）")
+                resp_blocks = _extract_blocks(resp_data or {})
+                if caps.get("thinks_by_default") and "thinking" in resp_blocks:
+                    msg_r = ((resp_data or {}).get("choices") or [{}])[0].get("message") or {}
+                    r_len = len(str(msg_r.get("reasoning_content") or msg_r.get("reasoning") or ""))
+                    if r_len > 64:
+                        caps["disable_thinking"] = False
+                        caps["disable_thinking_silent_ignore"] = True
+                        notes.append("上游返回 200 但仍输出了思考内容（静默忽略 disabled）")
+                    else:
+                        caps["disable_thinking"] = True
+                        notes.append("可以关闭思考（会发 thinking:disabled）")
+                else:
+                    caps["disable_thinking"] = True
+                    notes.append("可以关闭思考（会发 thinking:disabled）")
             elif status == 400 and ("thinking" in err.lower() or "reasoning" in err.lower()):
                 caps["disable_thinking"] = False
                 notes.append("**不能关闭思考**（发 disabled 会 400）→ 代码将省略该参数并保留限额")
@@ -212,13 +224,12 @@ async def probe_text_endpoint(
             caps["disable_thinking"] = None
             notes.append(f"关闭思考探测异常：{exc}")
 
-        # ── 探测 2b：是否接受 `enabled` + `budget_tokens` ──
-        # 只探「能不能关」不够：有些端点连 `enabled` 一起拒，或接受 enabled 但拒 budget_tokens。
+        # ── 探测 2b：是否接受 `enabled` + `budget_tokens`（max_tokens 必须严格 > budget_tokens） ──
         try:
             status, err, _ = await _post(
                 client,
                 url,
-                {"model": model, "max_tokens": 256, "messages": _PING,
+                {"model": model, "max_tokens": 1536, "messages": _PING,
                  "thinking": {"type": "enabled", "budget_tokens": 1024}},
                 headers,
             )
@@ -240,7 +251,7 @@ async def probe_text_endpoint(
             caps["thinking_enabled_ok"] = None
             caps["reasoning_budget_supported"] = None
 
-        # ── 探测 2c：是否接受 OpenAI 兼容的 `reasoning_effort` 参数 ──
+        # ── 探测 2c：是否接受 OpenAI 兼容的 `reasoning_effort` 参数（顺便测 medium/high） ──
         try:
             status, err, _ = await _post(
                 client,
@@ -251,9 +262,24 @@ async def probe_text_endpoint(
             )
             if status == 200:
                 caps["reasoning_effort_supported"] = True
-                notes.append("支持 reasoning_effort=low 轻量推理档位")
+                efforts = ["low"]
+                for level in ("medium", "high"):
+                    try:
+                        st_lv, _, _ = await _post(
+                            client,
+                            url,
+                            {"model": model, "max_tokens": 256, "messages": _PING, "reasoning_effort": level},
+                            headers,
+                        )
+                        if st_lv == 200:
+                            efforts.append(level)
+                    except Exception:
+                        pass
+                caps["reasoning_efforts"] = efforts
+                notes.append(f"支持 reasoning_effort 档位：{' / '.join(efforts)}")
             elif status == 400 and ("reasoning" in err.lower() or "effort" in err.lower()):
                 caps["reasoning_effort_supported"] = False
+                caps["reasoning_efforts"] = []
             else:
                 caps["reasoning_effort_supported"] = None
         except Exception:

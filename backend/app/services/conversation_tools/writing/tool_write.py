@@ -105,7 +105,7 @@ async def _write_prose_v2(
     from shared.text_stats import count_content_words
 
     from app.core.database import SessionLocal
-    from app.services import memory_facts
+    from app.services import chapter_run, memory_facts
     from app.services.chapter_v2_pipeline import (
         clean_v2_draft_output,
         hygiene_warnings_for_v2,
@@ -117,9 +117,22 @@ async def _write_prose_v2(
     from ..textutils import _content_to_html
     from ._commit import _after_write_sync, _commit_chapter_html
 
+    _run = chapter_run.start_run(
+        ctx.deps.story_id, chapter_number, intent="write",
+        canon_version=info.get("canon_version"),
+    )
+    ctx.deps.chapter_run_id = _run["run_id"]
+    chapter_run.record_stage(_run["run_id"], "run", "started")
+
     with SessionLocal() as db:
         v2_ctx = await load_v2_chapter_context_async(db, ctx.deps.story_id, chapter_number)
         saved_outline = get_short_outline_state(db, ctx.deps.story_id, chapter_number)
+
+    if ctx.deps.progress:
+        try:
+            ctx.deps.progress(f"正在起草第{chapter_number}章正文…")
+        except Exception:  # noqa: BLE001
+            pass
 
     short_outline = saved_outline.get("items") or []
     merged_guidance = guidance or str(saved_outline.get("guidance") or "").strip()
@@ -130,8 +143,8 @@ async def _write_prose_v2(
         short_outline=short_outline,
         guidance=merged_guidance,
         target_words=info.get("target_words") or v2_ctx["target_words"],
-        on_chunk=ctx.deps.progress,
         planner=ctx.deps.cfg_for(TASK_BEATS) if scene_draft.enabled(v2_ctx) else None,
+        reasoning_effort=getattr(cfg, "reasoning_effort", None),
     ):
         chunks.append(delta)
 
@@ -157,6 +170,9 @@ async def _write_prose_v2(
         raise
 
     _after_write_sync(ctx, chapter_number, kind="chapter")
+    if ctx.deps.chapter_run_id:
+        chapter_run.finish_run(ctx.deps.chapter_run_id, "succeeded")
+        ctx.deps.chapter_run_id = None
     hygiene = hygiene_warnings_for_v2(
         body,
         target_words=info.get("target_words") or v2_ctx["target_words"],

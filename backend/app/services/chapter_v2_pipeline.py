@@ -363,6 +363,8 @@ def _genre_voice_hint(genre: str) -> str:
         return "冷冽克制、动作先于解释；少堆砌“像……”抒情比喻，避免连续用“掌心/指尖发烫 + 关灯独处”同一模板收尾。"
     if any(k in g for k in ("都市", "喜剧", "轻喜", "沙雕", "穿书", "日常", "甜宠", "言情", "爽", "系统", "职场", "娱乐")):
         return "保留接地气的活人感与推进速度：多让人物在来回对话、试探与利益拉扯里推进情节，少用大段阴沉心理独白拖慢节奏；动作干脆，允许简短内心吐槽、自然口语毛边与群演反应，避免滑进闷冷的悬疑独处腔。"
+    if any(k in g for k in ("奇幻", "玄幻", "仙侠", "修仙", "武侠", "历史", "科幻", "古言", "架空")):
+        return "用直白动作和口语对话讲清规则与冲突：少用“像……/如同……/……般”装饰比喻，不要写成慢吞吞的散文诗；每章用具体得失和选择推动局面。"
     return ""
 
 
@@ -488,7 +490,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
             db.query(Chapter)
             .filter(
                 Chapter.story_id == story_id,
-                Chapter.chapter_number >= max(1, chapter_number - 3),
+                (Chapter.chapter_number >= max(1, chapter_number - 3)) | (Chapter.chapter_number == 1),
                 Chapter.chapter_number < chapter_number,
                 Chapter.novel_content.isnot(None),
             )
@@ -508,7 +510,10 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
                 prev_html = row.novel_content
                 prev_raw = plain
                 prev_text = prev_raw if len(prev_raw) <= 6000 else prev_raw[:2500] + "\n……（中段略）……\n" + prev_raw[-3500:]
-    freshness_memo = build_prewrite_freshness_memo(prev_texts, chapter_number)
+    # 作者资料独立通道（#1323/#1330）：避免长篇历史挤掉 CraftDoc 核心设定
+    from app.services.blueprint_state_guard import load_author_craft_excerpt
+
+    author_docs = load_author_craft_excerpt(db, story_id)
     profile_chars = _parse_profile_characters(getattr(story, "character_profiles", None))
     style_note = _build_style_expression_note(db, story)
     style_reference = ""
@@ -571,7 +576,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         protagonist_name = pov_name
 
     canon_names: list[str] = []
-    for src in (bp.get("characters_state") or [], profile_chars):
+    for src in (bp.get("characters_state") or [], bible.get("supporting_cast") or [], profile_chars):
         for c in src:
             if isinstance(c, dict):
                 nm = str(c.get("name") or "").strip()
@@ -580,8 +585,10 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
 
     if protagonist_name and protagonist_name not in canon_names:
         canon_names.insert(0, protagonist_name)
+    freshness_memo = build_prewrite_freshness_memo(prev_texts, chapter_number, names=canon_names)
     return {
         "planning_notes": notes,
+        "author_docs": author_docs if chapter_number > 1 else load_author_craft_excerpt(db, story_id),
         "future_locations": future_locations(upcoming_nodes, summary),
         "core_experience": str((bp.get("spec") or {}).get("core_experience") or "")[:150],
         "story_id": story_id,
@@ -1212,14 +1219,17 @@ async def stream_chapter_single_pass(
     disable_reasoning: bool | None = None,
     on_chunk: Callable[[str], None] | None = None,
     planner: TextModelConfig | None = None,
+    reasoning_effort: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """单次流式直出整章正文。
 
-    默认（disable_reasoning=None）按已探测端点能力选最优档位：
-    - 支持 ``reasoning_effort`` → 使用 ``reasoning_effort="low"``（实测更控字数、更少错位且不一定更慢）；
+    支持显式 ``reasoning_effort``（off/low/medium/high/auto）；未传时沿用旧逻辑：
+    - 支持 ``reasoning_effort`` → 使用 ``reasoning_effort="low"``；
     - 不可关思考 → 沿用有上限思考参数；
     - 其余情况 → 关思考以保首字与节奏。
     """
+    from app.services.text_model import reasoning_extra_for_effort, reasoning_headroom, resolve_reasoning_effort
+
     words = int(target_words or ctx["target_words"] or 2200)
     if scene_draft.enabled(ctx):
         material = _scene_materials(ctx, guidance)
@@ -1239,20 +1249,30 @@ async def stream_chapter_single_pass(
     caps = getattr(cfg, "capabilities", None)
     caps_dict = caps if isinstance(caps, dict) else {}
     extra_body: dict | None = None
-    if disable_reasoning is None:
+    headroom = 0
+    if reasoning_effort and reasoning_effort.strip().lower() not in ("", "auto"):
+        resolved = resolve_reasoning_effort(cfg, reasoning_effort)
+        eff_disable = resolved == "off"
+        extra_body = reasoning_extra_for_effort(cfg, resolved)
+        headroom = reasoning_headroom(resolved)
+    elif disable_reasoning is None:
         if caps_dict.get("reasoning_effort_supported") is True:
             eff_disable = False
             extra_body = {"reasoning_effort": "low"}
+            headroom = reasoning_headroom("low")
         elif caps_dict.get("disable_thinking") is False:
             eff_disable = False
             extra_body = _bounded_thinking_extra(cfg, 1024)
+            headroom = reasoning_headroom("low")
         else:
             eff_disable = True
     else:
         eff_disable = disable_reasoning
         if eff_disable and caps_dict.get("disable_thinking") is False:
             eff_disable = False
-    base_tokens = max(6144 if not eff_disable else 4096, round(words * (2.8 if not eff_disable else 2.6)))
+            extra_body = _bounded_thinking_extra(cfg, 1024)
+            headroom = reasoning_headroom("low")
+    base_tokens = max(6144 if not eff_disable else 4096, round(words * (2.8 if not eff_disable else 2.6))) + headroom
     max_tokens = min(LONG_FORM_MAX_TOKENS, base_tokens)
     stream_kwargs: dict[str, Any] = {
         "system_prompt": system,
@@ -1345,12 +1365,10 @@ def hygiene_warnings_for_v2(
             })
 
     if canon_names:
-        # 轻量同姓同尾/单字差异提醒（零 LLM，仅做背景参考）
+        # 轻量同姓同尾/单字差异提醒（零 LLM，覆盖全部已知人物）
         suspects: list[str] = []
-        for name in canon_names[:8]:
-            if len(name) < 2 or name in text:
-                continue
-            if len(name) == 2:
+        for name in canon_names[:20]:
+            if len(name) < 3 or name in text:
                 continue
             if name[1:] in text and name not in text:
                 suspects.append(name)
@@ -1359,6 +1377,19 @@ def hygiene_warnings_for_v2(
                 "code": "name_check",
                 "message": f"请核对规范人名写法：{'、'.join(suspects[:3])}",
             })
+    # 零 LLM 比喻扎堆提醒（不阻塞落库，提示作者可按需点局部微修）
+    try:
+        from app.services.prose_hygiene_lint import scan_prose_slop
+
+        slop = scan_prose_slop(text, names=canon_names)
+        sim_n = int(slop.get("simile_count") or 0)
+        if sim_n >= 4:
+            warnings.append({
+                "code": "simile_density",
+                "message": f"本章检出约 {sim_n} 处比喻（像/仿佛/如同/……般），可用「扫一遍套话」按需微修",
+            })
+    except Exception:  # noqa: BLE001
+        pass
     return warnings
 
 
@@ -1404,6 +1435,8 @@ async def review_chapter_evidence(
     if ctx.get("epistemic_guard"):
         evidence_blocks.append(f"【知情边界（核查是否提前泄底）】\n{ctx['epistemic_guard']}")
     evidence_blocks.extend(_format_long_range_memory_blocks(ctx))
+    if ctx.get("author_docs"):
+        evidence_blocks.append(f"【作者资料（独立来源：CraftDoc）】\n{str(ctx['author_docs'])[:900]}")
     if ctx["prev_text"]:
         evidence_blocks.append(f"【上一章已保存原文（依据）】\n{ctx['prev_text']}")
     if ctx["upcoming_preview"]:
@@ -1472,7 +1505,9 @@ async def review_chapter_evidence(
             "end": end,
         })
 
-    anchor_text = "\n".join(str(ctx.get(k) or "") for k in ("premise", "characters_text", "summary"))
+    anchor_text = "\n".join(
+        str(ctx.get(k) or "") for k in ("premise", "world_rules", "characters_text", "summary", "card_text", "prev_text")
+    )
     for item in check_continuity(
         body,
         ctx.get("prev_texts", []),
@@ -1480,7 +1515,10 @@ async def review_chapter_evidence(
         ctx.get("future_locations", {}),
         anchor_text=anchor_text,
     ):
-        if any(f["quote"] and f["quote"] in item["quote"] and f["category"] == item["category"] for f in findings):
+        if any(
+            f["quote"] and (f["quote"] in item["quote"] or item["quote"] in f["quote"])
+            for f in findings
+        ):
             continue
         start = body.index(item["quote"])
         findings.append({**item, "id": f"ev-{uuid.uuid4().hex[:10]}", "verified": True,
@@ -1570,6 +1608,14 @@ async def refine_paragraph_for_finding(
     user_parts = [f"【审稿问题】{description.strip()[:400]}"]
     if suggestion.strip():
         user_parts.append(f"【最小修改方向】{suggestion.strip()[:260]}")
+    for label, key, limit in (
+        ("本章概要", "summary", 300),
+        ("相关人物", "characters_text", 500),
+        ("世界规则", "world_rules", 350),
+    ):
+        val = str(ctx.get(key) or "").strip()
+        if val:
+            user_parts.append(f"【{label}】\n{val[:limit]}")
     if ctx["prev_text"]:
         user_parts.append(f"【前文依据（片段，供核对）】\n{ctx['prev_text'][-1200:]}")
     if prev_m:
@@ -1603,8 +1649,12 @@ async def refine_paragraph_for_finding(
         include_prev = bool(parsed.get("include_prev")) and prev_m is not None
         include_next = bool(parsed.get("include_next")) and next_m is not None
         after_para = str(parsed.get("after") or "").strip()
-    except LLMJSONParseError:
-        after_para = _strip_code_fence(raw or "").strip()
+    except LLMJSONParseError as exc:
+        fallback = _strip_code_fence(raw or "").strip()
+        if not fallback or fallback[0] in "{[":
+            logger.warning("单段修订 JSON 解析失败: %s", exc)
+            raise UpstreamError("单段修订返回格式异常，请重试") from exc
+        after_para = fallback
 
     if not after_para:
         raise UpstreamError("单段修订结果为空，请重试")
@@ -1791,6 +1841,12 @@ async def polish_paragraph_for_slop(
     ]
     if ctx.get("genre_voice_hint"):
         user_parts.append(f"【题材表达倾向】{ctx['genre_voice_hint']}")
+    if ctx.get("style_note"):
+        user_parts.append(f"【本书文风】{str(ctx['style_note'])[:240]}")
+    if ctx.get("freshness_memo"):
+        user_parts.append(f"【去重备忘（勿换成下面已用过的比喻/口癖）】\n{str(ctx['freshness_memo'])[:400]}")
+    if ctx.get("prev_text"):
+        user_parts.append(f"【上章末尾（核对连续性，勿重复画面）】\n{str(ctx['prev_text'])[-450:]}")
     user_parts.append(f"【待修改段落】\n{before_para}")
 
     try:
@@ -1812,8 +1868,12 @@ async def polish_paragraph_for_slop(
         parsed = parse_llm_json(raw, expect=dict)
         after_para = str(parsed.get("after") or "").strip()
         note = " ".join(str(parsed.get("note") or "").split())[:120]
-    except LLMJSONParseError:
-        after_para = _strip_code_fence(raw or "").strip()
+    except LLMJSONParseError as exc:
+        fallback = _strip_code_fence(raw or "").strip()
+        if not fallback or fallback[0] in "{[":
+            logger.warning("表达微修 JSON 解析失败: %s", exc)
+            raise UpstreamError("表达微修返回格式异常，请重试") from exc
+        after_para = fallback
 
     if not after_para:
         raise UpstreamError("表达微修结果为空，请重试")

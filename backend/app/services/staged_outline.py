@@ -190,8 +190,12 @@ class StagedBuildRequest:
     protagonist: str = ""
     opening: str = ""
     golden_finger: str = ""
+    reference_work: str = ""
+    pack_block: str = ""
+    interview_block: str = ""
+    profile_block: str = ""
     word_count: int = 2000
-    total_chapters: int = 8
+    total_chapters: int = 0
     adjust: str = ""
 
 
@@ -206,12 +210,17 @@ class StagedBuildReport:
 
 
 def _target_initial_chapters(length: str, total_chapters: int) -> int:
-    if length == "短篇" or (0 < total_chapters <= 10):
-        return max(3, total_chapters or 8)
-    return min(max(total_chapters or 12, 10), 12)
+    if length == "短篇":
+        return max(3, min(total_chapters or 8, 10))
+    if 0 < total_chapters <= 10:
+        return max(3, total_chapters)
+    if total_chapters > 10:
+        return min(total_chapters, 12)
+    return 12 if length == "长篇" else 10
 
 
 def _brief_text(req: StagedBuildRequest, init_chapters: int) -> str:
+    total_label = req.total_chapters if req.total_chapters > 0 else ("约80-120" if req.length == "长篇" else ("约40-60" if req.length == "中篇" else init_chapters))
     lines = [f"创作需求：{req.prompt.strip()}"]
     if req.title.strip():
         lines.append(f"书名（必须沿用）：{req.title.strip()}")
@@ -219,7 +228,7 @@ def _brief_text(req: StagedBuildRequest, init_chapters: int) -> str:
         lines.append(f"题材：{req.genre.strip()}")
     if req.audience.strip():
         lines.append(f"目标读者：{req.audience.strip()}")
-    lines.append(f"篇幅形态：{req.length}（全书目标约 {req.total_chapters or init_chapters} 章，本次首批规划 {init_chapters} 章）")
+    lines.append(f"篇幅形态：{req.length}（全书目标 {total_label} 章，本次首批规划 {init_chapters} 章）")
     lines.append(f"叙事视角：{req.viewpoint or '第三人称'}")
     lines.append(f"每章目标字数：约 {req.word_count or 2000} 字")
     if req.style.strip():
@@ -232,6 +241,14 @@ def _brief_text(req: StagedBuildRequest, init_chapters: int) -> str:
         lines.append(f"开篇要求：{req.opening.strip()}")
     if req.golden_finger.strip():
         lines.append(f"金手指要求：{req.golden_finger.strip()}")
+    if req.reference_work.strip():
+        lines.append(f"参考作品（写法与气质参照，必须遵循）：{req.reference_work.strip()}")
+    if req.profile_block.strip():
+        lines.append(req.profile_block.strip())
+    if req.pack_block.strip():
+        lines.append(f"【建书时必须遵守的写作包】\n{req.pack_block.strip()}")
+    if req.interview_block.strip():
+        lines.append(req.interview_block.strip())
     if req.adjust.strip():
         lines.append(f"补充调整：{req.adjust.strip()}")
     return "\n".join(lines)
@@ -275,14 +292,43 @@ def validate_staged_consistency(
             warnings.append(f"角色「{name}」设定第 {intro} 章登场，但前 3 章章纲已提前提到")
 
     max_ch = max(len(flat_chapters), init_chapters)
+    cast_names = {str(c["name"]).strip() for c in cast}
+    prot_name = str((bible.get("protagonist") or {}).get("name") or "").strip()
+    valid_owners = cast_names | ({prot_name} if prot_name else set())
+    for ea in bible.get("emotion_agents") or []:
+        if isinstance(ea, dict) and ea.get("name") and str(ea["name"]).strip() not in cast_names:
+            warnings.append(f"情绪代理人「{ea['name']}」不在 supporting_cast 中")
     for fs in bible.get("foreshadowing_plan") or []:
         if not isinstance(fs, dict):
             continue
-        setup = fs.get("setup_chapter")
-        payoff = fs.get("payoff_chapter")
-        if isinstance(setup, int) and isinstance(payoff, int):
+        owner = str(fs.get("owner") or "").strip()
+        if owner and valid_owners and owner not in valid_owners:
+            warnings.append(f"伏笔关联角色「{owner}」不在人物卡中")
+        try:
+            setup = int(fs.get("setup_chapter")) if fs.get("setup_chapter") is not None else None
+            payoff = int(fs.get("payoff_chapter")) if fs.get("payoff_chapter") is not None else None
+        except (TypeError, ValueError):
+            warnings.append(f"伏笔章号非数字：{fs.get('seed', '')[:16]}")
+            continue
+        if setup is not None and payoff is not None:
             if setup < 1 or payoff < setup or payoff > max_ch:
                 warnings.append(f"伏笔章号异常：setup={setup}, payoff={payoff}（首批共 {max_ch} 章）")
+        for echo in fs.get("echo_chapters") or []:
+            try:
+                ec = int(echo)
+            except (TypeError, ValueError):
+                continue
+            if ec < 1 or ec > max_ch:
+                warnings.append(f"伏笔呼应章号越界：echo={ec}（首批共 {max_ch} 章）")
+                break
+    # 同姓称呼碰撞提醒
+    surname_groups: dict[str, list[str]] = {}
+    for nm in sorted(cast_names):
+        if len(nm) >= 2:
+            surname_groups.setdefault(nm[0], []).append(nm)
+    for sur, members in surname_groups.items():
+        if len(members) >= 3:
+            warnings.append(f"配角同姓「{sur}」偏多（{'、'.join(members)}），易写混")
 
     # 简单核查章纲相邻重复（相同金额或核心动作原词复现仅提醒）
     for idx in range(1, len(flat_chapters)):
@@ -339,12 +385,28 @@ def merge_staged_outline(
     if req.total_chapters > 0:
         bible["total_chapters"] = req.total_chapters
 
+    # 严格遵守 total_chapters（如短篇设了 8 章，裁切超出章节，避免 story_bootstrap 报 BadRequest）
+    raw_outline = stage4.get("outline") or []
+    if req.total_chapters > 0:
+        capped_outline: list[dict[str, Any]] = []
+        remaining = req.total_chapters
+        for vol in raw_outline:
+            if not isinstance(vol, dict) or remaining <= 0:
+                continue
+            chs = [c for c in (vol.get("chapters") or []) if isinstance(c, dict)]
+            if len(chs) > remaining:
+                chs = chs[:remaining]
+            if chs:
+                capped_outline.append({**vol, "chapters": chs})
+                remaining -= len(chs)
+        raw_outline = capped_outline
+
     return {
         "title": str(req.title.strip() or stage1.get("title") or "未命名作品"),
         "style_note": str(stage1.get("style_note") or "").strip(),
         "premise": str(stage1.get("premise") or "").strip(),
         "bible": bible,
-        "outline": stage4.get("outline") or [],
+        "outline": raw_outline,
     }
 
 
@@ -357,14 +419,17 @@ async def _call_stage_json(
     max_tokens: int = 3600,
     thinking_mode: str = "off",
 ) -> dict[str, Any]:
+    from app.services.text_model import reasoning_extra_for_effort, reasoning_headroom, resolve_reasoning_effort
+
     last_exc: Exception | None = None
+    eff_mode = (thinking_mode or "off").strip().lower()
     for attempt in range(1, 3):
         try:
             messages = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ]
-            if thinking_mode == "off":
+            if eff_mode == "off":
                 raw = await complete_chat(
                     messages,
                     cfg,
@@ -372,12 +437,24 @@ async def _call_stage_json(
                     max_tokens=max_tokens,
                     disable_reasoning=True,
                 )
+            elif eff_mode in ("medium", "high"):
+                resolved = resolve_reasoning_effort(cfg, eff_mode)
+                extra = reasoning_extra_for_effort(cfg, resolved)
+                eff_max = max_tokens + reasoning_headroom(resolved)
+                raw = await complete_chat(
+                    messages,
+                    cfg,
+                    timeout=180 if resolved == "high" else 150,
+                    max_tokens=eff_max,
+                    extra_body=extra,
+                    disable_reasoning=(resolved == "off"),
+                )
             else:
                 raw = await _complete_with_bounded_thinking(
                     messages,
                     cfg,
                     timeout=120,
-                    max_tokens=max_tokens,
+                    max_tokens=max_tokens + reasoning_headroom("low"),
                     budget_tokens=1024,
                 )
             return parse_llm_json(raw, expect=dict)
@@ -396,17 +473,25 @@ async def generate_staged_outline(
     cfg: TextModelConfig,
     *,
     on_stage: Callable[[str], None] | None = None,
-    thinking_mode: str = "off",
+    thinking_mode: str = "hybrid",
 ) -> tuple[dict[str, Any], StagedBuildReport]:
     """执行四阶段建书并做确定性校验，返回 (plan_data, report)。
 
-    thinking_mode: "off"（默认，快档，对齐 plan.full）或 "low"（低思考档，仅 rules_audit/全部阶段）。
+    thinking_mode:
+    - "hybrid"（默认）：前两步 off（快），后两步 low（稳逻辑与首章钩子）；
+    - "off" / "low" / "medium" / "high"：四步统一走对应档位（绝不静默把 medium/high 降为 off）。
     """
     init_chapters = _target_initial_chapters(req.length, req.total_chapters)
     brief = _brief_text(req, init_chapters)
     report = StagedBuildReport()
-    # "hybrid" 仅在 Stage 3（矛盾自检）与 Stage 4（首批章纲）开低思考，前提与人物走快档。
-    mode_for = lambda stage: "low" if (thinking_mode == "low" or (thinking_mode == "hybrid" and stage in ("rules_audit", "outline"))) else "off"  # noqa: E731
+    tm = (thinking_mode or "hybrid").strip().lower()
+    if tm not in ("off", "low", "medium", "high", "hybrid"):
+        tm = "hybrid"
+
+    def mode_for(stage: str) -> str:
+        if tm == "hybrid":
+            return "low" if stage in ("rules_audit", "outline") else "off"
+        return tm
 
     def _notify(name: str) -> None:
         report.stages.append(name)
@@ -435,13 +520,31 @@ async def generate_staged_outline(
     if str(stage3.get("repaired_full_story") or "").strip():
         audited_stage1["full_story"] = str(stage3["repaired_full_story"]).strip()
 
+    # 将 Stage 3 修复后的角色身份同步给 Stage 4，防止章纲沿用修复前的冲突身份
+    audited_stage2 = dict(stage2)
+    repaired_roles = stage3.get("repaired_roles") if isinstance(stage3.get("repaired_roles"), dict) else {}
+    if repaired_roles:
+        synced_cast = []
+        for c in stage2.get("supporting_cast") or []:
+            if isinstance(c, dict):
+                nm = str(c.get("name") or "").strip()
+                new_role = str(repaired_roles.get(nm) or "").strip()
+                synced_cast.append({**c, "role": new_role} if new_role else c)
+        audited_stage2["supporting_cast"] = synced_cast
+
     _notify("outline")
+    audit_block = (
+        "\n\n【自检已修复说明（严禁回退到旧设定）】\n" + "\n".join(f"- {n}" for n in report.audit_notes)
+        if report.audit_notes
+        else ""
+    )
     stage4_prompt = (
         f"{brief}\n\n"
         f"本次首批必须严格输出恰好 {init_chapters} 章（连续编号，单卷或多卷皆可），每章都有非空 summary/cause/goal/choice/cost/effect/complication。\n\n"
         f"【定调与故事前提】\n{_dump(audited_stage1)}\n\n"
-        f"【核心人物卡（严守 intro_chapter 出场纪律）】\n{_dump(stage2)}\n\n"
+        f"【核心人物卡（严守 intro_chapter 出场纪律）】\n{_dump(audited_stage2)}\n\n"
         f"【世界硬规则、伏笔与禁泄项】\n{_dump({k: stage3.get(k) for k in ('world_rules', 'foreshadowing_plan', 'forbidden')})}"
+        f"{audit_block}"
     )
     stage4 = await _call_stage_json(_STAGE4_OUTLINE, stage4_prompt, cfg, "首批章纲", max_tokens=4200, thinking_mode=mode_for("outline"))
     outline = stage4.get("outline")

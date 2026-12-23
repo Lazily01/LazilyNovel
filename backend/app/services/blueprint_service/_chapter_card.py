@@ -199,6 +199,11 @@ async def generate_chapter_card(
         if isinstance(c, dict) and c.get("name")
     ][:10]
 
+    from app.services.blueprint_state_guard import latest_character_states_for_blueprint
+    from app.services.text_model import reasoning_extra_for_effort, reasoning_headroom, resolve_reasoning_effort
+
+    characters = latest_character_states_for_blueprint(db, story_id, chapter, characters)
+
     payload = {
         "chapter": chapter,
         "title": node.get("name") or f"第{chapter}章",
@@ -219,6 +224,9 @@ async def generate_chapter_card(
         "outline_excerpt": _collect_outline_text(story_id, db)[:2400],
     }
 
+    eff = resolve_reasoning_effort(cfg, getattr(cfg, "reasoning_effort", None) or "low")
+    extra = reasoning_extra_for_effort(cfg, eff)
+    card_max = 1600 + reasoning_headroom(eff)
     try:
         raw = await complete_chat(
             [
@@ -227,8 +235,9 @@ async def generate_chapter_card(
             ],
             cfg,
             timeout=90,
-            max_tokens=1600,
-            disable_reasoning=False,
+            max_tokens=card_max,
+            extra_body=extra,
+            disable_reasoning=(eff == "off"),
         )
     except EmptyModelResponse as exc:
         raise UpstreamError("章设计卡生成返回空内容，请重试") from exc

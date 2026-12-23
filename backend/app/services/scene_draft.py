@@ -116,6 +116,7 @@ def assemble(
         _block("故事方向，尚未发生的内容只作背景", "\n".join(background)),
         _block("本章相关人物，习惯只作参考", ctx.get("characters_text", "")),
         _block("世界规则", ctx.get("world_rules", "")),
+        _block("作者资料（独立来源：CraftDoc）", str(ctx.get("author_docs") or "")[:900]),
         _block("视角边界", ctx.get("epistemic_guard", "")),
         *memory,
         _block("章节交接与时间/地名/道具锚点", handoff if not opening else ""),

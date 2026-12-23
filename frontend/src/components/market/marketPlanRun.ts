@@ -121,7 +121,16 @@ export async function startPlanRun(options: StartPlanRunOptions): Promise<void> 
     let firstToken = false;
     for await (const ev of genOutlineStream({ ...options.payload, signal: ctrl.signal })) {
       if (ctrl.signal.aborted) return;
-      if (ev.event === 'delta' && ev.data) {
+      if (ev.event === 'stage' && ev.data) {
+        const stageLabels: Record<string, string> = {
+          premise: '第 1/4 步：定调与故事前提…',
+          characters: '第 2/4 步：核心人物与关系…',
+          rules_audit: '第 3/4 步：硬规则与矛盾自检…',
+          outline: '第 4/4 步：编写首批章节大纲…',
+        };
+        const label = stageLabels[ev.data.trim()];
+        if (label) patch({ label });
+      } else if (ev.event === 'delta' && ev.data) {
         if (!firstToken) {
           firstToken = true;
           patch({ label: '正在生成全书规划（首 token 已到，无总量不显示百分比）' });

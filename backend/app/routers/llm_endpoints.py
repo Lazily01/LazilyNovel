@@ -509,7 +509,7 @@ async def _test_text(base_url: str, model: str, api_key: str, protocol: Literal[
                         "strict": True,
                     },
                 },
-                "extra_body": {"thinking": {"type": "disabled"}},
+                "thinking": {"type": "disabled"},
             }
             try:
                 async with httpx.AsyncClient(timeout=15) as probe_client:
