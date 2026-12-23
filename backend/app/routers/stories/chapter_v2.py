@@ -15,6 +15,7 @@ from app.routers.stories._router import logger, router  # noqa: F401
 from app.services import scene_draft
 from app.services.chapter_v2_pipeline import (
     adjust_chapter_length,
+    auto_trim_excess_similes,
     clean_v2_draft_output,
     generate_short_outline,
     generate_story_branches,
@@ -218,6 +219,7 @@ async def stream_v2_draft_endpoint(
             chunks.append(delta)
             yield sse_event("delta", {"text": delta})
         cleaned = clean_v2_draft_output("".join(chunks))
+        cleaned, trimmed_similes = await auto_trim_excess_similes(ctx, cleaned, cfg)
         hygiene = hygiene_warnings_for_v2(
             cleaned,
             target_words=target_words,
@@ -227,6 +229,7 @@ async def stream_v2_draft_endpoint(
             "chapter": chapter_number,
             "text": cleaned,
             "hygiene": hygiene,
+            "trimmed_similes": trimmed_similes,
         })
 
     return sse_response(gen())

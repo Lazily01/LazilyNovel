@@ -557,4 +557,38 @@ async def generate_staged_outline(
     report.early_cast_count = sum(1 for c in cast if int(c.get("intro_chapter") or 1) <= 3)
     report.chapter_count = sum(len(v.get("chapters") or []) for v in plan_data["outline"] if isinstance(v, dict))
     report.warnings = validate_staged_consistency(plan_data, req, init_chapters)
+
+    # 若前 3 章章纲提前点名了 intro_chapter > 3 的角色，自动做 1 次快速无思考轻修
+    early_leak_names = [
+        m.group(1)
+        for w in report.warnings
+        if (m := re.search(r"角色「([^」]+)」设定第 \d+ 章登场，但前 3 章章纲已提前提到", w))
+    ]
+    if early_leak_names:
+        try:
+            leak_str = "、".join(dict.fromkeys(early_leak_names))
+            fix_prompt = (
+                f"以下角色在设定中晚于第 3 章登场，但你刚生成的前 3 章章纲提前点名了他们：{leak_str}。\n"
+                "请仅修改前 3 章章纲中提到这些名字的句子（改为不点名的匿名线索/背后之人或删去名字），"
+                "严格保留原有卷章数量、顺序、JSON 键名及其他章节全部内容。只输出完整 JSON。\n\n"
+                f"{_dump({'outline': plan_data['outline']})}"
+            )
+            repaired_stage4 = await _call_stage_json(
+                _STAGE4_OUTLINE,
+                fix_prompt,
+                cfg,
+                "修正提前登场角色",
+                max_tokens=4200,
+                thinking_mode="off",
+            )
+            cand_outline = repaired_stage4.get("outline")
+            if isinstance(cand_outline, list):
+                cand_plan = merge_staged_outline(stage1, stage2, stage3, repaired_stage4, req)
+                cand_count = sum(len(v.get("chapters") or []) for v in cand_plan["outline"] if isinstance(v, dict))
+                if cand_count == report.chapter_count:
+                    plan_data = cand_plan
+                    report.warnings = validate_staged_consistency(plan_data, req, init_chapters)
+                    report.audit_notes.append(f"已自动隐去前 3 章提前点名的后期角色：{leak_str}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("修正提前登场角色跳过: %s", exc)
     return plan_data, report

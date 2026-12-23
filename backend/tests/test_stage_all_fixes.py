@@ -91,3 +91,154 @@ def test_check_upcoming_blueprints_flags_deceased_and_destroyed_with_hash():
     assert (4, "destroyed_item_planned", "愿纸") in kinds
     assert not any(s["chapter_number"] == 5 for s in suggestions)
     assert all(s["blueprint_hash"] for s in suggestions)
+
+
+def test_clean_v2_draft_output_fixes_reversed_curly_quotes_safely():
+    from app.services.chapter_v2_pipeline import clean_v2_draft_output
+
+    bad = (
+        "“差一点。“林夜说，”第三把的时候，他换了个记号。“\n\n"
+        "李强愣了愣：“换记号了？那你怎么还——“\n\n"
+        "正常段：“你先别动。”\n\n"
+        "跨段引号：“这一段话还没说完，"
+    )
+    cleaned = clean_v2_draft_output(bad)
+    lines = cleaned.split("\n\n")
+    assert lines[0] == "“差一点。”林夜说，“第三把的时候，他换了个记号。”"
+    assert lines[1] == "李强愣了愣：“换记号了？那你怎么还——”"
+    assert lines[2] == "正常段：“你先别动。”"
+    assert lines[3] == "跨段引号：“这一段话还没说完，"
+
+
+def test_continuity_catches_savings_shortfall_arithmetic_drift():
+    bad = "张建军给的两万整，赌局赢一万五，一共三万五。他翻开存折——下季度费用两万六，还差一万二。"
+    issues = check_continuity(bad, [], [], {})
+    assert any(i["title"] == "核对收支差额" for i in issues)
+
+    bad2 = "手里攒了两万块。下季度费用两万六，还差一万二。"
+    issues2 = check_continuity(bad2, [], [], {})
+    assert any(i["title"] == "核对收支差额" for i in issues2)
+
+    good = "手里攒了两万块。下季度费用两万六，还差六千。"
+    assert not any(i["title"] == "核对收支差额" for i in check_continuity(good, [], [], {}))
+
+    hypo = "如果手里攒了两万块，费用两万六，还差一万二。"
+    assert not any(i["title"] == "核对收支差额" for i in check_continuity(hypo, [], [], {}))
+
+
+def test_invalidate_analyzer_llm_swallows_non_import_errors(monkeypatch):
+    import sys
+    import types
+    from app.routers.llm_endpoints import _invalidate_analyzer_llm
+
+    fake_mod = types.ModuleType("src.infra.llm_client")
+
+    def boom():
+        raise RuntimeError("pysqlite is not async")
+
+    fake_mod.invalidate_llm_client = boom
+    fake_emb = types.ModuleType("src.services.embedding_service")
+    fake_emb.invalidate_embedding_fn = lambda: None
+    monkeypatch.setitem(sys.modules, "src.infra.llm_client", fake_mod)
+    monkeypatch.setitem(sys.modules, "src.services.embedding_service", fake_emb)
+    _invalidate_analyzer_llm()  # 不得抛出异常
+
+
+def test_auto_trim_excess_similes_skips_low_and_trims_high(monkeypatch):
+    import asyncio
+    import json
+    from app.services import chapter_v2_pipeline as pipe
+
+    calls = []
+
+    async def fake_complete(messages, cfg, **kwargs):
+        calls.append((messages, kwargs))
+        return json.dumps({
+            "rewrites": [
+                {"id": 0, "after": "地缝干得发白，风吹过田埂扬起一层灰。"},
+                {"id": 1, "after": "他喉咙发干，好半天才挤出一句话。"},
+                {"id": 2, "after": "无效改写"},  # 太短，应被丢弃
+            ]
+        }, ensure_ascii=False)
+
+    monkeypatch.setattr(pipe, "complete_chat", fake_complete)
+    cfg = SimpleNamespace(model="m")
+
+    # 低于阈值：0 次调用
+    low_body = "天像灰布。\n\n她心里像块石头。"
+    out, trimmed = asyncio.run(pipe.auto_trim_excess_similes({}, low_body, cfg, threshold=8))
+    assert out == low_body and trimmed == 0 and len(calls) == 0
+
+    # 高于阈值：单次快呼，保留前 2 处，替换后续扎堆段，丢弃过短改写
+    high_body = "\n\n".join([
+        "天像灰布，雨像针一样砸下来。",
+        "地缝干得像老树皮，田埂裂得像干龟壳。",
+        "他喉咙干得像搓了把沙，后背凉得像泼了井水。",
+        "那道裂缝像一条黑线，又像一根生锈的铁丝，长在铜镜背面。",
+        "风像刀子一样刮过来，窗纸响得像破鼓面。",
+    ])
+    out2, trimmed2 = asyncio.run(pipe.auto_trim_excess_similes({}, high_body, cfg, threshold=8))
+    assert len(calls) == 1
+    assert calls[0][1].get("disable_reasoning") is True
+    assert trimmed2 >= 4
+    assert "地缝干得发白" in out2
+    assert "他喉咙发干" in out2
+    assert "长在铜镜背面" in out2  # 过短无效改写被丢弃，保留原文
+
+    # 环境变量关闭时跳过
+    monkeypatch.setenv("LAZILY_AUTO_TRIM_SIMILES", "0")
+    out3, trimmed3 = asyncio.run(pipe.auto_trim_excess_similes({}, high_body, cfg, threshold=8))
+    assert out3 == high_body and trimmed3 == 0 and len(calls) == 1
+
+
+def test_staged_outline_repairs_early_cast_leak(monkeypatch):
+    import asyncio
+    from app.services import staged_outline as so
+
+    stage_calls = []
+
+    async def fake_stage_json(sys_p, user_p, cfg, stage_name, **kwargs):
+        stage_calls.append(stage_name)
+        if stage_name == "定调与前提":
+            return {"title": "测试书", "premise": "一个测试前提", "full_story": "全书", "style_note": "直白"}
+        if stage_name == "核心人物卡":
+            return {
+                "protagonist": {"name": "林夜"},
+                "supporting_cast": [
+                    {"name": "李强", "role": "队长", "intro_chapter": 1},
+                    {"name": "赵天龙", "role": "幕后老板", "intro_chapter": 6},
+                ],
+            }
+        if stage_name == "硬规则与矛盾自检":
+            return {"world_rules": ["规则1"], "foreshadowing_plan": [], "forbidden": [], "audit_notes": []}
+        if stage_name == "首批章纲":
+            return {
+                "outline": [{
+                    "volume": "卷一",
+                    "chapters": [
+                        {"name": "一", "summary": "林夜遇到李强，踩进赵天龙的棋盘。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
+                        {"name": "二", "summary": "升级冲突。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
+                        {"name": "三", "summary": "推进主线。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
+                    ],
+                }]
+            }
+        if stage_name == "修正提前登场角色":
+            return {
+                "outline": [{
+                    "volume": "卷一",
+                    "chapters": [
+                        {"name": "一", "summary": "林夜遇到李强，踩进幕后之人的棋盘。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
+                        {"name": "二", "summary": "升级冲突。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
+                        {"name": "三", "summary": "推进主线。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
+                    ],
+                }]
+            }
+        raise AssertionError(stage_name)
+
+    monkeypatch.setattr(so, "_call_stage_json", fake_stage_json)
+    req = so.StagedBuildRequest(prompt="测试都市", length="短篇", total_chapters=3)
+    plan, report = asyncio.run(so.generate_staged_outline(req, SimpleNamespace(model="m"), thinking_mode="hybrid"))
+    assert "修正提前登场角色" in stage_calls
+    assert not any("赵天龙" in w for w in report.warnings)
+    assert "赵天龙" not in plan["outline"][0]["chapters"][0]["summary"]
+    assert any("已自动隐去前 3 章提前点名的后期角色" in n for n in report.audit_notes)

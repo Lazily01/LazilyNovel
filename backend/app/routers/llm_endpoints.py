@@ -226,6 +226,8 @@ def _invalidate_analyzer_llm() -> None:
             pass  # 无事件循环（测试环境），跳过重探测
     except ImportError:
         pass  # 分析引擎未挂载（如独立运行的主应用），无联动需求
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("分析引擎缓存失效跳过: %s", exc)
 
 
 @router.delete("/{endpoint_id}")

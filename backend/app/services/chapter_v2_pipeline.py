@@ -1293,10 +1293,39 @@ async def stream_chapter_single_pass(
         yield delta
 
 
+def _fix_reversed_curly_quotes(text: str) -> str:
+    """修复单段内成对出现但开闭方向反转的中文弯引号（如“差一点。“）。
+
+    仅在段落内左/右弯引号数量不等、但总数 >0 且为偶数时按左→右交替配对，
+    不触碰跨段长引文（单段引号数为奇数）或已配对段落。
+    """
+    if not text or ("“" not in text and "”" not in text):
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    for line in lines:
+        o = line.count("“")
+        c = line.count("”")
+        if o != c and (o + c) > 0 and (o + c) % 2 == 0:
+            idx = 0
+            buf: list[str] = []
+            for ch in line:
+                if ch in ("“", "”"):
+                    buf.append("“" if idx % 2 == 0 else "”")
+                    idx += 1
+                else:
+                    buf.append(ch)
+            out.append("".join(buf))
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def clean_v2_draft_output(raw_body: str) -> str:
-    """只做零破坏的基础卫生清理（去代码块围栏、去完全重复段落），不做强制拆段。"""
+    """只做零破坏的基础卫生清理（去代码块围栏、去完全重复段落、修反转弯引号），不做强制拆段。"""
     cleaned = _strip_code_fence(raw_body or "").strip()
     cleaned, _ = dedup_repeated_paragraphs(cleaned)
+    cleaned = _fix_reversed_curly_quotes(cleaned)
     return cleaned.strip()
 
 
@@ -1890,3 +1919,113 @@ async def polish_paragraph_for_slop(
         "after": after_para,
         "note": note or "已替换重复/套话表达，保留原事实",
     }
+
+
+_BATCH_TRIM_SIMILE_SYSTEM = """你是克制的小说文字编辑。任务：仅将给出段落中的多余比喻（“像…/仿佛…/如同…/……般”）改成直白动作、感官白描或具体状态，保留全部事实、人物、数字、对话和推进。
+硬要求：
+1. 对话引号“”内的台词原则上原样保留，不要改写人物说的话。
+2. 不要新增情节、解释或新比喻，不要把短段拉长。
+3. 严格输出 JSON：{"rewrites":[{"id":0,"after":"改后完整段落"}]}。"""
+
+
+async def auto_trim_excess_similes(
+    ctx: dict[str, Any],
+    body: str,
+    cfg: TextModelConfig,
+    *,
+    threshold: int = 8,
+    max_paragraphs: int = 6,
+) -> tuple[str, int]:
+    """当单章明喻明显扎堆（≥threshold）时，一次快呼（关思考）仅轻修最密段落。
+
+    可通过环境变量 LAZILY_AUTO_TRIM_SIMILES=0 关闭；任何异常/校验未过均保留原段。
+    """
+    import os
+
+    if os.getenv("LAZILY_AUTO_TRIM_SIMILES", "1").strip().lower() in ("0", "false", "off", "no"):
+        return body, 0
+    if not body or not body.strip():
+        return body, 0
+
+    from app.services.prose_hygiene_lint import _extract_similes
+
+    paras = list(re.finditer(r"[^\n]+", body))
+    scored: list[tuple[int, int, re.Match[str]]] = []
+    running = 0
+    for idx, m in enumerate(paras):
+        text = m.group(0)
+        sim_n = len(_extract_similes(text))
+        if sim_n <= 0:
+            continue
+        running += sim_n
+        # 保留章内最初的 1~2 处自然比喻，仅从超出部分开始挑段轻修
+        if running <= 2:
+            continue
+        scored.append((sim_n, idx, m))
+
+    total_sim = sum(len(_extract_similes(m.group(0))) for m in paras)
+    if total_sim < threshold or not scored:
+        return body, 0
+
+    # 按单段比喻数降序挑出最多 max_paragraphs 段
+    targets = sorted(scored, key=lambda x: (-x[0], x[1]))[:max_paragraphs]
+    targets.sort(key=lambda x: x[1])
+    items_prompt = "\n\n".join(
+        f"【id={pos}（含 {sim_n} 处比喻）】\n{m.group(0)}"
+        for pos, (sim_n, _, m) in enumerate(targets)
+    )
+    user_parts = [f"【本章原总比喻数】{total_sim} 处，请把下面段落里的装饰性比喻尽量改成直白动作或感官白描。"]
+    if ctx.get("genre_voice_hint"):
+        user_parts.append(f"【表达倾向】{ctx['genre_voice_hint']}")
+    user_parts.append(items_prompt)
+
+    try:
+        raw = await complete_chat(
+            [
+                {"role": "system", "content": _BATCH_TRIM_SIMILE_SYSTEM},
+                {"role": "user", "content": "\n\n".join(user_parts)},
+            ],
+            cfg,
+            timeout=60,
+            max_tokens=3000,
+            disable_reasoning=True,
+        )
+        parsed = parse_llm_json(raw, expect=dict)
+        rewrites = parsed.get("rewrites")
+        if not isinstance(rewrites, list):
+            return body, 0
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("自动轻修比喻跳过: %s", exc)
+        return body, 0
+
+    replacements: list[tuple[int, int, str]] = []
+    trimmed = 0
+    for entry in rewrites:
+        if not isinstance(entry, dict):
+            continue
+        pos = entry.get("id")
+        if not isinstance(pos, int) or not (0 <= pos < len(targets)):
+            continue
+        old_sim_n, _, m = targets[pos]
+        orig = m.group(0)
+        after = str(entry.get("after") or "").strip()
+        if not after or "\n" in after or after[0] in "{[":
+            continue
+        if len(after) < max(4, int(len(orig) * 0.55)) or len(after) > int(len(orig) * 1.45) + 8:
+            continue
+        if orig.count("“") == orig.count("”") and after.count("“") != after.count("”"):
+            continue
+        new_sim_n = len(_extract_similes(after))
+        if new_sim_n >= old_sim_n:
+            continue
+        replacements.append((m.start(), m.end(), after))
+        trimmed += old_sim_n - new_sim_n
+
+    if not replacements:
+        return body, 0
+
+    # 从后往前替换避免偏移错位
+    new_body = body
+    for start, end, after in sorted(replacements, key=lambda x: x[0], reverse=True):
+        new_body = new_body[:start] + after + new_body[end:]
+    return _fix_reversed_curly_quotes(new_body), trimmed

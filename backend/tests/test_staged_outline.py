@@ -82,7 +82,10 @@ async def test_generate_staged_outline_runs_four_stages_and_preserves_contract()
         word_count=2200,
         total_chapters=24,
     )
-    with patch.object(so, "_complete_with_bounded_thinking", side_effect=fake_complete):
+    with (
+        patch.object(so, "_complete_with_bounded_thinking", side_effect=fake_complete),
+        patch.object(so, "complete_chat", side_effect=RuntimeError("offline repair skip")),
+    ):
         plan_data, report = await so.generate_staged_outline(
             req,
             SimpleNamespace(model="m"),
@@ -133,6 +136,7 @@ def test_validate_flags_literary_drift_and_repeated_actions():
 async def test_thinking_mode_off_and_repaired_roles():
     s1, s2, s3, s4 = _stage_outputs()
     s3["repaired_roles"] = {"陈默": "夜班保安副队长"}
+    s4["outline"][0]["chapters"][1]["complication"] = "背后之人露面"
     responses = [json.dumps(x, ensure_ascii=False) for x in (s1, s2, s3, s4)]
     calls = []
 
@@ -167,6 +171,7 @@ def test_continuity_catches_magnitude_amount_kinship_and_ascii_quotes():
 @pytest.mark.asyncio
 async def test_thinking_mode_hybrid_only_thinks_on_audit_and_outline():
     s1, s2, s3, s4 = _stage_outputs()
+    s4["outline"][0]["chapters"][1]["complication"] = "背后之人露面"
     off_resps = [json.dumps(s1, ensure_ascii=False), json.dumps(s2, ensure_ascii=False)]
     low_resps = [json.dumps(s3, ensure_ascii=False), json.dumps(s4, ensure_ascii=False)]
     trace = []

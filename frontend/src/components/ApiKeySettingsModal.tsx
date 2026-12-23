@@ -1334,10 +1334,16 @@ function TaskAssignments({
                 ...(hasOrphan
                   ? [{ value: String(row.endpoint_id), label: '原模型已不可用，请重新选择' }]
                   : []),
-                ...endpoints.map((e) => ({
-                  value: String(e.id),
-                  label: `${e.service_name} / ${e.name} · ${e.model}`,
-                })),
+                ...endpoints.map((e) => {
+                  const prefix =
+                    e.service_name && e.service_name !== e.name
+                      ? `${e.service_name} / ${e.name}`
+                      : e.name || e.service_name;
+                  return {
+                    value: String(e.id),
+                    label: `${prefix} · ${e.model}`,
+                  };
+                }),
               ];
               const effortId = `${baseId}-effort-${row.task}`;
               const effortOptions: SelectOption[] = [

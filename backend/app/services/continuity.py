@@ -37,6 +37,16 @@ _DIGIT_WORD = {"五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "5": 5, "6": 6,
 _WAN_AMOUNT = re.compile(
     r"(?:差额|相差|亏空|缺口|合计|总计|约|一共|至少|手术费|欠款|赔偿|高达|只有|还要|要)[^。！？\n]{0,8}?([零〇一二两三四五六七八九十百千0-9]+(?:\.[0-9]+)?)万"
 )
+_AMT_TOKEN = r"([零〇一二两三四五六七八九十百千万0-9]+(?:\.[0-9]+)?(?:万|千|百)?(?:块|元)?)"
+_HAVE_AMOUNT = re.compile(
+    rf"(?:一共|总共|合计|手里|面前(?:是|有)|攒了|凑了|现有|已有)[^。！？\n]{{0,6}}?{_AMT_TOKEN}"
+)
+_NEED_AMOUNT = re.compile(
+    rf"(?:费用|手术费|学费|房租|欠款|债务|目标)(?:是|为|要|需|共|约|高达|得)?[^。！？\n]{{0,6}}?{_AMT_TOKEN}"
+)
+_SHORT_AMOUNT = re.compile(
+    rf"(?:还差|仍差|只差|缺口(?:是|为|有)?)[^。！？\n]{{0,6}}?{_AMT_TOKEN}"
+)
 _KEY_FEE = re.compile(
     r"(手术费|月薪|年薪|底薪|房租|学费|彩礼|悬赏|债务|欠款|定金|预付)(?:需要|只要|还得|还要|至少|竟高达|高达|一共|才|只有|竟要|差|要|约|是|为|达){0,3}([零〇一二两三四五六七八九十百千0-9]+(?:\.[0-9]+)?)(万|千|百|块|元)?"
 )
@@ -125,6 +135,53 @@ def _quantity_conflicts(body: str):
                     s[:100],
                     f"邻近提到 {wm[1]} 万（{actual_digits} 位数），此处写作「{dm[0]}」，请核对。",
                 )
+    # 现有总额 vs 目标费用 vs 声称“还差”（跨 1~2 句窗口，必须均带明确金额单位）
+    for i in range(len(sents)):
+        window_sents = sents[i : i + 2]
+        win = "。".join(window_sents)
+        if re.search(r"如果|要是|假如|假设", win):
+            continue
+        hm = _HAVE_AMOUNT.search(win)
+        nm = _NEED_AMOUNT.search(win)
+        sm = _SHORT_AMOUNT.search(win)
+        if not (hm and nm and sm):
+            continue
+        if not (nm.start() < sm.start()):
+            continue
+        have = _parse_amount_token(hm[1])
+        need = _parse_amount_token(nm[1])
+        short = _parse_amount_token(sm[1])
+        if have is None or need is None or short is None or min(have, need, short) <= 0:
+            continue
+        if have >= need:
+            yield (
+                "核对收支差额",
+                win[:120],
+                f"前文现有 {hm[1]}（已不低于 {nm[1]}），后文仍写「{sm[0]}」，请核对是否算错。",
+            )
+        elif abs((need - have) - short) > max(100.0, need * 0.05):
+            yield (
+                "核对收支差额",
+                win[:120],
+                f"{nm[1]} - {hm[1]} = {int(round(need - have))} 元，后文写「{sm[0]}」，请核对。",
+            )
+
+
+def _parse_amount_token(raw: str) -> float | None:
+    """解析带单位的口语/阿拉伯金额（如 三万五、两万六、2.6万、20000元）。"""
+    s = (raw or "").strip()
+    if not s or not any(u in s for u in "万千百块元"):
+        return None
+    if s in ("万", "千", "百", "千万", "万一"):
+        return None
+    s = s.rstrip("块元")
+    if not s:
+        return None
+    dm = re.fullmatch(r"(\d+(?:\.\d+)?)(万|千|百)?", s)
+    if dm:
+        return _to_yuan(dm[1], dm[2] or "")
+    val = parse_integer(s)
+    return float(val) if val is not None and val > 0 else None
 
 
 def _parse_decimal(num_text: str) -> float | None:
