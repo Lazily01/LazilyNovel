@@ -346,6 +346,20 @@ def check_continuity(
         warn("logic", title, quote, reason)
     for cat, title, quote, reason in _anchor_conflicts(body, anchor_text):
         warn(cat, title, quote, reason)
+    # 粗时间段冲突：上章明确是深夜/十一点登门，本章却说“白天来过/白天来取”
+    if history:
+        prev_recent = "\n".join(t for t in history[-2:] if t)
+        night_hit = re.search(r"(?:晚上[九十十一二两0-9]{1,2}点|深夜|半夜|夜里[九十十一二两0-9]{1,2}点)", prev_recent)
+        has_day_prev = re.search(r"(?:白天|上午|中午|下午)(?:[^。！？\n]{0,8})(?:来过|来取|登门|上门|推门|进来)", prev_recent)
+        if night_hit and not has_day_prev:
+            for s in sentences(body):
+                if re.search(r"白天(?:来过|来取|登门|上门|来找)", s) and not re.search(r"前几天|以前|那天|上次|另一天", s):
+                    warn(
+                        "continuity",
+                        "核对见面时段",
+                        s,
+                        f"前文记录会面在「{night_hit[0]}」，此处写作「白天」，请核对是否存在另一次白天来访。",
+                    )
     prior = "\n".join(history[-3:])
     roles = _roles(prior, names)
     absent: dict[tuple[str, str], str] = {}

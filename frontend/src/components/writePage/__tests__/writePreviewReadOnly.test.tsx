@@ -1,5 +1,6 @@
 import { act, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import type { EditorInstance } from 'novel';
 
 import WritePage from '../../WritePage';
@@ -7,7 +8,8 @@ import { resetAssistantStore, useAssistantStore } from '../assistantStore';
 import type { Chapter, Story } from '../../../lib/api';
 import { getChapter, listChapters, updateChapterContent } from '../../../lib/api';
 import { readDraft } from '../draftStore';
-import { getTaskStatus } from '../../../lib/api/graph';
+import { getTaskStatus, type AsyncTask } from '../../../lib/api/graph';
+import { LS_KEYS } from '../../../lib/persist';
 
 const testState = vi.hoisted(() => ({
   editor: null as EditorInstance | null,
@@ -165,6 +167,54 @@ describe('WritePage AI stream editor lock', () => {
     });
     expect(readDraft(21)?.html).toBe(testState.html);
     expect(testState.editor?.isEditable).toBe(false);
+  });
+
+  it('keeps one batch poll across directory updates and handles each new chapter only once', async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem(LS_KEYS.pendingBatchWrite, JSON.stringify({
+        storyId: story.id, taskId: 'batch-131', count: 3,
+      }));
+      const progress = (written: number[], status: AsyncTask['status'] = 'processing'): AsyncTask => ({
+        task_id: 'batch-131', task_type: 'batch_write', progress: 0, message: '',
+        status, progress_detail: { written_chapters: written, target_count: 3 },
+      });
+      vi.mocked(getTaskStatus)
+        .mockResolvedValueOnce(progress([1, 2]))
+        .mockResolvedValueOnce(progress([1, 2]))
+        .mockResolvedValueOnce(progress([1, 2, 3]))
+        .mockResolvedValueOnce(progress([1, 2, 3], 'completed'));
+
+      const first = vi.fn();
+      const latest = vi.fn();
+      const page = (refresh: () => void) => (
+        <WritePage story={story} initialChapter={chapter} chapters={[chapter]} onChaptersChanged={refresh} />
+      );
+      const advance = async (ms: number) => {
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      };
+      const view = render(page(first));
+      await advance(0);
+      expect(first).toHaveBeenCalledWith(expect.objectContaining({ chapterNumber: 2 }));
+      // App 刷新目录时会传入新回调，不能因此从头消费历史进度。
+      view.rerender(page(latest));
+      await advance(0);
+      expect(getTaskStatus).toHaveBeenCalledTimes(1);
+      await advance(2500);
+      expect(latest).not.toHaveBeenCalled();
+      expect(toast.info).toHaveBeenCalledTimes(1);
+
+      await advance(2500);
+      expect(latest).toHaveBeenCalledWith(expect.objectContaining({ chapterNumber: 3 }));
+      await advance(5000);
+      expect(latest).toHaveBeenCalledTimes(1);
+      expect(getTaskStatus).toHaveBeenCalledTimes(4);
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem(LS_KEYS.pendingBatchWrite)).toBeNull();
+    } finally {
+      vi.mocked(getTaskStatus).mockReset();
+      vi.useRealTimers();
+    }
   });
 
   it('waits for bootstrap completion and resumes the pending first-chapter request after remount', async () => {

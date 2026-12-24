@@ -1099,14 +1099,88 @@ def _assemble_planning_payload(ctx: dict[str, Any], guidance: str = "") -> str:
     return "\n\n".join(blocks)
 
 
+def extract_landed_facts(prev_text: str, canon_names: list[str] | None = None) -> str:
+    """零 LLM 从上一章正文提取「已落地事实卡」：时段 / 已听见关键原话 / 已读线索 / 物件去向。
+
+    专门解决「上一章刚说出“姐妹”或“底片留给他”，下一章却退回章纲假装没听见、重翻一遍纸袋」的断链。
+    """
+    raw = (prev_text or "").strip()
+    if not raw:
+        return ""
+    from app.services.continuity import state_evidence
+
+    lines: list[str] = []
+    # 1. 上章真实时段（防“夜里十一点”→“白天来取”）
+    t_cues: list[str] = []
+    for m in _TIME_CUE_RE.findall(raw):
+        if m not in t_cues:
+            t_cues.append(m)
+        if len(t_cues) >= 5:
+            break
+    if t_cues:
+        lines.append(f"上章出现时段：{' / '.join(t_cues)}（提及上章会面时须严格对表，勿把夜里写成“白天”）")
+
+    # 2. 主角亲耳听见的关键揭示/对白（保留紧随句末标点的收尾引号，过滤孤立引号碎片）
+    sents = [
+        p.strip()
+        for p in re.split(r"(?<=[。！？])[”’]?|\n+", raw)
+        if p.strip() and len(re.sub(r"[\s“”\"'。！？；，、：:]", "", p)) >= 2
+    ]
+    reveal_re = re.compile(
+        r"姐妹|双胞|双胎|兄弟|亲生|送养|托付|协议|答应|秘密|真相|其实|原本|原来|瞒着|骗|假账|欠条|赔|偷|杀|死了|女儿|儿子"
+    )
+    heard: list[str] = []
+    for idx, s in enumerate(sents):
+        if ("“" in s or "”" in s) and reveal_re.search(s):
+            snippet = " ".join(s.split())[:110]
+            if snippet not in heard:
+                heard.append(snippet)
+            if idx + 1 < len(sents):
+                nxt = " ".join(sents[idx + 1].split())
+                if ("“" in nxt or "”" in nxt) and 2 <= len(re.sub(r"[\s“”\"'。！？；，]", "", nxt)) <= 40 and nxt not in heard:
+                    heard.append(nxt)
+        if len(heard) >= 4:
+            break
+    if heard:
+        lines.append("上章已当面说出口的关键原话（本章角色已经听见，必须回应或承接，严禁假装没听见）：")
+        for h in heard:
+            lines.append(f"  · {h}")
+
+    # 3. 已经读完/看清的线索与字条
+    clue_re = re.compile(r"字迹|写着|收据|手记|协议|看清|认出|一模一样|铅笔字|布鞋|印记|水印|番号|编号")
+    clues: list[str] = []
+    for s in sents:
+        if clue_re.search(s) and ("“" in s or "：" in s or "是" in s) and len(s) >= 12:
+            snippet = " ".join(s.split())[:90]
+            if snippet not in clues and not any(snippet[:24] in h for h in heard):
+                clues.append(snippet)
+        if len(clues) >= 3:
+            break
+    if clues:
+        lines.append("上章已读完/已看清的线索（勿再演一遍“翻开→认出→惊讶”）：")
+        for c in clues:
+            lines.append(f"  · {c}")
+
+    # 4. 关键物件最后位置（复用 state_evidence + 末尾道具行）
+    ev = state_evidence(raw, canon_names or [])
+    if ev.get("items"):
+        item_quotes = [str(it.get("quote") or "")[:72] for it in ev["items"][-3:] if it.get("quote")]
+        if item_quotes:
+            lines.append("上章物件最后动作：" + "；".join(item_quotes))
+    return "\n".join(lines)[:760]
+
+
 def _scene_materials(ctx: dict, guidance: str) -> scene_draft.SceneMaterials:
     visible = _writing_context(ctx)
-    handoff = _build_transition_handoff(visible) if int(visible.get("chapter_number") or 1) > 1 else ""
+    ch_no = int(visible.get("chapter_number") or 1)
+    handoff = _build_transition_handoff(visible) if ch_no > 1 else ""
+    landed = extract_landed_facts(str(visible.get("prev_text") or ""), visible.get("canon_names")) if ch_no > 1 else ""
     return scene_draft.assemble(
         visible,
         _format_long_range_memory_blocks(visible),
         guidance,
         handoff=handoff,
+        landed_facts=landed,
     )
 
 
@@ -1177,7 +1251,7 @@ def _model_writing_notes(cfg: TextModelConfig | None) -> str:
 
 
 _TIME_CUE_RE = re.compile(
-    r"(?:凌晨|上午|中午|下午|傍晚|深夜|半夜|昨晚|昨夜|次日|第二天|第三天|隔天|三天前|两天前|一周前|去年[一二三四五六七八九十0-9]+月|[一二三四五六七八九十0-9]{1,2}月[一二三四五六七八九十0-9]{1,2}日|[零一二三四五六七八九十两0-9]{1,2}点(?:半|[零一二三四五六七八九十0-9]{1,2}分)?)"
+    r"(?:凌晨|上午|中午|下午|傍晚|深夜|半夜|昨晚|昨夜|次日|第二天|第三天|隔天|三天前|两天前|一周前|去年[一二三四五六七八九十0-9]+月|[一二三四五六七八九十0-9]{1,2}月[一二三四五六七八九十0-9]{1,2}日|(?:晚上|夜里|清晨|早上)?[零一二三四五六七八九十两0-9]{1,2}点(?:半|[零一二三四五六七八九十0-9]{1,2}分)?)"
 )
 _PLACE_CUE_RE = re.compile(r"([\u4e00-\u9fff]{2,3}(?:市|港|县))")
 
@@ -1690,9 +1764,13 @@ async def review_chapter_evidence(
         })
 
     summary = str(parsed.get("summary") or "").strip()
-    if any(f["severity"] != "pass" for f in findings):
-        if not summary or not parsed.get("findings"):
-            summary = "发现需要核对的连续性或数字问题"
+    issue_count = sum(1 for f in findings if f.get("severity") != "pass")
+    if issue_count > 0:
+        if dropped_unverified > 0:
+            # 过滤了无原文依据的引用后，避免摘要仍写“两处”与实际明细条数打架。
+            summary = f"保留 {issue_count} 条可定位问题（另过滤 {dropped_unverified} 条无原文依据引用）"
+        elif not summary or not parsed.get("findings"):
+            summary = f"发现 {issue_count} 处需要核对的连续性或数字问题"
     return {
         "chapter": ctx["chapter_number"],
         "summary": (summary or "未发现客观矛盾")[:200],

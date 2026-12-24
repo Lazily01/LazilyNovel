@@ -338,6 +338,58 @@ def validate_staged_consistency(
             if m in cur_sum:
                 warnings.append(f"第 {idx}→{idx + 1} 章疑似重演已完成动作「{m}」")
 
+    # 1. 年龄与往事年份交叉校验（如：主角 24 岁，孪生姐姐却 30 年前送养）
+    from shared.chinese_numbers import parse_integer
+
+    prot = bible.get("protagonist") or {}
+    prot_blob = " ".join(str(prot.get(k) or "") for k in ("personality", "motivation", "background", "bio", "description", "role")) + " " + str(bible.get("full_story") or "")
+    age_m = re.search(r"([二三四五六七八九十\d]{1,3})岁", prot_blob)
+    prot_age = parse_integer(age_m[1]) if age_m else None
+    if prot_age and 5 <= prot_age <= 120:
+        cast_blob = " ".join(
+            str(c.get(k) or "") for c in cast for k in ("name", "role", "description", "motivation")
+        ) + " " + str(bible.get("full_story") or "")
+        for tm in re.finditer(r"(?:孪生|双胞|同卵|同岁)[^。！？；\n]{0,18}?([一二三四五六七八九十\d]{1,3})年前", cast_blob):
+            yrs = parse_integer(tm[1])
+            if yrs and yrs > prot_age:
+                warnings.append(f"年龄与往事年份矛盾：主角约 {prot_age} 岁，但孪生/同岁人物涉及 {yrs} 年前事件")
+                break
+
+    # 2. 硬规则空间限制 vs 章纲外出行动
+    rules_blob = "\n".join(str(r) for r in (bible.get("world_rules") or []))
+    if re.search(r"只能在[^，。！？\n]{1,10}(?:内|里)", rules_blob):
+        for idx, ch in enumerate(flat_chapters, 1):
+            ch_txt = " ".join(str(ch.get(k) or "") for k in ("summary", "goal", "choice"))
+            if re.search(r"按地址找到|出门找|走出.{0,4}(?:店|馆|屋)|赶到.{0,4}(?:家|村|镇|巷)", ch_txt):
+                warnings.append(f"硬规则限制在室内/店内搜寻，但第 {idx} 章章纲写到外出找人")
+
+    # 3. 伏笔账本 setup/payoff 章号 vs 章纲实际首次出现
+    stop_tokens = ("一张", "一个", "一条", "一根", "一本", "发现", "确认", "埋设", "回收", "时候", "父亲", "主角", "自己", "东西", "线索")
+    for fs in bible.get("foreshadowing_plan") or []:
+        if not isinstance(fs, dict):
+            continue
+        seed = str(fs.get("seed") or "").strip()
+        try:
+            setup = int(fs.get("setup_chapter")) if fs.get("setup_chapter") is not None else None
+            payoff = int(fs.get("payoff_chapter")) if fs.get("payoff_chapter") is not None else None
+        except (TypeError, ValueError):
+            continue
+        # 提取 3~6 字辨识度高的连续汉字名词片段
+        chunks = [c for c in re.findall(r"[\u4e00-\u9fff]{2,8}", seed) if c not in stop_tokens]
+        keys = [c[-4:] if len(c) > 4 else c for c in chunks if len(c) >= 3]
+        if setup and setup > 1 and keys:
+            for ch_idx in range(1, min(setup, len(flat_chapters) + 1)):
+                ch_txt = " ".join(str(flat_chapters[ch_idx - 1].get(k) or "") for k in ("name", "summary", "effect"))
+                hit_key = next((k for k in keys if len(k) >= 3 and k in ch_txt), None)
+                if hit_key:
+                    warnings.append(f"伏笔「{hit_key}」记第 {setup} 章埋设，但第 {ch_idx} 章章纲已提前出现")
+                    break
+        if payoff and payoff >= 4 and flat_chapters:
+            ch1_txt = " ".join(str(flat_chapters[0].get(k) or "") for k in ("summary", "effect"))
+            payoff_txt = str(fs.get("payoff") or "")
+            if ("两个" in payoff_txt or "一模一样" in payoff_txt) and re.search(r"两个.{0,4}(?:自己|一模一样)", ch1_txt):
+                warnings.append(f"伏笔「{seed[:12]}」记第 {payoff} 章回收，但第 1 章章纲已提前看清")
+
     return warnings
 
 
@@ -559,37 +611,54 @@ async def generate_staged_outline(
     report.chapter_count = sum(len(v.get("chapters") or []) for v in plan_data["outline"] if isinstance(v, dict))
     report.warnings = validate_staged_consistency(plan_data, req, init_chapters)
 
-    # 若前 3 章章纲提前点名了 intro_chapter > 3 的角色，自动做 1 次快速无思考轻修
-    early_leak_names = [
-        m.group(1)
-        for w in report.warnings
-        if (m := re.search(r"角色「([^」]+)」设定第 \d+ 章登场，但前 3 章章纲已提前提到", w))
+    # 若跨产物校验检出提前露名 / 年龄年份矛盾 / 空间限制冲突 / 伏笔章号错位，做 1 次快速全产物统一轻修。
+    fixable_warns = [
+        w for w in report.warnings
+        if any(tag in w for tag in ("提前提到", "年龄与往事年份矛盾", "硬规则限制在室内", "埋设，但第", "提前看清"))
     ]
-    if early_leak_names:
+    if fixable_warns:
         try:
-            leak_str = "、".join(dict.fromkeys(early_leak_names))
+            warn_lines = "\n".join(f"- {w}" for w in fixable_warns[:8])
             fix_prompt = (
-                f"以下角色在设定中晚于第 3 章登场，但你刚生成的前 3 章章纲提前点名了他们：{leak_str}。\n"
-                "请仅修改前 3 章章纲中提到这些名字的句子（改为不点名的匿名线索/背后之人或删去名字），"
-                "严格保留原有卷章数量、顺序、JSON 键名及其他章节全部内容。只输出完整 JSON。\n\n"
-                f"{_dump({'outline': plan_data['outline']})}"
+                "以下跨阶段一致性问题必须一次性修齐（保留原有主线故事与爽点）：\n"
+                f"{warn_lines}\n\n"
+                "硬要求：\n"
+                "1. 严格保留原有卷章数量、顺序与 JSON 键名；\n"
+                "2. 如是年龄/年份矛盾，统一 protagonist/supporting_cast 与 full_story 中的岁数和年份；\n"
+                "3. 如是空间限制冲突，把外出找人改为合理上门/送物/线索在店内获取；\n"
+                "4. 如是伏笔章号错位，对齐 foreshadowing_plan 的 setup_chapter/payoff_chapter 到章纲实际章节；\n"
+                "5. 如是提前登场角色，仅改前 3 章去掉未登场角色姓名。\n"
+                "只输出完整 JSON：{\"protagonist\":{...},\"supporting_cast\":[...],\"foreshadowing_plan\":[...],\"full_story\":\"...\",\"outline\":[...]}。\n\n"
+                f"{_dump({'protagonist': stage2.get('protagonist'), 'supporting_cast': plan_data['bible']['supporting_cast'], 'world_rules': plan_data['bible']['world_rules'], 'foreshadowing_plan': plan_data['bible']['foreshadowing_plan'], 'full_story': plan_data['bible']['full_story'], 'outline': plan_data['outline']})}"
             )
-            repaired_stage4 = await _call_stage_json(
+            repaired = await _call_stage_json(
                 _STAGE4_OUTLINE,
                 fix_prompt,
                 cfg,
-                "修正提前登场角色",
-                max_tokens=4200,
+                "修正跨阶段一致性",
+                max_tokens=4800,
                 thinking_mode="off",
             )
-            cand_outline = repaired_stage4.get("outline")
-            if isinstance(cand_outline, list):
-                cand_plan = merge_staged_outline(stage1, stage2, stage3, repaired_stage4, req)
+            if isinstance(repaired, dict) and isinstance(repaired.get("outline"), list):
+                cand_s2 = dict(stage2)
+                if isinstance(repaired.get("protagonist"), dict):
+                    cand_s2["protagonist"] = repaired["protagonist"]
+                if isinstance(repaired.get("supporting_cast"), list) and repaired["supporting_cast"]:
+                    cand_s2["supporting_cast"] = repaired["supporting_cast"]
+                cand_s3 = dict(stage3)
+                if isinstance(repaired.get("foreshadowing_plan"), list):
+                    cand_s3["foreshadowing_plan"] = repaired["foreshadowing_plan"]
+                if str(repaired.get("full_story") or "").strip():
+                    cand_s3["repaired_full_story"] = str(repaired["full_story"]).strip()
+                cand_plan = merge_staged_outline(stage1, cand_s2, cand_s3, repaired, req)
                 cand_count = sum(len(v.get("chapters") or []) for v in cand_plan["outline"] if isinstance(v, dict))
                 if cand_count == report.chapter_count:
-                    plan_data = cand_plan
-                    report.warnings = validate_staged_consistency(plan_data, req, init_chapters)
-                    report.audit_notes.append(f"已自动隐去前 3 章提前点名的后期角色：{leak_str}")
+                    cand_warnings = validate_staged_consistency(cand_plan, req, init_chapters)
+                    if len(cand_warnings) < len(report.warnings):
+                        fixed_n = len(report.warnings) - len(cand_warnings)
+                        plan_data = cand_plan
+                        report.warnings = cand_warnings
+                        report.audit_notes.append(f"已自动修复 {fixed_n} 项跨阶段一致性问题")
         except Exception as exc:  # noqa: BLE001
-            logger.warning("修正提前登场角色跳过: %s", exc)
+            logger.warning("修正跨阶段一致性跳过: %s", exc)
     return plan_data, report

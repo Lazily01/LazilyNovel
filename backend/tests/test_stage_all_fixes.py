@@ -222,7 +222,7 @@ def test_staged_outline_repairs_early_cast_leak(monkeypatch):
                     ],
                 }]
             }
-        if stage_name == "修正提前登场角色":
+        if stage_name == "修正跨阶段一致性":
             return {
                 "outline": [{
                     "volume": "卷一",
@@ -238,10 +238,10 @@ def test_staged_outline_repairs_early_cast_leak(monkeypatch):
     monkeypatch.setattr(so, "_call_stage_json", fake_stage_json)
     req = so.StagedBuildRequest(prompt="测试都市", length="短篇", total_chapters=3)
     plan, report = asyncio.run(so.generate_staged_outline(req, SimpleNamespace(model="m"), thinking_mode="hybrid"))
-    assert "修正提前登场角色" in stage_calls
+    assert "修正跨阶段一致性" in stage_calls
     assert not any("赵天龙" in w for w in report.warnings)
     assert "赵天龙" not in plan["outline"][0]["chapters"][0]["summary"]
-    assert any("已自动隐去前 3 章提前点名的后期角色" in n for n in report.audit_notes)
+    assert any("已自动修复" in n for n in report.audit_notes)
 
 
 def test_bounded_thinking_and_stream_respect_cfg_reasoning_effort(monkeypatch):
@@ -322,3 +322,51 @@ def test_check_story_upcoming_blueprints_reads_blueprint_acts(monkeypatch):
     # 蓝图缺失时不报错
     monkeypatch.setattr(bp_mod, "get_story_blueprint", lambda db, sid: None)
     assert bsg.check_story_upcoming_blueprints(fake_db, 1, 3, "<p>赵四当场身亡。</p>") == []
+
+
+def test_landed_facts_time_mismatch_and_cross_artifact_outline_checks():
+    from app.services.chapter_v2_pipeline import extract_landed_facts
+    from app.services.staged_outline import StagedBuildRequest, validate_staged_consistency
+
+    ch1 = (
+        "晚上十一点，林秋蹲在柜子前。袋口写着：“若有人来取，把底片留给他。”\n\n"
+        "陈伯说：“等你们姐妹长大成人自己来找他拿的时候，他再把底片交出去。”\n\n"
+        "林秋：“姐妹。”陈伯把胶片放回柜台上。"
+    )
+    facts = extract_landed_facts(ch1, ["林秋", "陈伯"])
+    assert "晚上十一点" in facts
+    assert "等你们姐妹长大成人" in facts
+    assert "若有人来取" in facts
+
+    ch3 = "“陈伯，您白天来取过卷。”"
+    issues = check_continuity(ch3, [ch1], ["林秋", "陈伯"], {})
+    assert any(i["title"] == "核对见面时段" for i in issues)
+
+    # 交叉校验抓《取相单》同款三类矛盾
+    bad_plan = {
+        "style_note": "冷峻克制",
+        "bible": {
+            "platform": "番茄",
+            "protagonist": {"name": "林秋", "background": "二十四岁，守着老照相馆。"},
+            "supporting_cast": [{"name": "林雪", "role": "林秋的孪生姐姐，三十年前被送养。", "intro_chapter": 7}],
+            "world_rules": ["拆迁队明晨六点进场，林秋只能在店铺内搜寻线索。"],
+            "foreshadowing_plan": [
+                {"seed": "一张医院收据", "setup_chapter": 4, "payoff_chapter": 8, "payoff": "确认身份"},
+                {"seed": "底片边缘受潮", "setup_chapter": 2, "payoff_chapter": 6, "payoff": "最终看清两个自己的脸"},
+            ],
+            "full_story": "林秋今年24岁。",
+        },
+        "outline": [{
+            "chapters": [
+                {"name": "取相单", "summary": "发现画面里有两个一模一样的自己。", "effect": "陈伯离去"},
+                {"name": "夜翻遗物", "summary": "找到一张医院收据。", "effect": "生疑"},
+                {"name": "手记夹页", "summary": "她按地址找到曾与父亲共事的老邻居。", "effect": "得知送养"},
+            ]
+        }],
+    }
+    req = StagedBuildRequest(prompt="悬疑照相馆", genre="悬疑", length="短篇", total_chapters=8)
+    warns = validate_staged_consistency(bad_plan, req, 8)
+    assert any("年龄与往事年份矛盾" in w for w in warns)
+    assert any("硬规则限制在室内" in w for w in warns)
+    assert any("医院收据" in w and "提前出现" in w for w in warns)
+    assert any("提前看清" in w for w in warns)

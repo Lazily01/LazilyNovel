@@ -193,8 +193,10 @@ async def create_story_from_outline(
         pov_value as _pov_value,
     )
 
+    has_custom_sample = isinstance(custom_style_constraint, dict) and bool(custom_style_constraint)
     constraint = _build_style_constraint(
-        tone=style_note,
+        # 贴样章模式下若未显式指定预设包，不按 tone 模糊匹配内置文风包（避免误挂「动作代心理」等）。
+        tone="" if (has_custom_sample and not style_pack_id) else style_note,
         style_pack_id=style_pack_id,
         platform_pack_id=platform_pack_id,
         # 前端只带中文平台名（番茄/起点…）：这里按名反查平台包，

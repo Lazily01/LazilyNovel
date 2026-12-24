@@ -513,6 +513,10 @@ export default function WritePage({
   }, [onChaptersChanged, debouncedSave]);
 
   // ── 服务端后台连写（batch_write）轮询与刷新恢复 ──
+  // 刷新目录会替换父级回调。轮询只随作品切换而重启，否则会反复消费同一批已写章节。
+  const batchChapterChangedRef = useRef(handleChaptersChanged);
+  useEffect(() => { batchChapterChangedRef.current = handleChaptersChanged; }, [handleChaptersChanged]);
+
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -592,25 +596,19 @@ export default function WritePage({
               newestChapter = n;
             }
           }
-          const notifyUpdated = (chapterNum: number) => {
-            const match = chaptersRef.current.find((c) => c.chapter_number === chapterNum);
-            void handleChaptersChanged({
+          if (newestChapter != null) {
+            const match = chaptersRef.current.find((c) => c.chapter_number === newestChapter);
+            void batchChapterChangedRef.current({
               action: 'fill',
               chapterId: match?.id ?? 0,
-              chapterNumber: chapterNum,
+              chapterNumber: newestChapter,
             });
-          };
-          if (newestChapter != null) {
-            notifyUpdated(newestChapter);
           }
 
           if (state.status === 'completed') {
             clearPendingForStory();
             setBatchWriteTask(null);
             toast.success(state.message || `已完成前 ${writtenNums.length || targetCount} 章正文`);
-            if (newestChapter == null && writtenNums.length > 0) {
-              notifyUpdated(writtenNums[writtenNums.length - 1]);
-            }
             return;
           }
           if (state.status === 'failed') {
@@ -650,7 +648,7 @@ export default function WritePage({
       setBatchWriteTask(null);
       if (timer) clearTimeout(timer);
     };
-  }, [story.id, handleChaptersChanged]);
+  }, [story.id]);
 
   // ── 写引擎流式：正文实时流入编辑器（write_chapter 的 SSE 增量） ──
   // 节流 150ms 整段写入，避免每个 chunk 都重渲染编辑器；

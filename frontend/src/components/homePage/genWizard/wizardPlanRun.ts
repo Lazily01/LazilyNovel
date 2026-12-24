@@ -20,6 +20,8 @@ export interface WizardPlanSnapshot {
   phase: WizardRunPhase;
   chars: number;
   progress: number;
+  stage: string;
+  stageLabel: string;
   jobId: number | null;
   outline: WizardOutline | null;
   error: string | null;
@@ -29,10 +31,19 @@ export interface WizardPlanSnapshot {
   matsStyle: { style: string; stylePackId: string } | null;
 }
 
+const STAGE_META: Record<string, { pct: number; label: string }> = {
+  premise: { pct: 18, label: '正在定调故事前提（1/4）' },
+  characters: { pct: 38, label: '正在设计核心人物卡（2/4）' },
+  rules_audit: { pct: 62, label: '正在自检硬规则与矛盾（3/4）' },
+  outline: { pct: 82, label: '正在生成首批章纲（4/4）' },
+};
+
 const IDLE: WizardPlanSnapshot = {
   phase: 'idle',
   chars: 0,
   progress: 0,
+  stage: '',
+  stageLabel: '',
   jobId: null,
   outline: null,
   error: null,
@@ -200,6 +211,8 @@ export async function startWizardPlanRun({
     phase: 'running',
     chars: 0,
     progress: 0,
+    stage: '',
+    stageLabel: '',
     jobId: null,
     error: null,
     mats: null,
@@ -227,16 +240,17 @@ export async function startWizardPlanRun({
           persistDraft({ generating: true, chars: acc.length, jobId: id });
         }
       } else if (ev.event === 'stage' && ev.data) {
-        const stageProgress: Record<string, number> = {
-          premise: 18,
-          characters: 38,
-          rules_audit: 62,
-          outline: 82,
-        };
-        const pct = stageProgress[ev.data.trim()];
-        if (pct) {
-          patch({ progress: Math.max(snapshot.progress, pct) });
+        const stageKey = ev.data.trim();
+        const meta = STAGE_META[stageKey];
+        if (meta) {
+          patch({
+            progress: Math.max(snapshot.progress, meta.pct),
+            stage: stageKey,
+            stageLabel: meta.label,
+          });
         }
+      } else if (ev.event === 'audit') {
+        // 服务端自检摘要事件，不计入正文 JSON
       } else if (ev.event === 'delta' && ev.data) {
         acc += ev.data;
         const nextProgress = Math.max(snapshot.progress, 10);

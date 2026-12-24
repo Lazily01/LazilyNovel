@@ -84,6 +84,8 @@ export function ProgressBlock({ title, hint, progress, indeterminate, onAbort, a
 export function PlanProgress({
   chars,
   parsed,
+  stage,
+  stageLabel,
   onBackground,
   onCancel,
   background = false,
@@ -92,6 +94,9 @@ export function PlanProgress({
   chars: number;
   /** 流已结束、正在解析/落盘（progress ≥ 95 的真实跳变） */
   parsed: boolean;
+  /** 分阶段建书真实阶段（premise/characters/rules_audit/outline） */
+  stage?: string;
+  stageLabel?: string;
   /** 不传则不显示「转入后台」——宿主页面本身没有可转的后台（如市场扫榜） */
   onBackground?: () => void;
   onCancel?: () => void;
@@ -120,14 +125,25 @@ export function PlanProgress({
   }, [armed]);
 
   const started = chars > 0;
-  const steps: Array<{ label: string; state: 'done' | 'doing' | 'todo' }> = [
-    { label: '连接模型', state: started ? 'done' : 'doing' },
-    {
-      label: started ? `撰写规划正文（已 ${chars.toLocaleString()} 字）` : '等待首字输出',
-      state: parsed ? 'done' : started ? 'doing' : 'todo',
-    },
-    { label: '解析 & 落盘', state: parsed ? 'doing' : 'todo' },
-  ];
+  const stagedOrder = ['premise', 'characters', 'rules_audit', 'outline'];
+  const stageIdx = stage ? stagedOrder.indexOf(stage) : -1;
+  const steps: Array<{ label: string; state: 'done' | 'doing' | 'todo' }> =
+    stageIdx >= 0 && !parsed
+      ? [
+          { label: '定调故事前提', state: stageIdx > 0 || started ? 'done' : 'doing' },
+          { label: '设计核心人物卡', state: stageIdx > 1 || started ? 'done' : stageIdx === 1 ? 'doing' : 'todo' },
+          { label: '自检硬规则与矛盾', state: stageIdx > 2 || started ? 'done' : stageIdx === 2 ? 'doing' : 'todo' },
+          { label: '生成首批章纲与校验', state: started ? 'done' : stageIdx === 3 ? 'doing' : 'todo' },
+          { label: '解析 & 落盘', state: 'todo' },
+        ]
+      : [
+          { label: '连接模型', state: started || stageIdx >= 0 ? 'done' : 'doing' },
+          {
+            label: started ? `撰写规划正文（已 ${chars.toLocaleString()} 字）` : (stageLabel || '等待首字输出'),
+            state: parsed ? 'done' : started ? 'doing' : 'todo',
+          },
+          { label: '解析 & 落盘', state: parsed ? 'doing' : 'todo' },
+        ];
 
   return (
     <div className="flex flex-col items-center justify-center py-16 text-center">

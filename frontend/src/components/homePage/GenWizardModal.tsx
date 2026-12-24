@@ -701,7 +701,7 @@ export function GenWizardModal({
       draftMeta: {
         prompt, genre, audience, length, platform, style, viewpoint, stylePackId, wordCount,
         protagonist, bookTitle, goldenFinger, referenceWork, totalChapters,
-        scriptDuration, scriptEpisodes, scriptStoryId,
+        scriptDuration, scriptEpisodes, scriptStoryId, customStyleConstraint,
       },
       materialsArgs: {
         style,
@@ -1429,6 +1429,8 @@ export function GenWizardModal({
                   <PlanProgress
                     chars={outlineChars}
                     parsed={progress >= 95}
+                    stage={wizardRun.stage}
+                    stageLabel={wizardRun.stageLabel}
                     onBackground={handleClose}
                     onCancel={() => {
                       abortRef.current?.abort();

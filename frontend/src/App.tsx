@@ -689,9 +689,11 @@ function App() {
               if (!nav.story) return;
               try {
                 const chs = await listChapters(nav.story.id);
-                if (info?.chapterId != null && chs.some((chapter) => chapter.id === info.chapterId)) {
-                  nav.selectChapterById(info.chapterId);
-                }
+                // 连写刚创建的章还不在旧目录中，首次刷新时按章号找到真实 ID。
+                const target = info?.chapterId === 0 && info.action === 'fill'
+                  ? chs.find((chapter) => chapter.chapter_number === info.chapterNumber)
+                  : chs.find((chapter) => chapter.id === info?.chapterId);
+                if (target) nav.selectChapterById(target.id);
                 nav.setChapters(chs);
               } catch {
                 /* 刷新失败不阻塞对话主流程 */

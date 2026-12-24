@@ -1165,12 +1165,18 @@ export default function ChapterV2Panel({
               {(typeof proseLint.ai_voice_score === 'number' || proseLint.drift) && (
                 <div className="cv2-sub flex flex-wrap items-center gap-x-2 gap-y-1">
                   {typeof proseLint.ai_voice_score === 'number' && (
-                    <span className="cv2-badge warning">人味分 {proseLint.ai_voice_score}/100</span>
+                    <span className="cv2-badge warning" title="仅衡量套话/比喻扎堆/避用词，不代表剧情逻辑或阅读质量">
+                      套话分 {proseLint.ai_voice_score}/100
+                    </span>
                   )}
-                  {proseLint.drift && <span>{proseLint.drift.label}</span>}
+                  {proseLint.drift && (
+                    <span className={proseLint.drift.label.includes('明显') ? 'text-amber-700 font-medium' : ''}>
+                      节奏：{proseLint.drift.label}
+                    </span>
+                  )}
                   {proseLint.current && (
                     <span>
-                      段均 {proseLint.current.para_len_avg} 字 · 对话 {Math.round(proseLint.current.dialogue_ratio * 100)}% · 比喻 {proseLint.current.simile_per_1000}/千字
+                      {proseLint.current.char_count} 字 · 段均 {proseLint.current.para_len_avg} 字 · 对话 {Math.round(proseLint.current.dialogue_ratio * 100)}% · 比喻 {proseLint.current.simile_per_1000}/千字
                     </span>
                   )}
                 </div>
