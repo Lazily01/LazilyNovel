@@ -215,6 +215,7 @@ async def stream_v2_draft_endpoint(
             short_outline=body.short_outline,
             guidance=body.guidance,
             target_words=target_words,
+            reasoning_effort=getattr(cfg, "reasoning_effort", None),
         ):
             chunks.append(delta)
             yield sse_event("delta", {"text": delta})

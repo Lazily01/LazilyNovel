@@ -242,3 +242,83 @@ def test_staged_outline_repairs_early_cast_leak(monkeypatch):
     assert not any("赵天龙" in w for w in report.warnings)
     assert "赵天龙" not in plan["outline"][0]["chapters"][0]["summary"]
     assert any("已自动隐去前 3 章提前点名的后期角色" in n for n in report.audit_notes)
+
+
+def test_bounded_thinking_and_stream_respect_cfg_reasoning_effort(monkeypatch):
+    import asyncio
+    from app.services import chapter_v2_pipeline as pipe
+
+    calls = []
+
+    async def fake_complete(messages, cfg, **kwargs):
+        calls.append(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(pipe, "complete_chat", fake_complete)
+    base_caps = {
+        "disable_thinking": True,
+        "thinks_by_default": True,
+        "thinking_enabled_ok": True,
+        "reasoning_effort_supported": True,
+        "reasoning_efforts": ["low", "medium", "high"],
+    }
+
+    cfg_off = SimpleNamespace(model="m", capabilities=base_caps, reasoning_effort="off")
+    asyncio.run(pipe._complete_with_bounded_thinking([], cfg_off, timeout=60, max_tokens=2000, budget_tokens=1024))
+    assert calls[-1]["disable_reasoning"] is True
+
+    cfg_high = SimpleNamespace(model="m", capabilities=base_caps, reasoning_effort="high")
+    asyncio.run(pipe._complete_with_bounded_thinking([], cfg_high, timeout=60, max_tokens=2000, budget_tokens=1024))
+    assert calls[-1]["disable_reasoning"] is False
+    assert calls[-1]["extra_body"] == {"reasoning_effort": "high"}
+    assert calls[-1]["max_tokens"] > 2000
+
+    # respect_cfg_effort=False（如 staged_outline 自己控制档位）忽略 cfg.reasoning_effort
+    asyncio.run(pipe._complete_with_bounded_thinking([], cfg_off, timeout=60, max_tokens=2000, budget_tokens=1024, respect_cfg_effort=False))
+    assert calls[-1]["disable_reasoning"] is False
+
+    # stream_chapter_single_pass 未传显式参数时也读取 cfg.reasoning_effort
+    stream_calls = []
+
+    async def fake_stream(messages, cfg, **kwargs):
+        stream_calls.append(kwargs)
+        yield "正文"
+
+    monkeypatch.setattr(pipe, "stream_with_system", fake_stream)
+    monkeypatch.setattr(pipe, "scene_draft", SimpleNamespace(enabled=lambda ctx: False))
+    monkeypatch.setattr(pipe, "build_v2_draft_prompt", lambda *a, **kw: "prompt")
+    dummy_ctx = {"chapter_number": 1, "title": "t", "target_words": 2000}
+
+    async def consume():
+        return [c async for c in pipe.stream_chapter_single_pass(dummy_ctx, cfg_high)]
+
+    assert asyncio.run(consume()) == ["正文"]
+    assert stream_calls[-1]["extra_body"] == {"reasoning_effort": "high"}
+    assert stream_calls[-1]["disable_reasoning"] is False
+
+
+def test_check_story_upcoming_blueprints_reads_blueprint_acts(monkeypatch):
+    import app.services.blueprint_service as bp_mod
+
+    fake_story = SimpleNamespace(length_type="long", characters=[])
+    fake_bp = {
+        "characters_state": [{"name": "赵四"}],
+        "acts": [{
+            "name": "第一幕",
+            "volumes": [{
+                "name": "卷一",
+                "chapters": [{"number": 4, "name": "对峙", "summary": "赵四带人堵门。"}],
+            }],
+        }],
+    }
+    monkeypatch.setattr(bp_mod, "get_story_blueprint", lambda db, sid: fake_bp)
+    fake_db = SimpleNamespace(get=lambda cls, sid: fake_story)
+    warns = bsg.check_story_upcoming_blueprints(fake_db, 1, 3, "<p>赵四当场身亡。</p>")
+    assert len(warns) == 1
+    assert warns[0]["chapter_number"] == 4
+    assert warns[0]["entity"] == "赵四"
+    assert warns[0]["blueprint_hash"]
+
+    # 蓝图缺失时不报错
+    monkeypatch.setattr(bp_mod, "get_story_blueprint", lambda db, sid: None)
+    assert bsg.check_story_upcoming_blueprints(fake_db, 1, 3, "<p>赵四当场身亡。</p>") == []

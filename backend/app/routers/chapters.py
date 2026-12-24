@@ -583,6 +583,17 @@ def update_chapter_content(
     if chapter.story_id and chapter.chapter_number:
         _schedule_chapter_facts(chapter.story_id, chapter.chapter_number)
 
+    blueprint_warnings: list[dict] = []
+    if chapter.story_id and chapter.chapter_number and not is_blank_chapter(novel_content):
+        try:
+            from app.services.blueprint_state_guard import check_story_upcoming_blueprints
+
+            blueprint_warnings = check_story_upcoming_blueprints(
+                db, chapter.story_id, chapter.chapter_number, novel_content,
+            )
+        except Exception:  # noqa: BLE001
+            blueprint_warnings = []
+
     # utc_now() 返回 aware datetime，isoformat 自带 +00:00 后缀，无需手动拼 'Z'
     # content_version 回给客户端当下一轮的 base_version：commit 前 ORM 钩子已在内存里
     # +1 并写进同一条 UPDATE，不需要再 refresh。
@@ -590,6 +601,7 @@ def update_chapter_content(
         "ok": True,
         "saved_at": utc_now().isoformat(),
         "content_version": chapter.content_version,
+        "blueprint_warnings": blueprint_warnings,
     }
 
 

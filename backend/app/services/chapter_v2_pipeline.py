@@ -213,13 +213,41 @@ async def _complete_with_bounded_thinking(
     timeout: int,
     max_tokens: int,
     budget_tokens: int,
+    respect_cfg_effort: bool = True,
 ) -> str:
     """带自动降级的有上限思考调用。
 
-    未探测端点（reasoning_effort_supported 与 thinking_enabled_ok 均为 None）若因
-    无上限思考导致 EmptyModelResponse 或超时，自动回退一次关思考（不可关思考的模型
-    回退 reasoning_effort='low' 并抬高输出预算），避免普通用户忘记点「探测」直接报错。
+    - 若调用方未显式关闭 ``respect_cfg_effort`` 且任务配置了 ``cfg.reasoning_effort``
+      （off/low/medium/high），优先尊重用户在「任务与偏好」中选择的思考档位；
+    - 未探测端点（reasoning_effort_supported 与 thinking_enabled_ok 均为 None）若因
+      无上限思考导致 EmptyModelResponse 或超时，自动回退一次关思考（不可关思考的模型
+      回退 reasoning_effort='low' 并抬高输出预算），避免普通用户忘记点「探测」直接报错。
     """
+    from app.services.text_model import reasoning_extra_for_effort, reasoning_headroom, resolve_reasoning_effort
+
+    raw_eff = str(getattr(cfg, "reasoning_effort", None) or "").strip().lower() if respect_cfg_effort else ""
+    if raw_eff and raw_eff != "auto":
+        resolved = resolve_reasoning_effort(cfg, raw_eff)
+        if resolved == "off":
+            return await complete_chat(
+                messages,
+                cfg,
+                timeout=timeout,
+                max_tokens=max_tokens,
+                disable_reasoning=True,
+            )
+        extra_eff = reasoning_extra_for_effort(cfg, resolved)
+        eff_max = max(max_tokens, max_tokens + reasoning_headroom(resolved))
+        eff_timeout = max(timeout, 180 if resolved == "high" else (150 if resolved == "medium" else timeout))
+        return await complete_chat(
+            messages,
+            cfg,
+            timeout=eff_timeout,
+            max_tokens=eff_max,
+            extra_body=extra_eff,
+            disable_reasoning=False,
+        )
+
     caps = getattr(cfg, "capabilities", None)
     caps_dict = caps if isinstance(caps, dict) else {}
     extra = _bounded_thinking_extra(cfg, budget_tokens)
@@ -1250,8 +1278,9 @@ async def stream_chapter_single_pass(
     caps_dict = caps if isinstance(caps, dict) else {}
     extra_body: dict | None = None
     headroom = 0
-    if reasoning_effort and reasoning_effort.strip().lower() not in ("", "auto"):
-        resolved = resolve_reasoning_effort(cfg, reasoning_effort)
+    raw_effort = reasoning_effort if reasoning_effort is not None else getattr(cfg, "reasoning_effort", None)
+    if raw_effort and str(raw_effort).strip().lower() not in ("", "auto"):
+        resolved = resolve_reasoning_effort(cfg, str(raw_effort))
         eff_disable = resolved == "off"
         extra_body = reasoning_extra_for_effort(cfg, resolved)
         headroom = reasoning_headroom(resolved)

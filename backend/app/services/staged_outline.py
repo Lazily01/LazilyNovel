@@ -456,6 +456,7 @@ async def _call_stage_json(
                     timeout=120,
                     max_tokens=max_tokens + reasoning_headroom("low"),
                     budget_tokens=1024,
+                    respect_cfg_effort=False,
                 )
             return parse_llm_json(raw, expect=dict)
         except (EmptyModelResponse, LLMJSONParseError, TimeoutError, UpstreamError) as exc:

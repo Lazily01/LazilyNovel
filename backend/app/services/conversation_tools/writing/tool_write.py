@@ -107,6 +107,7 @@ async def _write_prose_v2(
     from app.core.database import SessionLocal
     from app.services import chapter_run, memory_facts
     from app.services.chapter_v2_pipeline import (
+        auto_trim_excess_similes,
         clean_v2_draft_output,
         hygiene_warnings_for_v2,
         load_v2_chapter_context_async,
@@ -149,6 +150,7 @@ async def _write_prose_v2(
         chunks.append(delta)
 
     body = clean_v2_draft_output("".join(chunks))
+    body, trimmed_similes = await auto_trim_excess_similes(v2_ctx, body, cfg)
     if len(body) < 200:
         raise RuntimeError("章节写作失败：生成内容过短")
 
@@ -178,7 +180,22 @@ async def _write_prose_v2(
         target_words=info.get("target_words") or v2_ctx["target_words"],
         canon_names=v2_ctx["canon_names"],
     )
-    hyg_note = f"；后台提醒 {len(hygiene)} 条" if hygiene else ""
+    bp_warns: list[dict] = []
+    try:
+        from app.services.blueprint_state_guard import check_story_upcoming_blueprints
+
+        with SessionLocal() as db:
+            bp_warns = check_story_upcoming_blueprints(db, ctx.deps.story_id, chapter_number, chapter_html)
+    except Exception:  # noqa: BLE001
+        pass
+    notes: list[str] = []
+    if trimmed_similes > 0:
+        notes.append(f"已轻修 {trimmed_similes} 处多余比喻")
+    if hygiene:
+        notes.append(f"后台提醒 {len(hygiene)} 条")
+    if bp_warns:
+        notes.append(f"后续章卡冲突提醒 {len(bp_warns)} 条")
+    hyg_note = f"；{'，'.join(notes)}" if notes else ""
     sync_msg = memory_facts.sync_receipt_message(
         ctx.deps.story_id, auto_sync=ctx.deps.auto_sync, panel=True,
     )

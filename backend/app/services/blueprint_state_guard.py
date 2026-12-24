@@ -163,3 +163,47 @@ def check_upcoming_blueprints(
                     "message": f"第 {num} 章章卡仍计划使用「{item_name}」，但第 {chapter_number} 章已写其损毁/丢失，请确认是否另有副本或需修改。",
                 })
     return suggestions
+
+
+def check_story_upcoming_blueprints(
+    db: Session,
+    story_id: int,
+    chapter_number: int,
+    finalized_html: str,
+) -> list[dict[str, Any]]:
+    """读取作品蓝图并运行零 LLM 未来章卡冲突检查（只提醒，不自动改写蓝图）。"""
+    if not story_id or chapter_number <= 0 or not (finalized_html or "").strip():
+        return []
+    try:
+        from app.services.blueprint_service import get_story_blueprint
+        from app.services.blueprint_service._schema import _contract_chapters
+        from shared.models.story import Story
+        from shared.plain_text import html_to_plain
+
+        story = db.get(Story, story_id)
+        if story is None:
+            return []
+        bp = get_story_blueprint(db, story_id)
+        if not isinstance(bp, dict):
+            return []
+        length_type = story.length_type or "long"
+        upcoming: list[dict[str, Any]] = []
+        for act in bp.get("acts") or []:
+            if not isinstance(act, dict):
+                continue
+            for node in _contract_chapters(act, length_type):
+                if isinstance(node, dict):
+                    upcoming.append(node)
+        names: list[str] = []
+        for c in bp.get("characters_state") or []:
+            if isinstance(c, dict) and c.get("name"):
+                names.append(str(c["name"]).strip())
+        if not names:
+            for c in getattr(story, "characters", None) or []:
+                nm = c.get("name") if isinstance(c, dict) else getattr(c, "name", None)
+                if nm:
+                    names.append(str(nm).strip())
+        plain = html_to_plain(finalized_html)
+        return check_upcoming_blueprints(chapter_number, plain, upcoming, list(dict.fromkeys(names)))
+    except Exception:  # noqa: BLE001
+        return []
