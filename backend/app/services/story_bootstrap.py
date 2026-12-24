@@ -230,6 +230,14 @@ async def create_story_from_outline(
         sample_excerpt = str(custom_style_constraint.get("sample_excerpt") or "").strip()
         if sample_excerpt:
             constraint["sample_excerpt"] = sample_excerpt[:1200]
+        raw_cal = custom_style_constraint.get("calibration")
+        if isinstance(raw_cal, dict) and raw_cal:
+            constraint["calibration"] = dict(raw_cal)
+            cal_fp = raw_cal.get("fingerprint")
+            if isinstance(cal_fp, dict) and float(cal_fp.get("char_count") or 0) >= 200:
+                prof = dict(constraint.get("style_profile") or {})
+                prof.setdefault("fingerprint", dict(cal_fp))
+                constraint["style_profile"] = prof
     resolved_style_note = str(
         (constraint or {}).get("tone") or style_note or ""
     ).strip()

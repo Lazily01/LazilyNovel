@@ -49,6 +49,48 @@ FEATURED_STYLE_PACK_IDS: tuple[str, ...] = (
     "literary-restraint",
 )
 
+# 保留文学/古典意象的文风包与声音家族：不被「scene_draft 强制大白话/自动削比喻」一刀切。
+FIGURATIVE_STYLE_PACK_IDS: frozenset[str] = frozenset({
+    "literary-restraint",
+    "guyan-elegant",
+    "xianxia-classical",
+    "fantasy-romance",
+})
+FIGURATIVE_VOICE_FAMILIES: frozenset[str] = frozenset({
+    "literary-restraint",
+    "classical-elegance",
+})
+
+
+def preserves_figurative_voice(
+    constraint: dict[str, Any] | None = None,
+    *,
+    style_pack_id: str = "",
+) -> bool:
+    """判断作品是否属于应保留文学/古典意象与一定比喻密度的声线。"""
+    data = constraint if isinstance(constraint, dict) else {}
+    pid = (style_pack_id or str(data.get("style_pack_id") or "")).strip()
+    if pid in FIGURATIVE_STYLE_PACK_IDS:
+        return True
+    if pid:
+        try:
+            from app.services.style_families import family_for_pack
+
+            family = family_for_pack(pid)
+            if family and str(family.get("id") or "") in FIGURATIVE_VOICE_FAMILIES:
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    cal = data.get("calibration")
+    if isinstance(cal, dict) and cal.get("preserves_figurative") is True:
+        return True
+    prof = data.get("style_profile")
+    if isinstance(prof, dict):
+        pcal = prof.get("calibration")
+        if isinstance(pcal, dict) and pcal.get("preserves_figurative") is True:
+            return True
+    return False
+
 
 def _enrich_style_pack(data: dict[str, Any]) -> dict[str, Any]:
     """补全主档推荐标记、所属声音家族名称和同题试读样段（不改原文件）。"""
@@ -356,6 +398,7 @@ def switch_style_pack(existing_json: str | None, style_pack_id: str) -> str | No
     if old_sample:
         merged["sample_excerpt_archive"] = old_sample
     merged.pop("sample_excerpt", None)
+    merged.pop("calibration", None)
     old_profile = parsed.get("style_profile")
     if isinstance(old_profile, dict):
         # 只要还留着作者样章配方（recipe/extracted/fingerprint），就会压过新声线；

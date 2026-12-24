@@ -225,12 +225,26 @@ async def stream_v2_draft_endpoint(
             cleaned,
             target_words=target_words,
             canon_names=ctx["canon_names"],
+            preserves_figurative=bool(ctx.get("preserves_figurative")),
+            avoid_terms=ctx.get("avoid_terms"),
+        )
+        from app.services.style_fingerprint import score_voice_and_drift
+
+        voice_report = score_voice_and_drift(
+            cleaned,
+            baseline=ctx.get("style_baseline"),
+            avoid_terms=ctx.get("avoid_terms"),
+            family_vector=ctx.get("voice_family_vector"),
+            prev_texts=ctx.get("prev_texts") or [],
+            canon_names=ctx.get("canon_names"),
+            preserves_figurative=bool(ctx.get("preserves_figurative")),
         )
         yield sse_event("done", {
             "chapter": chapter_number,
             "text": cleaned,
             "hygiene": hygiene,
             "trimmed_similes": trimmed_similes,
+            "voice_report": voice_report,
         })
 
     return sse_response(gen())
@@ -356,14 +370,31 @@ def prose_lint_endpoint(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
 ):
-    """零 LLM 跨章表达去重与高频套话扫描（比喻复用/负向平行连发/动作口癖/收尾雷同）。"""
+    """零 LLM 跨章表达去重与高频套话扫描（比喻复用/负向平行连发/动作口癖/收尾雷同/样章漂移）。"""
     from app.services.chapter_v2_pipeline import load_v2_chapter_context
+    from app.services.style_fingerprint import score_voice_and_drift
 
     ctx = load_v2_chapter_context(db, story.id, chapter_number)
     text = body.content if body.content is not None else ctx["existing_body"]
+    lint = scan_prose_slop(
+        text,
+        ctx.get("prev_texts") or [],
+        ctx.get("canon_names"),
+        avoid_terms=ctx.get("avoid_terms"),
+    )
+    voice = score_voice_and_drift(
+        text,
+        baseline=ctx.get("style_baseline"),
+        avoid_terms=ctx.get("avoid_terms"),
+        family_vector=ctx.get("voice_family_vector"),
+        prev_texts=ctx.get("prev_texts") or [],
+        canon_names=ctx.get("canon_names"),
+        preserves_figurative=bool(ctx.get("preserves_figurative")),
+    )
     return {
         "chapter": chapter_number,
-        **scan_prose_slop(text, ctx.get("prev_texts") or [], ctx.get("canon_names")),
+        **lint,
+        **voice,
     }
 
 

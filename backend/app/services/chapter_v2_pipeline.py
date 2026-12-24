@@ -346,8 +346,19 @@ def _find_blueprint_neighbors(bp: dict, chapter_number: int, length_type: str) -
     return cur, prev_node, upcoming
 
 
-def _build_style_expression_note(db: Session, story: Story) -> str:
-    """组装仅用于表达质感（无硬百分比配额）的文风提示。"""
+def _normalize_sample_quotes(text: str) -> str:
+    """将范例中的直角引号统一转为中文双引号“”，避免和正文引号规范冲突。"""
+    return (text or "").replace("「", "“").replace("」", "”")
+
+
+def _build_style_expression_note(
+    db: Session,
+    story: Story,
+    *,
+    scene_hint: str = "",
+    genre: str = "",
+) -> str:
+    """组装文风提示（无硬百分比配额；无自定义样章时回退注入声音家族真人/精校范例）。"""
     parts: list[str] = []
     if story.style_template_id:
         from app.models.prompt_template import PromptTemplate
@@ -357,6 +368,7 @@ def _build_style_expression_note(db: Session, story: Story) -> str:
             parts.append((tpl.content or "").strip()[:1200])
     if story.style_constraint:
         from app.services.style_constraint_schema import parse_constraint
+        from app.services.style_fingerprint import calibration_anchor_text
 
         parsed = parse_constraint(story.style_constraint) or {}
         tone = str(parsed.get("tone") or "").strip()
@@ -375,15 +387,60 @@ def _build_style_expression_note(db: Session, story: Story) -> str:
         profile = parsed.get("style_profile") or {}
         if isinstance(profile, dict) and str(profile.get("recipe") or "").strip():
             parts.append(_strip_quota_lines(str(profile["recipe"]))[:800])
+        cal = parsed.get("calibration")
+        if isinstance(cal, dict):
+            anchor = calibration_anchor_text(cal)
+            if anchor:
+                parts.append(anchor)
         sample = str(parsed.get("sample_excerpt") or "").strip()
         if sample:
-            parts.append(f"声线参考（只学口吻与节奏，不抄情节）：\n{sample[:600]}")
+            parts.append(
+                f"声线参考（只学口吻与节奏，不抄情节）：\n{_normalize_sample_quotes(sample[:600])}"
+            )
+        else:
+            # 未贴自定义样章时，优先按当前场景注入声音家族范例库（18 段真人/精校）；
+            # 若题材过滤为空，则退回声音家族自带的 sample_excerpt，避免预设包只剩空洞形容词。
+            pack_id = str(parsed.get("style_pack_id") or "").strip()
+            try:
+                from app.services.style_examples import render_example_block
+                from app.services.style_families import family_for_pack
+                from app.services.writing_packs import find_style_by_label
+
+                if not pack_id and tone:
+                    hit_pack = find_style_by_label(tone)
+                    pack_id = str((hit_pack or {}).get("id") or "").strip()
+                family = family_for_pack(pack_id) if pack_id else None
+                if family:
+                    ex_block = render_example_block(
+                        str(family.get("id") or ""),
+                        scene_hint=scene_hint,
+                        genre=genre or str(story.genre or ""),
+                        limit=750,
+                    )
+                    if ex_block:
+                        parts.append(
+                            "声线参考（只学句法节奏与对话方式，不照抄人物、场景与情节）：\n"
+                            + _normalize_sample_quotes(ex_block)
+                        )
+                    elif str(family.get("sample_excerpt") or "").strip():
+                        parts.append(
+                            "声线参考（只学句法节奏与对话方式，不照抄人物与雨夜敲门等情节）：\n"
+                            + _normalize_sample_quotes(str(family["sample_excerpt"]).strip()[:600])
+                        )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("声音家族范例注入跳过 story=%s: %s", getattr(story, "id", "-"), exc)
     raw = "\n".join(p for p in parts if p.strip())
-    return _strip_quota_lines(raw)[:2200]
+    return _strip_quota_lines(raw)[:2800]
 
 
-def _genre_voice_hint(genre: str) -> str:
-    """按题材松绑表达倾向：悬疑冷冽留白，都市/轻喜/爽文强化对话推进与活人感。"""
+def _genre_voice_hint(
+    genre: str,
+    *,
+    preserves_figurative: bool = False,
+) -> str:
+    """按题材松绑表达倾向；文学/古言声线豁免「强制大白话去比喻」约束。"""
+    if preserves_figurative:
+        return "保留本书选定的文学/古典意象与克制留白，注重器物、光线、停顿与潜台词；拒绝陈腐套话（空气凝固、眼神一冷等）。"
     g = (genre or "").strip()
     if not g:
         return ""
@@ -543,7 +600,27 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
 
     author_docs = load_author_craft_excerpt(db, story_id)
     profile_chars = _parse_profile_characters(getattr(story, "character_profiles", None))
-    style_note = _build_style_expression_note(db, story)
+    from app.services.style_constraint_schema import parse_constraint
+    from app.services.style_families import resolve_voice_vector
+    from app.services.writing_packs import find_style_by_label, preserves_figurative_voice
+
+    parsed_sc = parse_constraint(story.style_constraint) or {}
+    sc_pack_id = str(parsed_sc.get("style_pack_id") or "").strip()
+    if not sc_pack_id and parsed_sc.get("tone"):
+        hit_pack = find_style_by_label(str(parsed_sc.get("tone")))
+        sc_pack_id = str((hit_pack or {}).get("id") or "").strip()
+    preserves_fig = preserves_figurative_voice(parsed_sc, style_pack_id=sc_pack_id)
+    style_cal = parsed_sc.get("calibration") if isinstance(parsed_sc.get("calibration"), dict) else None
+    avoid_terms = [str(x).strip() for x in ((style_cal or {}).get("avoid_terms") or []) if str(x).strip()]
+    sc_profile = parsed_sc.get("style_profile") if isinstance(parsed_sc.get("style_profile"), dict) else {}
+    style_baseline = style_cal or (sc_profile.get("fingerprint") if isinstance(sc_profile.get("fingerprint"), dict) else None)
+    voice_family_vector = (
+        resolve_voice_vector(sc_pack_id, parsed_sc.get("params"), parsed_sc.get("voice_vector"))
+        if sc_pack_id else {}
+    )
+    style_note = _build_style_expression_note(
+        db, story, scene_hint=f"{title}\n{summary}", genre=story.genre or "",
+    )
     style_reference = ""
     if "声线参考" not in style_note and chapter_number > 1:
         try:
@@ -640,7 +717,12 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "length_type": length_type,
         "prev_chapter_sha256": compute_prose_sha256(prev_raw) if prev_raw else "",
         "freshness_memo": freshness_memo,
-        "genre_voice_hint": _genre_voice_hint(story.genre or ""),
+        "genre_voice_hint": _genre_voice_hint(story.genre or "", preserves_figurative=preserves_fig),
+        "preserves_figurative": preserves_fig,
+        "style_calibration": style_cal,
+        "style_baseline": style_baseline,
+        "avoid_terms": avoid_terms,
+        "voice_family_vector": voice_family_vector,
         "upcoming_preview": upcoming_preview,
         "epistemic_guard": "\n".join(f"- {ln}" for ln in epistemic_lines)[:700],
         "characters_text": _character_anchors(
@@ -1363,6 +1445,8 @@ def hygiene_warnings_for_v2(
     *,
     target_words: int | None = None,
     canon_names: list[str] | None = None,
+    preserves_figurative: bool = False,
+    avoid_terms: list[str] | None = None,
 ) -> list[dict[str, str]]:
     """后台卫生提示（非阻塞、不自动篡改文风）：引号配对、重复块、长度提示、疑似错名。"""
     warnings: list[dict[str, str]] = []
@@ -1435,16 +1519,23 @@ def hygiene_warnings_for_v2(
                 "code": "name_check",
                 "message": f"请核对规范人名写法：{'、'.join(suspects[:3])}",
             })
-    # 零 LLM 比喻扎堆提醒（不阻塞落库，提示作者可按需点局部微修）
+    # 零 LLM 比喻扎堆提醒（不阻塞落库；文学/古言声线放宽至 ≥10 处，普通网文 ≥4 处）
     try:
         from app.services.prose_hygiene_lint import scan_prose_slop
 
-        slop = scan_prose_slop(text, names=canon_names)
+        slop = scan_prose_slop(text, names=canon_names, avoid_terms=avoid_terms)
         sim_n = int(slop.get("simile_count") or 0)
-        if sim_n >= 4:
+        sim_limit = 10 if preserves_figurative else 4
+        if sim_n >= sim_limit:
             warnings.append({
                 "code": "simile_density",
                 "message": f"本章检出约 {sim_n} 处比喻（像/仿佛/如同/……般），可用「扫一遍套话」按需微修",
+            })
+        avoid_hits = [f["title"].replace("样章避用套话：", "") for f in slop.get("findings") or [] if f.get("category") == "avoid_term"]
+        if avoid_hits:
+            warnings.append({
+                "code": "avoid_term",
+                "message": f"命中样章未出现的套话：{'、'.join(avoid_hits[:4])}",
             })
     except Exception:  # noqa: BLE001
         pass
@@ -1972,6 +2063,8 @@ async def auto_trim_excess_similes(
     import os
 
     if os.getenv("LAZILY_AUTO_TRIM_SIMILES", "1").strip().lower() in ("0", "false", "off", "no"):
+        return body, 0
+    if ctx.get("preserves_figurative"):
         return body, 0
     if not body or not body.strip():
         return body, 0

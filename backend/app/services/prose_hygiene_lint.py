@@ -214,7 +214,12 @@ def build_prewrite_freshness_memo(prev_texts: list[str], chapter_number: int, na
     return "\n".join(f"- {ln}" for ln in lines)
 
 
-def scan_prose_slop(body: str, prev_texts: list[str] | None = None, names: list[str] | None = None) -> dict[str, Any]:
+def scan_prose_slop(
+    body: str,
+    prev_texts: list[str] | None = None,
+    names: list[str] | None = None,
+    avoid_terms: list[str] | None = None,
+) -> dict[str, Any]:
     """扫描当前正文的套话/跨章复读/负向平行连发，返回可定位的局部微修建议。"""
     text = (body or "").strip()
     if not text:
@@ -324,6 +329,23 @@ def scan_prose_slop(body: str, prev_texts: list[str] | None = None, names: list[
                 "章末收尾意象雷同",
                 last_para[:120] if text.find(last_para[:120]) != -1 else cur_tail[-80:],
                 f"与上一章收尾同时复用「{'、'.join(overlap[:4])}」，可尝试改用新动作、对话截断或具体变故收尾。",
+            )
+
+    # 6. 样章零频套话黑名单命中（novel-refpack 思路：原作者/样章从不用的套话）
+    for term in (avoid_terms or [])[:12]:
+        t = str(term or "").strip()
+        if not t or len(t) < 2:
+            continue
+        pos = text.find(t)
+        if pos != -1:
+            cnt = text.count(t)
+            _add(
+                "avoid_term",
+                "info",
+                f"样章避用套话：{t}",
+                _sentence_around(text, pos, pos + len(t)),
+                f"参考样章未出现「{t}」，本章出现了 {cnt} 次，建议改为具体动作或直白表述。",
+                count=cnt,
             )
 
     summary = (

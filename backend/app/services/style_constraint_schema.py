@@ -21,7 +21,7 @@ _STRING_KEYS = (
     "tone", "style_pack_id", "platform_pack_id", "platform", "style_source",
 )
 _DICT_KEYS = (
-    "params", "platform_params", "style_profile", "style_profile_archive", "voice_vector",
+    "params", "platform_params", "style_profile", "style_profile_archive", "voice_vector", "calibration",
 )
 _LIST_KEYS = ("rules", "tuning_rules")
 

@@ -245,6 +245,39 @@ export default function StyleMatchPicker({
               {Array.isArray(customStyleConstraint.taboos) && customStyleConstraint.taboos.length > 0 && (
                 <div><strong>禁忌：</strong>{customStyleConstraint.taboos.map(String).join('；')}</div>
               )}
+              {(() => {
+                const cal = customStyleConstraint.calibration as Record<string, unknown> | undefined;
+                if (!cal || typeof cal !== 'object' || Number(cal.char_count || 0) < 50) return null;
+                const avoid = Array.isArray(cal.avoid_terms) ? cal.avoid_terms.map(String).filter(Boolean) : [];
+                return (
+                  <div className="mt-2 border-t border-[var(--c-brand-soft)]/60 pt-1.5 space-y-1">
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-stone-600">
+                        段均约 {String(cal.para_len_avg ?? '—')} 字
+                      </span>
+                      <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-stone-600">
+                        句均约 {String(cal.avg_sentence_len ?? '—')} 字
+                      </span>
+                      <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-stone-600">
+                        对话约 {Math.round(Number(cal.dialogue_ratio || 0) * 100)}%
+                      </span>
+                      <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-stone-600">
+                        比喻约 {String(cal.simile_per_1000 ?? 0)}/千字
+                      </span>
+                      {cal.preserves_figurative === true && (
+                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-800">
+                          保留意象（豁免自动削比喻）
+                        </span>
+                      )}
+                    </div>
+                    {avoid.length > 0 && (
+                      <div className="text-[10px] text-stone-500">
+                        <strong>样章零频套话（写章避用）：</strong>{avoid.join('、')}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

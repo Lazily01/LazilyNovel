@@ -146,6 +146,10 @@ def _style_sources(
                 example_block = render_example_block(family["id"], scene_hint=scene_hint, genre=genre)
                 if example_block:
                     pack_block = f"{pack_block}\n\n{example_block}".strip() if pack_block else example_block
+                elif str(family.get("sample_excerpt") or "").strip():
+                    fam_excerpt = str(family["sample_excerpt"]).strip()[:600].replace("「", "“").replace("」", "”")
+                    fallback_block = f"【声线参考（只学句法节奏与对话方式，不照抄人物与情节）】\n{fam_excerpt}"
+                    pack_block = f"{pack_block}\n\n{fallback_block}".strip() if pack_block else fallback_block
         except Exception:
             pass
     if pack_block:

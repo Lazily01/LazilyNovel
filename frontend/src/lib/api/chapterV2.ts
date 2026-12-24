@@ -290,12 +290,26 @@ export function removeChapterExemption(
 
 export interface ProseLintFinding {
   id: string;
-  category: 'repeat_simile' | 'simile_density' | 'neg_parallel' | 'tic_repeat' | 'closing_echo';
+  category: 'repeat_simile' | 'simile_density' | 'neg_parallel' | 'tic_repeat' | 'closing_echo' | 'avoid_term';
   severity: 'warning' | 'info';
   title: string;
   quote: string;
   reason: string;
   count: number;
+}
+
+export interface VoiceDriftInfo {
+  source: 'sample_baseline' | 'voice_family' | 'none';
+  distance: number | null;
+  label: string;
+  deltas: Record<string, {
+    label: string;
+    value: number;
+    baseline?: number;
+    delta?: number;
+    range?: [number, number];
+    status?: 'ok' | 'low' | 'high';
+  }>;
 }
 
 export interface ProseLintResponse {
@@ -304,6 +318,17 @@ export interface ProseLintResponse {
   summary: string;
   simile_count: number;
   neg_parallel_count: number;
+  ai_voice_score?: number;
+  current?: {
+    char_count: number;
+    avg_sentence_len: number;
+    para_len_avg: number;
+    dialogue_ratio: number;
+    simile_per_1000: number;
+    simile_count: number;
+  };
+  drift?: VoiceDriftInfo;
+  avoid_term_hits?: { term: string; count: number }[];
 }
 
 export interface ProsePolishDiffResponse {

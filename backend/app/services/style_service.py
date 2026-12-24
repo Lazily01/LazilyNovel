@@ -59,6 +59,14 @@ async def extract_style_constraint(text: str, cfg: TextModelConfig) -> dict[str,
     # 直接带进约束，写章时作为 few-shot 注入（只学写法，不抄情节）。
     if sample_excerpt:
         data["sample_excerpt"] = sample_excerpt
+    # 同步算出零 LLM 统计校准基线 + 零频套话避用清单（不阻塞提取主流程）。
+    if (text or "").strip():
+        try:
+            from app.services.style_fingerprint import compute_style_calibration
+
+            data["calibration"] = compute_style_calibration(text)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("文风校准基线计算跳过: %s", exc)
     return data
 
 

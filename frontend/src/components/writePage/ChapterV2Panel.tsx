@@ -1162,6 +1162,19 @@ export default function ChapterV2Panel({
           </div>
           {proseLint && (
             <>
+              {(typeof proseLint.ai_voice_score === 'number' || proseLint.drift) && (
+                <div className="cv2-sub flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {typeof proseLint.ai_voice_score === 'number' && (
+                    <span className="cv2-badge warning">人味分 {proseLint.ai_voice_score}/100</span>
+                  )}
+                  {proseLint.drift && <span>{proseLint.drift.label}</span>}
+                  {proseLint.current && (
+                    <span>
+                      段均 {proseLint.current.para_len_avg} 字 · 对话 {Math.round(proseLint.current.dialogue_ratio * 100)}% · 比喻 {proseLint.current.simile_per_1000}/千字
+                    </span>
+                  )}
+                </div>
+              )}
               <div className="cv2-sub">{proseLint.summary}</div>
               {proseLint.findings.filter((pf) => !ignoredLintIds[pf.id]).map((pf) => {
                 const pState = polishMap[pf.id];

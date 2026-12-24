@@ -179,6 +179,8 @@ async def _write_prose_v2(
         body,
         target_words=info.get("target_words") or v2_ctx["target_words"],
         canon_names=v2_ctx["canon_names"],
+        preserves_figurative=bool(v2_ctx.get("preserves_figurative")),
+        avoid_terms=v2_ctx.get("avoid_terms"),
     )
     bp_warns: list[dict] = []
     try:

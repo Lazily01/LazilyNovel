@@ -215,3 +215,266 @@ def baseline_text(fp: dict[str, Any]) -> str:
         "贴法：句长节奏、对话密度与标点习惯向它靠；"
         "**不要**为了「更规范/更有文采」把短句统一拉长、把口语改书面语、把对话改叙述。"
     )
+
+
+# ─── 样章校准基线 + 零频套话黑名单 + 人味/漂移量化 ──────────────
+# 吸收 webnovel-craft（--calibrate 基线防跨章漂移）、novel-refpack（零频黑名单）、
+# renwei（量化评分对比改前后效果），全流程零 LLM。
+_AI_CLICHE_TERMS: tuple[str, ...] = (
+    "空气凝固",
+    "眼神一冷",
+    "嘴角勾起",
+    "指节发白",
+    "瞳孔一缩",
+    "喉咙发紧",
+    "深吸一口气",
+    "眼底",
+    "一抹",
+    "不由得",
+    "心中一凛",
+    "声音沙哑",
+    "仿佛时间静止",
+)
+
+
+def _count_similes(text: str) -> int:
+    from app.services.prose_hygiene_lint import _extract_similes
+
+    return len(_extract_similes(text or ""))
+
+
+def compute_style_calibration(text: str) -> dict[str, Any]:
+    """从样章或已写正文算出零 LLM 校准基线与零频套话避用清单。"""
+    raw = (text or "").strip()
+    fp = compute_fingerprint(raw)
+    char_count = int(fp.get("char_count") or 0)
+    per_k_base = max(char_count, 1) / 1000.0
+    sim_count = _count_similes(raw)
+    simile_per_1000 = round(sim_count / per_k_base, 2) if char_count else 0.0
+    ellipsis_per_1000 = round(len(re.findall(r"…+|\.{3,}", raw)) / per_k_base, 2) if char_count else 0.0
+    emdash_per_1000 = round(len(re.findall(r"——+", raw)) / per_k_base, 2) if char_count else 0.0
+
+    # 仅在样章长度 ≥ 50 字时提取零频套话清单（最多 8 个），防止极短片段误判。
+    avoid_terms: list[str] = []
+    if char_count >= 50:
+        avoid_terms = [term for term in _AI_CLICHE_TERMS if term not in raw][:8]
+
+    return {
+        "fingerprint": fp,
+        "char_count": char_count,
+        "avg_sentence_len": fp["avg_sentence_len"],
+        "para_len_avg": fp["para_len_avg"],
+        "dialogue_ratio": fp["dialogue_ratio"],
+        "simile_per_1000": simile_per_1000,
+        "ellipsis_per_1000": ellipsis_per_1000,
+        "emdash_per_1000": emdash_per_1000,
+        "avoid_terms": avoid_terms,
+        "preserves_figurative": bool(simile_per_1000 >= 2.5 and char_count >= 120),
+    }
+
+
+def calibration_anchor_text(cal: dict[str, Any] | None) -> str:
+    """将样章校准基线转成自然语言写前提示（不含会被 _strip_quota_lines 剔除的键名）。"""
+    if not isinstance(cal, dict) or int(cal.get("char_count") or 0) < 50:
+        return ""
+    dlg_pct = round(float(cal.get("dialogue_ratio") or 0) * 100)
+    lines = [
+        f"实测基线参考：段均约 {cal.get('para_len_avg')} 字、平均句长约 {cal.get('avg_sentence_len')} 字、"
+        f"对话占比约 {dlg_pct}%、比喻密度约 {cal.get('simile_per_1000')}/千字（贴近这个呼吸，勿滑向统一腔调）。"
+    ]
+    avoid = [str(x).strip() for x in (cal.get("avoid_terms") or []) if str(x).strip()][:8]
+    if avoid:
+        lines.append("样章未出现的常见套话（本章尽量避用）：" + "、".join(avoid) + "。")
+    return "\n".join(lines)
+
+
+def _paragraph_len_median(text: str) -> float:
+    paras = [len(re.sub(r"\s+", "", p)) for p in re.split(r"\n+", (text or "").strip()) if p.strip()]
+    if not paras:
+        return 0.0
+    paras.sort()
+    mid = len(paras) // 2
+    if len(paras) % 2 == 1:
+        return float(paras[mid])
+    return round((paras[mid - 1] + paras[mid]) / 2.0, 1)
+
+
+def _avg_clause_len(text: str) -> float:
+    parts = [p.strip() for p in re.split(r"[，,、。！？；!?;…：:]+", (text or "").strip()) if p.strip()]
+    return round(sum(len(p) for p in parts) / len(parts), 2) if parts else 0.0
+
+
+def _range_drift(
+    cur_fp: dict[str, Any],
+    cur_sim_per_k: float,
+    family_vector: dict[str, Any],
+    *,
+    cur_para_median: float | None = None,
+    cur_clause_len: float | None = None,
+) -> dict[str, Any]:
+    checks: list[tuple[str, float, list[float], str]] = []
+    # family_vector 的 paragraph_len_median 是中位数，avg_sentence_len 是分句级短句口径（8~19 字），
+    # 不能直接拿整句长度或段落均值硬比，否则正常中文好稿也会被误判越界。
+    sent_bounds = family_vector.get("avg_sentence_len")
+    use_clause = (
+        cur_clause_len is not None
+        and isinstance(sent_bounds, (list, tuple))
+        and len(sent_bounds) == 2
+        and float(sent_bounds[1]) <= 22
+    )
+    sent_val = float(cur_clause_len) if use_clause else float(cur_fp.get("avg_sentence_len") or 0)
+    sent_label = "分句均长" if use_clause else "平均句长"
+    para_val = float(cur_para_median) if cur_para_median is not None else float(cur_fp.get("para_len_avg") or 0)
+    para_label = "段长中位" if cur_para_median is not None else "段均字数"
+    pairs = (
+        ("dialogue_ratio", float(cur_fp.get("dialogue_ratio") or 0), family_vector.get("dialogue_ratio"), "对话占比"),
+        ("avg_sentence_len", sent_val, sent_bounds, sent_label),
+        ("para_len_avg", para_val, family_vector.get("paragraph_len_median"), para_label),
+        ("simile_per_1000", cur_sim_per_k, family_vector.get("simile_per_1000"), "比喻/千字"),
+    )
+    outside = 0
+    deltas: dict[str, dict[str, Any]] = {}
+    for key, val, bounds, label in pairs:
+        if not (isinstance(bounds, (list, tuple)) and len(bounds) == 2):
+            continue
+        lo, hi = float(bounds[0]), float(bounds[1])
+        status = "ok"
+        if val < lo:
+            status = "low"
+            outside += 1
+        elif val > hi:
+            status = "high"
+            outside += 1
+        deltas[key] = {"label": label, "value": round(val, 2), "range": [lo, hi], "status": status}
+        checks.append((key, val, [lo, hi], status))
+    if not checks:
+        return {"source": "none", "distance": None, "label": "暂无可用声线基线", "deltas": {}}
+    ratio = outside / len(checks)
+    if outside == 0:
+        label = "符合声线家族区间"
+    elif ratio <= 0.5:
+        label = f"轻微偏离（{outside}/{len(checks)} 项越界）"
+    else:
+        label = f"明显偏离（{outside}/{len(checks)} 项越界）"
+    return {"source": "voice_family", "distance": round(ratio, 2), "label": label, "deltas": deltas}
+
+
+def score_voice_and_drift(
+    body: str,
+    *,
+    baseline: dict[str, Any] | None = None,
+    avoid_terms: list[str] | None = None,
+    family_vector: dict[str, Any] | None = None,
+    prev_texts: list[str] | None = None,
+    canon_names: list[str] | None = None,
+    preserves_figurative: bool = False,
+) -> dict[str, Any]:
+    """零 LLM 计算「人味/去套话分（0–100）」与「相对于样章/家族基线的漂移报告」。"""
+    from app.services.prose_hygiene_lint import scan_prose_slop
+
+    text = (body or "").strip()
+    if not text:
+        return {
+            "ai_voice_score": 0,
+            "current": {},
+            "drift": {"source": "none", "distance": None, "label": "正文为空", "deltas": {}},
+            "avoid_term_hits": [],
+        }
+
+    cur_fp = compute_fingerprint(text)
+    char_count = int(cur_fp.get("char_count") or 0)
+    per_k_base = max(char_count, 1) / 1000.0
+    sim_count = _count_similes(text)
+    cur_sim_per_k = round(sim_count / per_k_base, 2)
+
+    cleaned_avoid = [str(x).strip() for x in (avoid_terms or []) if str(x).strip()]
+    slop = scan_prose_slop(text, prev_texts=prev_texts, names=canon_names, avoid_terms=cleaned_avoid)
+    findings = slop.get("findings") or []
+
+    avoid_term_hits = [
+        {"term": t, "count": text.count(t)}
+        for t in cleaned_avoid
+        if t in text
+    ]
+
+    # 基线优先级：作者样章/已写章 fingerprint > 声音家族区间
+    base_fp: dict[str, Any] | None = None
+    base_sim: float | None = None
+    if isinstance(baseline, dict) and baseline:
+        if isinstance(baseline.get("fingerprint"), dict):
+            base_fp = baseline["fingerprint"]
+            if baseline.get("simile_per_1000") is not None:
+                base_sim = float(baseline["simile_per_1000"])
+        elif baseline.get("char_count"):
+            base_fp = baseline
+
+    if base_fp and float(base_fp.get("char_count") or 0) >= 200 and char_count >= 200:
+        dist = fingerprint_distance(base_fp, cur_fp)
+        deltas: dict[str, dict[str, Any]] = {
+            "para_len_avg": {
+                "label": "段均字数",
+                "value": cur_fp["para_len_avg"],
+                "baseline": base_fp.get("para_len_avg"),
+                "delta": round(float(cur_fp["para_len_avg"]) - float(base_fp.get("para_len_avg") or 0), 1),
+            },
+            "dialogue_ratio": {
+                "label": "对话占比",
+                "value": cur_fp["dialogue_ratio"],
+                "baseline": base_fp.get("dialogue_ratio"),
+                "delta": round(float(cur_fp["dialogue_ratio"]) - float(base_fp.get("dialogue_ratio") or 0), 3),
+            },
+            "avg_sentence_len": {
+                "label": "平均句长",
+                "value": cur_fp["avg_sentence_len"],
+                "baseline": base_fp.get("avg_sentence_len"),
+                "delta": round(float(cur_fp["avg_sentence_len"]) - float(base_fp.get("avg_sentence_len") or 0), 1),
+            },
+        }
+        if base_sim is not None:
+            deltas["simile_per_1000"] = {
+                "label": "比喻/千字",
+                "value": cur_sim_per_k,
+                "baseline": base_sim,
+                "delta": round(cur_sim_per_k - base_sim, 2),
+            }
+        drift = {"source": "sample_baseline", "distance": dist, "label": drift_label(dist), "deltas": deltas}
+    elif isinstance(family_vector, dict) and family_vector:
+        drift = _range_drift(
+            cur_fp,
+            cur_sim_per_k,
+            family_vector,
+            cur_para_median=_paragraph_len_median(text),
+            cur_clause_len=_avg_clause_len(text),
+        )
+    else:
+        drift = {"source": "none", "distance": None, "label": "暂无基准（贴样章或写满3章自动校准）", "deltas": {}}
+
+    # 人味分（满分 100，越高越干净自然；文学/古言声线放宽正常比喻阈值）
+    score = 100
+    score -= min(20, sum(5 for f in findings if f.get("category") == "tic_repeat"))
+    score -= min(18, sum(6 for f in findings if f.get("category") == "neg_parallel"))
+    score -= min(21, sum(7 for f in findings if f.get("category") == "repeat_simile"))
+    if any(f.get("category") == "closing_echo" for f in findings):
+        score -= 8
+    score -= min(15, 3 * len(avoid_term_hits))
+    allowed_sim = (
+        max(3.8, (base_sim or 2.5) * 1.5)
+        if preserves_figurative
+        else (max(2.5, base_sim * 1.4) if base_sim is not None else 2.5)
+    )
+    if cur_sim_per_k > allowed_sim:
+        score -= min(20, int((cur_sim_per_k - allowed_sim) * 4))
+
+    return {
+        "ai_voice_score": max(0, min(100, score)),
+        "current": {
+            "char_count": char_count,
+            "avg_sentence_len": cur_fp["avg_sentence_len"],
+            "para_len_avg": cur_fp["para_len_avg"],
+            "dialogue_ratio": cur_fp["dialogue_ratio"],
+            "simile_per_1000": cur_sim_per_k,
+            "simile_count": sim_count,
+        },
+        "drift": drift,
+        "avoid_term_hits": avoid_term_hits,
+    }
