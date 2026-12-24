@@ -370,3 +370,67 @@ def test_landed_facts_time_mismatch_and_cross_artifact_outline_checks():
     assert any("硬规则限制在室内" in w for w in warns)
     assert any("医院收据" in w and "提前出现" in w for w in warns)
     assert any("提前看清" in w for w in warns)
+
+
+def test_detect_pending_reveal_overrides_solo_ch2_outline():
+    from app.services.chapter_v2_pipeline import detect_pending_reveal
+
+    ch1_tail = (
+        "陈伯捏着胶片的手指有点抖，“他说这卷底片里的事，等你们姐妹长大成人自己来找他拿的时候，他再把底片交出去。”\n\n"
+        "林秋站在柜台后头：“姐妹。”"
+    )
+    solo_ch2 = "林秋追出门未果，回店后从牛皮纸袋内侧发现铅笔字迹，翻父亲旧影集夹层找到医院收据。"
+    override = detect_pending_reveal(ch1_tail, solo_ch2)
+    assert "等你们姐妹长大成人" in override
+    assert "优先级修正" in override
+    assert "真实对白碰撞" in override
+
+    confront_ch2 = "林秋拦住陈伯当面追问“姐妹”的意思，陈伯沉默拒答。"
+    assert detect_pending_reveal(ch1_tail, confront_ch2) == ""
+
+
+def test_extract_landed_facts_emits_id_and_date_anchors_even_adjacent_to_chinese():
+    from app.services.chapter_v2_pipeline import extract_landed_facts
+
+    ch1 = "取相单写着编号A-017，一九六三年五月。盒身贴着标签：“A-017，1963.05，全家福底片”。"
+    facts = extract_landed_facts(ch1, ["林秋"], world_rules="底片仅此一卷，不可复制。")
+    assert "编号与日期锚点：" in facts
+    assert "A-017" in facts
+    assert "一九六三年五月" in facts
+    assert "1963.05" in facts
+    assert "唯一原件不得凭空再造第二份同编号" in facts
+
+
+def test_continuity_flags_duplicate_unique_id_artifact_adjacent_to_chinese():
+    anchor = "取相单是唯一取底凭证，底片仅此一卷，冲洗后不可复制或复原。"
+    prev = "抽屉里只有那只黑塑料盒，贴着标签：A-017胶卷，一九六三年五月。"
+    body = "何阿姨从铁盒底层又拿出另一卷A-017胶卷，递给林秋看。"
+    issues = check_continuity(body, [prev], ["林秋", "何阿姨"], {}, anchor_text=anchor)
+    assert any(i["title"] == "核对唯一物件规则" and "A-017" in i["description"] for i in issues)
+
+    single_body = "林秋低头看着手里那卷A-017胶卷，放回柜台。"
+    assert not any(i["title"] == "核对唯一物件规则" for i in check_continuity(single_body, [prev], ["林秋"], {}, anchor_text=anchor))
+
+
+def test_scene_draft_renders_reveal_override_in_planning_and_draft():
+    from app.services import scene_draft
+
+    ctx = {
+        "chapter_number": 2,
+        "title": "夜翻遗物",
+        "genre": "悬疑",
+        "perspective": "third",
+        "summary": "回店翻父亲旧影集。",
+        "prev_text": "陈伯说：“等你们姐妹长大成人再来拿。”",
+    }
+    override = "上章末尾已当面说出震撼原话：「等你们姐妹长大成人再来拿。」"
+    materials = scene_draft.assemble(ctx, [], "", reveal_override=override)
+    plan_text = "\n".join(materials.plan_request())
+    draft_text = "\n".join(materials.draft_request("", 2000, ""))
+    assert "剧情优先级修正（高于旧章纲顺序）" in plan_text
+    assert override in plan_text
+    assert "剧情优先级修正（高于旧章纲顺序）" in draft_text
+    assert override in draft_text
+    assert "剧情优先级修正" not in "\n".join(
+        scene_draft.assemble({**ctx, "chapter_number": 1}, [], "", reveal_override=override).plan_request()
+    )

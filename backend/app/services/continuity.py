@@ -360,6 +360,26 @@ def check_continuity(
                         s,
                         f"前文记录会面在「{night_hit[0]}」，此处写作「白天」，请核对是否存在另一次白天来访。",
                     )
+        # 唯一编号重复：世界规则写了“仅此一卷/唯一一份”，后文却出现第二份/另一卷同编号原件
+        if re.search(r"仅此一[卷份张本枚]|只有一[卷份张本枚]|唯一[^。！？\n]{0,6}[卷份张本枚]", anchor_text or ""):
+            prev_codes = set(
+                re.findall(
+                    r"(?<![A-Za-z0-9])[A-Z]{1,3}-\d{2,5}(?![A-Za-z0-9])",
+                    "\n".join(t for t in history[-4:] if t),
+                )
+            )
+            if prev_codes:
+                cur_sents = sentences(body)
+                for idx, s in enumerate(cur_sents):
+                    win = "。".join(cur_sents[max(0, idx - 2) : idx + 1])
+                    hit_code = next((c for c in prev_codes if c in s), None)
+                    if hit_code and re.search(r"另一[卷份张本枚]|第二[卷份张本枚]|几[卷份]|还有一[卷份张本枚]|又拿出", win):
+                        warn(
+                            "continuity",
+                            "核对唯一物件规则",
+                            s,
+                            f"设定要求唯一原件，此处再次出现同编号「{hit_code}」的多份/另一件，请核对是否冲突。",
+                        )
     prior = "\n".join(history[-3:])
     roles = _roles(prior, names)
     absent: dict[tuple[str, str], str] = {}

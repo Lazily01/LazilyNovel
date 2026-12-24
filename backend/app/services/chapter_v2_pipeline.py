@@ -1099,7 +1099,12 @@ def _assemble_planning_payload(ctx: dict[str, Any], guidance: str = "") -> str:
     return "\n\n".join(blocks)
 
 
-def extract_landed_facts(prev_text: str, canon_names: list[str] | None = None) -> str:
+def extract_landed_facts(
+    prev_text: str,
+    canon_names: list[str] | None = None,
+    *,
+    world_rules: str = "",
+) -> str:
     """零 LLM 从上一章正文提取「已落地事实卡」：时段 / 已听见关键原话 / 已读线索 / 物件去向。
 
     专门解决「上一章刚说出“姐妹”或“底片留给他”，下一章却退回章纲假装没听见、重翻一遍纸袋」的断链。
@@ -1167,20 +1172,81 @@ def extract_landed_facts(prev_text: str, canon_names: list[str] | None = None) -
         item_quotes = [str(it.get("quote") or "")[:72] for it in ev["items"][-3:] if it.get("quote")]
         if item_quotes:
             lines.append("上章物件最后动作：" + "；".join(item_quotes))
-    return "\n".join(lines)[:760]
+
+    # 5. 唯一编号与日期锚点（防 Ch2 乱改月份、Ch3 凭空再造第二份同编号原件）
+    id_codes = list(
+        dict.fromkeys(re.findall(r"(?<![A-Za-z0-9])[A-Z]{1,3}-\d{2,5}(?![A-Za-z0-9])", raw))
+    )[:4]
+    ym_dates = list(
+        dict.fromkeys(
+            re.findall(
+                r"(?:19|20)\d{2}\.\d{2}|[一二三四五六七八九十〇零]{4}年[一二三四五六七八九十]{1,2}月",
+                raw,
+            )
+        )
+    )[:4]
+    uniq_rule = bool(re.search(r"仅此一[卷份张本枚]|只有一[卷份张本枚]|唯一[^。！？\n]{0,6}[卷份张本枚]", world_rules or ""))
+    if id_codes or ym_dates:
+        anchors = " / ".join([*id_codes, *ym_dates])
+        tail = "（唯一原件不得凭空再造第二份同编号；若写不同日期须交代关联，勿无意改写）" if uniq_rule or id_codes else "（若写不同日期须交代关联，勿无意改写）"
+        lines.append(f"编号与日期锚点：{anchors}{tail}")
+    return "\n".join(lines)[:920]
+
+
+def detect_pending_reveal(prev_text: str, current_summary: str) -> str:
+    """检测上章结尾是否刚当面抛出重大揭示，而本章旧章纲却偏重独自翻旧物/拖延。"""
+    raw = (prev_text or "").strip()
+    summary = (current_summary or "").strip()
+    if not raw or not summary:
+        return ""
+    # 若本章章纲本身已安排正面回应/追问/对质，则无需强制覆盖。
+    if re.search(r"追问|对质|逼问|质问|回应|追上|拦住|求证|摊牌|去找.{0,4}问", summary):
+        return ""
+    if not re.search(r"独自|回店|翻.{0,4}(?:影集|抽屉|遗物|旧物|资料|箱)|整理|查.{0,4}记录|回房|回屋|睡觉", summary):
+        return ""
+    tail = raw[-1600:]
+    sents = [
+        p.strip()
+        for p in re.split(r"(?<=[。！？])[”’]?|\n+", tail)
+        if p.strip() and len(re.sub(r"[\s“”\"'。！？；，、：:]", "", p)) >= 4
+    ]
+    shock_re = re.compile(
+        r"姐妹|双胞|双胎|兄弟|亲生|送养|托付|协议|私生|其实我|假账|背叛|出轨|卧底|离婚|退婚|遗嘱|遗产"
+    )
+    shocks: list[str] = []
+    for s in sents:
+        if ("“" in s or "”" in s) and shock_re.search(s):
+            q = " ".join(s.split())[:100]
+            if q not in shocks:
+                shocks.append(q)
+        if len(shocks) >= 2:
+            break
+    if not shocks:
+        return ""
+    return (
+        "上章末尾已当面说出震撼原话：" + " / ".join(f"「{q}」" for q in shocks) + "\n"
+        "但本章预设章纲偏重独自翻查旧物或拖延，没有正面回应这句话。\n"
+        "优先级修正：必须让主角在本章**先正面消化、追问或采取有后果的行动回应这句话**（优先安排当面追问/电话求证/拦人交锋，至少有 1 轮真实对白碰撞，不要整章沉默独处翻东西），再顺势带出本章预设的新线索。"
+    )
 
 
 def _scene_materials(ctx: dict, guidance: str) -> scene_draft.SceneMaterials:
     visible = _writing_context(ctx)
     ch_no = int(visible.get("chapter_number") or 1)
+    prev_raw = str(visible.get("prev_text") or "")
     handoff = _build_transition_handoff(visible) if ch_no > 1 else ""
-    landed = extract_landed_facts(str(visible.get("prev_text") or ""), visible.get("canon_names")) if ch_no > 1 else ""
+    landed = (
+        extract_landed_facts(prev_raw, visible.get("canon_names"), world_rules=str(visible.get("world_rules") or ""))
+        if ch_no > 1 else ""
+    )
+    reveal_override = detect_pending_reveal(prev_raw, str(visible.get("summary") or "")) if ch_no > 1 else ""
     return scene_draft.assemble(
         visible,
         _format_long_range_memory_blocks(visible),
         guidance,
         handoff=handoff,
         landed_facts=landed,
+        reveal_override=reveal_override,
     )
 
 

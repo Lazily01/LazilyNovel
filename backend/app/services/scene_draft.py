@@ -111,6 +111,7 @@ def assemble(
     *,
     handoff: str = "",
     landed_facts: str = "",
+    reveal_override: str = "",
 ) -> SceneMaterials:
     """输入已经按章过滤。仅显式选择本阶段允许使用的字段，并保留 V2 交接/去重/必埋伏笔护栏。"""
     opening = ctx["chapter_number"] == 1
@@ -140,11 +141,13 @@ def assemble(
             "上章大纲，仅计划，缺少上章正文", ctx.get("prev_node_summary", "") if not previous and not opening else ""
         ),
         _block("上章已落地事实卡（本章必须承接，严禁假装没听见或重演）", landed_facts if not opening else ""),
+        _block("剧情优先级修正（高于旧章纲顺序）", reveal_override if not opening else ""),
         _block("本章计划，服从已写正文", _join(summary, card)),
         _block("本章规划必埋伏笔（自然带出，勿提前揭底）", "\n".join(must_plant)),
         _block("作者本次要求", guidance[:800]),
     )
     planning = _join(
+        _block("剧情优先级修正（高于旧章纲顺序）", reveal_override if not opening else ""),
         _block("规划参考", "\n".join(ctx.get("planning_notes") or [])),
         _block("作者规划要求", skills.get("planning", "")),
     )

@@ -16,6 +16,9 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 # Fernet 密钥：测试用固定值，便于断言加密结果可解密
 os.environ.setdefault("SECRET_KEY", "test-secret-key-do-not-use-in-real-deployments")
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
+# 隔离开发者本地 .env，确保默认测试套系始终按 legacy 默认口径稳定运行
+os.environ.setdefault("LAZILY_OUTLINE_ENGINE", "legacy")
+os.environ.setdefault("LAZILY_PROSE_ENGINE", "legacy")
 
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
