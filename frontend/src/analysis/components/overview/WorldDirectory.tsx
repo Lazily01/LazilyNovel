@@ -24,9 +24,9 @@ import { fetchNovel, fetchNovelStats, fetchPersons } from "../../api/client"
  */
 
 type DeskData = {
-  novel: { analysis_progress?: number; total_chapters?: number } | null
+  novel: { title?: string; analysis_progress?: number; total_chapters?: number } | null
   stats: { chapters: { analyzed: number; total: number } } | null
-  persons: { first_chapter: number }[]
+  persons: Awaited<ReturnType<typeof fetchPersons>>["persons"]
   actualTotal: number
 }
 
@@ -146,7 +146,7 @@ export function WorldDirectory({ novelId }: { novelId: string }) {
 
       <SideGroupLabel>剧情结构</SideGroupLabel>
       <SideLink icon={Flag} title="伏笔记录" detail="待回收与计划中的线索" onClick={() => go("/foreshadowing")} />
-      <SideLink icon={GitBranch} title="全书时间线" detail="按章节追溯事件" onClick={() => go("/timeline")} />
+      <SideLink icon={GitBranch} title="章节事件" detail="按章节追溯事件" onClick={() => go("/timeline")} />
       <SideLink icon={ShieldAlert} title="一致性检查" detail="人物、时间与设定冲突" onClick={() => go("/conflicts")} />
     </div>
   )
@@ -170,8 +170,8 @@ export function WorldTodos({ novelId, plannedPersons, analyzed, total }: {
       >
         <CircleAlert size={15} className="mt-0.5 shrink-0 text-amber-700" />
         <span className="flex-1">
-          <b className="block text-[12.5px] text-stone-800">运行一致性检查</b>
-          <span className="mt-0.5 block text-[11px] leading-relaxed text-stone-500">核对人物状态、地点和时间是否与前文冲突。</span>
+          <b className="block text-[12.5px] text-stone-800">查看地点冲突</b>
+          <span className="mt-0.5 block text-[11px] leading-relaxed text-stone-500">查看已提取的地点冲突和对应章节。</span>
         </span>
         <ArrowRight size={13} className="mt-1 shrink-0 text-stone-300" />
       </button>
@@ -198,7 +198,7 @@ export function WorldTodos({ novelId, plannedPersons, analyzed, total }: {
           <BookMarked size={15} className="mt-0.5 shrink-0 text-stone-500" />
           <span className="flex-1">
             <b className="block text-[12.5px] text-stone-800">还有 {total - analyzed} 章未进入档案</b>
-            <span className="mt-0.5 block text-[11px] leading-relaxed text-stone-500">同步后人物、关系、伏笔和时间线会一起更新。</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-stone-500">同步后人物、关系、伏笔和章节事件会一起更新。</span>
           </span>
           <ArrowRight size={13} className="mt-1 shrink-0 text-stone-300" />
         </button>

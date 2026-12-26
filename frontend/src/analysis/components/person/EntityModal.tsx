@@ -237,7 +237,8 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
   const gotoSurface = (surface: "graph" | "timeline") => {
     if (!isPerson) return
     onClose()
-    navigate(`/${surface}/${novelId}?focus=${encodeURIComponent(current)}`)
+    const target = encodeURIComponent(current)
+    navigate(surface === "graph" ? `/graph/${novelId}?focus=${target}` : `/persons/${novelId}?person=${target}&section=history`)
   }
 
   const person = profile as PersonProfile | null
@@ -524,7 +525,7 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
                           {tlCount > recentXp.length && (
                             <div className="pm-fold-foot">
                               <button onClick={() => setTab("tl")}>看全部 {tlCount} 条 →</button>
-                              <button onClick={() => gotoSurface("timeline")}>整页时间线只看此人</button>
+                              <button onClick={() => gotoSurface("timeline")}>查看人物经历</button>
                             </div>
                           )}
                         </section>
@@ -710,7 +711,7 @@ export default function EntityModal({ novelId, type, name, initialTab = "bio", o
                           </button>
                           <button style={{ marginLeft: 8 }} onClick={() => gotoSurface("timeline")}>
                             <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                              <History size={11} /> 全书时间线只看此人
+                              <History size={11} /> 查看人物经历
                             </span>
                           </button>
                         </div>

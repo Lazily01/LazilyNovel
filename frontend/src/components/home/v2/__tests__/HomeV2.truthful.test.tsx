@@ -26,7 +26,7 @@ beforeEach(() => {
 afterEach(cleanup);
 it('does not invent facts, statistics, or successful generation', async () => {
   render(<HomeV2 {...props} />);
-  await screen.findByText('暂无伏笔记录，分析章节后会显示在这里。');
+  await screen.findByRole('button', {name:'进入写作页'});
   expect(screen.queryByText(/青铜指环|林墨|0 设定违规|2,180/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '进入写作页' }));
   expect(props.onSelectStory).toHaveBeenCalled(); expect(toast.info).not.toHaveBeenCalled();
@@ -47,10 +47,12 @@ it('persists notes immediately and clearing cannot be undone by a pending timer'
   expect(localStorage.getItem('lazily_custom_sticky_note')).toBe('');
   await waitFor(() => expect(screen.getByText('已保存到本机')).toBeInTheDocument());
 });
-it('keeps a loading failure distinct from no foreshadowing', async () => {
+it('does not request or render the retired foreshadowing card', async () => {
   mocks.facts.mockRejectedValue(new Error('offline'));
   render(<HomeV2 {...props} />);
-  await screen.findByText('伏笔加载失败，请进入世界观重试。');
+  await screen.findByText('创作动态与任务');
+  expect(mocks.facts).not.toHaveBeenCalled();
+  expect(screen.queryByText('写之前，瞄一眼')).toBeNull();
   expect(screen.queryByText('暂无伏笔记录，分析章节后会显示在这里。')).not.toBeInTheDocument();
 });
 

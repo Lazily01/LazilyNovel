@@ -1,4 +1,8 @@
-import { act, render, waitFor } from '@testing-library/react';
+import { ChapterPlanButton, EmptyChapterPlan } from '../ChapterPlan';
+import { getV2ChapterState, streamV2Draft, generateShortOutline } from '../../../lib/api/chapterV2';
+import { getStoryStyle } from '../../../lib/api/styleSample';
+import { resetVersions } from '../contentVersions';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { EditorInstance } from 'novel';
@@ -38,6 +42,11 @@ vi.mock('../WritePageEditor', async () => {
     },
   };
 });
+vi.mock('../../../lib/api/styleSample', () => ({ getStoryStyle: vi.fn().mockResolvedValue({ constraint: {} }) }));
+vi.mock('../../../lib/api/chapterV2', async (original) => ({
+  ...await original<typeof import('../../../lib/api/chapterV2')>(),
+  getV2ChapterState: vi.fn(), streamV2Draft: vi.fn(), generateShortOutline: vi.fn(),
+}));
 vi.mock('../AssistantPanels', () => ({ RightAssistant: () => null }));
 vi.mock('../AssistantChatPanel', () => ({ textToHtml: (text: string) => `<p>${text}</p>` }));
 vi.mock('novel', () => ({}));
@@ -100,7 +109,7 @@ function makeEditor(): EditorInstance {
     getHTML: () => testState.html,
     getText: () => testState.html.replace(/<[^>]*>/g, ''),
     state: { selection: { from: 1, to: 1, empty: true } },
-    commands: { setContent: vi.fn() },
+    commands: { setContent: vi.fn((html: string) => { testState.html = html; }) },
     on: vi.fn(), off: vi.fn(),
   };
   return editor as unknown as EditorInstance;
@@ -109,6 +118,7 @@ function makeEditor(): EditorInstance {
 describe('WritePage AI stream editor lock', () => {
   beforeEach(() => {
     localStorage.clear();
+    resetVersions();
     resetAssistantStore();
     vi.clearAllMocks();
     testState.html = '<p>原稿</p>';
@@ -117,6 +127,73 @@ describe('WritePage AI stream editor lock', () => {
     vi.mocked(listChapters).mockResolvedValue([{ ...chapter, chapter_number: 1, novel_content: '' }]);
     vi.mocked(getChapter).mockResolvedValue({ ...chapter, chapter_number: 1, novel_content: '' });
   });
+
+  it('已确认首章手感也显示建书预设，换书后按样章或旧书实际记录回显', async () => {
+    localStorage.setItem('lazilynovel.vibe_confirmed.131', '1');
+    vi.mocked(getStoryStyle)
+      .mockResolvedValueOnce({ constraint: { style_pack_id: 'tomato-fast', tone: '番茄快节奏' } })
+      .mockResolvedValueOnce({ constraint: { sample_excerpt: '样章片段' } })
+      .mockResolvedValueOnce({ constraint: { tone: '口语对话推进，短段干脆。' } });
+    const page = (id: number) => <WritePage story={{ ...story, id }} initialChapter={chapter} chapters={[chapter]} />;
+    const view = render(page(131));
+    await waitFor(() => expect(useAssistantStore.getState().session.bookStyleName).toBe('番茄快节奏'));
+    view.rerender(page(132));
+    await waitFor(() => expect(useAssistantStore.getState().session.bookStyleName).toBe('样章文风'));
+    await act(async () => view.rerender(page(133)));
+    expect(useAssistantStore.getState().session.bookStyleName).toBeUndefined();
+    expect(updateChapterContent).not.toHaveBeenCalled();
+  });
+
+  for (const mode of ['adopt', 'discard', 'conflict', 'changed', 'empty']) {
+    it('细纲写作和原稿隔离 · ' + mode, async () => {
+      const empty = mode === 'empty';
+      if (empty) testState.html = '<p></p>';
+      const source = testState.html;
+      const current = { ...chapter, novel_content: source };
+      const items = [{ id: 'a', tag: '原目标' as const, text: '取回旧信' }];
+      vi.mocked(getV2ChapterState).mockResolvedValue({
+        chapter: 2, short_outline: empty ? [] : items, guidance: '雨夜', upcoming_preview: '', exemptions: [], review: null,
+      });
+      vi.mocked(generateShortOutline).mockResolvedValue({ chapter: 2, title: '', has_card: true, items, upcoming_preview: '' });
+      vi.mocked(streamV2Draft).mockResolvedValue({ text: '试读新稿', hygiene: [] });
+      render(<><WritePage story={story} initialChapter={current} chapters={[current]} />
+        {empty ? <EmptyChapterPlan storyId={131} chapterNumber={2} disabled={false} />
+          : <ChapterPlanButton storyId={131} chapterNumber={2} />}</>);
+      if (empty) {
+        const direct = screen.getByRole('button',{name:'直接生成本章'});
+        await waitFor(() => expect(direct).toBeEnabled());
+        fireEvent.click(direct);
+      } else {
+        fireEvent.click(await screen.findByRole('button', { name: '本章细纲，1 条' }));
+        fireEvent.click(screen.getByRole('button',{name:'预览重写'}));
+      }
+      await screen.findByText('试读新稿');
+      expect(generateShortOutline).toHaveBeenCalledTimes(empty ? 1 : 0);
+      expect(streamV2Draft).toHaveBeenCalledTimes(1);
+      expect(streamV2Draft).toHaveBeenCalledWith(131, 2, expect.objectContaining({shortOutline: items, guidance: '雨夜'}));
+      expect(updateChapterContent).not.toHaveBeenCalled();
+      expect(testState.html).toBe(source);
+      if (mode === 'discard') {
+        fireEvent.click(screen.getByRole('button',{name:'放弃试读稿'}));
+        expect(updateChapterContent).not.toHaveBeenCalled();
+        expect(testState.html).toBe(source);
+        return;
+      }
+      if (mode === 'changed') testState.html = '<p>手动编辑</p>';
+      else if (mode === 'conflict') vi.mocked(updateChapterContent).mockRejectedValueOnce(new Error('版本冲突'));
+      else vi.mocked(updateChapterContent).mockResolvedValueOnce({ok:true,content_version:2,saved_at:''});
+      fireEvent.click(screen.getByRole('button',{name:empty?'采纳到正文':'采纳并替换正文'}));
+      if (mode === 'conflict' || mode === 'changed') {
+        await screen.findByRole('alert');
+        expect(testState.html).toBe(mode==='changed'?'<p>手动编辑</p>':source);
+        expect(updateChapterContent).toHaveBeenCalledTimes(mode === 'changed'?0:1);
+      } else {
+        await waitFor(() => expect(testState.html).toBe('<p>试读新稿</p>'));
+        expect(updateChapterContent).toHaveBeenCalledTimes(1);
+        expect(updateChapterContent).toHaveBeenCalledWith(21,'<p>试读新稿</p>',{baseVersion:1});
+      }
+    });
+  }
 
   it('locks the existing chapter before streaming and unlocks after a no-preview end', () => {
     render(<WritePage story={story} initialChapter={chapter} chapters={[chapter]} />);

@@ -19,6 +19,12 @@ export interface BlueprintChapter {
   /** 「这章要讲什么故事」LLM 生成后缓存 */
   story?: string;
   beat_ids?: string[];
+  cause?: string;
+  goal?: string;
+  choice?: string;
+  cost?: string;
+  effect?: string;
+  complication?: string;
   /** 结构化章节设计卡（8 个可选字段，向后兼容旧蓝图） */
   role?: string;
   purpose?: string;
@@ -84,6 +90,7 @@ export interface BlueprintForeshadowing {
 export interface BlueprintProgress {
   written_chapters?: number;
   latest_chapter?: number;
+  next_chapter?: number;
   current_act?: string;
   current_volume?: string;
   next_entry?: string;
@@ -112,6 +119,7 @@ export interface Blueprint {
   premise?: string;
   full_story?: string;
   story_ref?: string;
+  value_tracks?: Array<{name: string; goal?: string; signals?: string[]; setbacks?: string[]}>;
   mysteries?: string[];
   rules?: string[];
   acts?: BlueprintAct[];
@@ -135,12 +143,22 @@ export interface Blueprint {
 
 export interface BlueprintResponse {
   blueprint: Blueprint;
+  bible?: import('./stories').StoryBible | null;
+  chapter_states?: ChapterState[];
   total_words: number;
   length_type: 'long' | 'medium' | 'short' | 'script';
 }
 
-export function getBlueprint(storyId: number): Promise<BlueprintResponse> {
-  return request(`/api/stories/${storyId}/blueprint`);
+export interface ChapterState {
+  state?: 'empty' | 'draft' | 'written';
+  number: number;
+  title: string;
+  words: number;
+  version: number;
+}
+
+export function getBlueprint(storyId: number, desk = false): Promise<BlueprintResponse> {
+  return request(`/api/stories/${storyId}/blueprint` + (desk ? '?desk=true' : ''));
 }
 
 /** 短篇 → 长篇：蓝图自动分卷（章节正文零改动） */
@@ -157,12 +175,13 @@ export function saveBlueprint(
   storyId: number,
   blueprint: Blueprint,
   baseVersion?: number,
+  desk?: boolean,
 ): Promise<{ ok: true; version?: number }> {
   return request(`/api/stories/${storyId}/blueprint`, {
     method: 'PUT',
     // 不带 baseVersion = 无条件覆盖（规划页直接编辑就是「以我手里这份为准」）；
     // 回填草案那种「基于某版生成、过一会儿才应用」的场景必须带上，中间被改过就 409。
-    body: { blueprint, base_version: baseVersion },
+    body: { blueprint, base_version: baseVersion, desk },
   });
 }
 

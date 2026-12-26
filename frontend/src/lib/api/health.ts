@@ -1,6 +1,16 @@
 import { request } from './client';
 
+export interface HealthExcerpt {
+  number: number;
+  title: string;
+  key: string;
+  times: number;
+  context: string;
+}
+
 export interface HealthItem {
+  candidate?: string;
+  evidence?: HealthExcerpt[];
   seed?: string;
   setup?: number | null;
   payoff?: number | null;
@@ -20,6 +30,7 @@ export interface HealthReport {
   characters: HealthItem[];
   chapters: HealthItem[];
   gaps: number[];
+  drafts?: { number: number; title: string; chars: number; evidence: HealthExcerpt[] }[];
   summary: {
     red: number;
     yellow: number;

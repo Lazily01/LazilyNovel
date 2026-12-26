@@ -1,0 +1,68 @@
+/* 小说方案进度沿用建书弹窗的纸面和控件。 */
+.app-modal-panel.hwz-novel-progress {
+  width: min(1016px, calc(100vw - 48px));
+  height: auto;
+  max-height: calc(100dvh - 48px);
+}
+.hwz-novel-progress .app-modal-header { padding: 16px 25px; gap: 14px; }
+.hwz-novel-progress .app-modal-description { margin-top: 4px; font-size: 12.5px; }
+.hwz-novel-progress .app-modal-content { overflow-y: auto; }
+.app-modal-panel.hwz-novel-progress .hwz-body { display: block; }
+.hwz-novel-progress .hwz-form-pane[hidden] { display: none; }
+.app-modal-panel.hwz-novel-progress .hwz-result-pane {
+  height: auto;
+  background: var(--c-surface);
+  padding: 0;
+  animation: none;
+  overflow: visible;
+}
+.hwz-time, .hwz-run-actions, .hwz-run-heading, .hwz-run-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--c-text-soft);
+  font-size: 12.5px;
+}
+.hwz-time { font-variant-numeric: tabular-nums; }
+.hwz-time span { color: var(--c-text-mute); }
+.hwz-run { display: grid; grid-template-columns: minmax(235px, 31%) 1fr; min-height: 440px; }
+.hwz-run aside { padding: 25px 26px 20px; background: var(--c-surface-soft); border-right: 1px solid var(--c-border); }
+.hwz-run strong { color: var(--c-text); font-weight: 600; font-size: 14px; }
+.hwz-run-heading { justify-content: space-between; }
+.hwz-run ol { margin: 0 0 16px; padding: 12px 0 15px; border-bottom: 1px solid var(--c-border); }
+.hwz-run li { display: flex; align-items: center; position: relative; gap: 13px; min-height: 45px; color: var(--c-text-mute); font-size: 13px; }
+.hwz-run li + li::before { content: ''; position: absolute; left: 11px; top: -10px; width: 1px; height: 20px; background: var(--c-border-strong); }
+.hwz-run i { display: grid; place-items: center; height: 23px; width: 23px; border-radius: 50%; border: 1px solid var(--c-border-strong); font: 500 12px var(--font-sans); }
+.hwz-run .done { color: var(--c-text); }
+.hwz-run .done i { color: var(--popup-accent); background: var(--c-surface); }
+.hwz-run li[aria-current] { color: var(--popup-accent); font-weight: 600; }
+.hwz-run li[aria-current] i { color: var(--c-brand-on, white); background: var(--popup-accent); border-color: var(--popup-accent); }
+.hwz-run dl { display: grid; gap: 10px; margin-top: 12px; font-size: 12.5px; }
+.hwz-run dl > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); }
+.hwz-run dt { color: var(--c-text-soft); }
+.hwz-run article { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; gap: 17px; padding: 23px 32px 25px; }
+.hwz-run article .hwz-run-heading strong, .hwz-run-heading button { display: inline-flex; align-items: center; gap: 7px; }
+.hwz-run article .hwz-run-heading strong { font-size: 13px; color: var(--popup-accent); }
+.hwz-run-heading button { cursor: pointer; min-height: 28px; }
+.hwz-run-heading button:hover { color: var(--popup-accent); }
+.hwz-run-heading button[aria-expanded=true] svg { transform: rotate(180deg); }
+.hwz-run h3 { font: 600 25px/1.45 var(--font-display); margin: 0 0 9px; }
+.hwz-run p { margin: 0; font-size: 14px; line-height: 1.9; }
+.hwz-run .hwz-run-source { white-space: pre-wrap; color: var(--c-text-soft); background: var(--c-surface-soft); padding: 12px 16px; border-radius: 10px; }
+.hwz-run .hwz-run-hook { font-size: 13px; color: var(--popup-accent); margin-top: 5px; }
+.hwz-run section { border-top: 1px solid var(--c-border); padding-top: 15px; }
+.hwz-run-person { display: grid; grid-template-columns: 34px 105px 1fr; gap: 12px; align-items: center; margin-top: 12px; font-size: 13px; line-height: 1.7; color: var(--c-text-soft); }
+.hwz-run-person > span { display: grid; place-items: center; height: 38px; border-radius: 8px; font: 600 18px var(--font-display); color: var(--popup-accent); background: var(--popup-accent-soft); }
+.hwz-run-person b, .hwz-run-person small { display: block; }
+.hwz-run-person b { color: var(--c-text); }
+.hwz-run-person small { font-size: 11.5px; }
+.hwz-run .hwz-run-chapter { font-size: 13px; margin-top: 6px; }
+.hwz-run-chapter b { color: var(--popup-accent); }
+.hwz-run-status { margin-top: auto; background: var(--c-brand-faint); color: var(--popup-accent); padding: 12px 14px; border-radius: 9px; font-size: 13px; line-height: 1.65; }
+.hwz-run-status svg { flex-shrink: 0; }
+.hwz-run-status small { margin-left: auto; }
+.hwz-novel-progress .app-modal-footer { padding: 14px 26px; }
+.hwz-run-actions > span { flex: 1; }
+.hwz-run-actions .popup-skip { font-size: 13px; padding: 8px 12px; border-radius: 9px; color: var(--c-text-soft); }
+.hwz-run-actions .popup-skip:hover { background: var(--c-surface-soft); }
+@media (prefers-reduced-motion: reduce) { .hwz-run .animate-spin { animation: none; } }

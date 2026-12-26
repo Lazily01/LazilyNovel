@@ -1,5 +1,6 @@
+import { EmptyChapterPlan } from './ChapterPlan';
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   EditorCommand,
@@ -46,11 +47,20 @@ export interface WritePageEditorProps {
   /** 空章点击「开始写第 1 章」：走对话写作链路，按当前作品文风生成正文 */
   onStartFirstChapter?: () => void;
   /** 空章点击「写第 N 章」：适用于任意空白章节 */
+  showChapterPlan?: boolean;
   onStartChapter?: (chapterNumber: number) => void;
   /** 第 1 章为空时连写前 3 章（顺序写 1~3 章） */
   onBatchWriteFirstThree?: () => void;
   /** 后台已有批量连写等任务在进行时暂时禁用空白章开写按钮 */
   startBusy?: boolean;
+  /** 空章等待后台档案收尾或准备落笔时的安静内嵌提示（一旦出字自动隐藏） */
+  inlineWaitText?: string | null;
+  /** 顶栏右侧极简连写状态徽章（不遮挡工具栏按钮） */
+  batchStatus?: {
+    label: string;
+    cancelling?: boolean;
+    onStop?: () => void;
+  } | null;
   vibeVisible?: boolean;
   onVibeConfirmed?: () => void;
   onApplyVibeToChapter?: (ruleText: string) => void;
@@ -97,9 +107,12 @@ export default function WritePageEditor({
   saveState,
   onAI,
   onStartFirstChapter,
+  showChapterPlan,
   onStartChapter,
   onBatchWriteFirstThree,
   startBusy = false,
+  inlineWaitText = null,
+  batchStatus = null,
   vibeVisible = false,
   onVibeConfirmed,
   onApplyVibeToChapter,
@@ -199,6 +212,7 @@ export default function WritePageEditor({
         onToggleInlineComplete={onToggleInlineComplete}
         wordCount={wordCount}
         saveState={saveState}
+        batchStatus={batchStatus}
       />
       <main ref={editorScrollRef} className="wp2-paper flex-1 overflow-y-auto flex flex-col">
         <div className="w-full max-w-[760px] mx-auto px-6 md:px-12 pt-10 pb-6 flex-1">
@@ -212,7 +226,16 @@ export default function WritePageEditor({
             onTitleInput={onTitleInput}
             onChapterNumberCommit={onChapterNumberCommit}
           />
-          {wordCount === 0 && !startBusy && (
+          {wordCount === 0 && inlineWaitText && (
+            <div className="wp-inline-wait" role="status">
+              <Loader2 size={15} className="animate-spin shrink-0 text-[var(--c-brand)]" />
+              <span>{inlineWaitText}</span>
+            </div>
+          )}
+          {wordCount === 0 && !startBusy && !inlineWaitText && (showChapterPlan && storyId != null ? (
+            <EmptyChapterPlan storyId={storyId} chapterNumber={currentChapter.chapter_number}
+              disabled={!!aiBusy} onBatch={onBatchWriteFirstThree} />
+          ) : (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--c-brand-soft)] bg-[var(--c-brand-faint)] px-4 py-3">
               <div className="min-w-0">
                 <div className="text-sm font-medium text-[var(--c-text)]">这一{unit}还没有正文</div>
@@ -247,7 +270,7 @@ export default function WritePageEditor({
                 </button>
               </div>
             </div>
-          )}
+          ))}
           {storyId != null && currentChapter.chapter_number === 1 && (
             <FirstChapterVibeBar
               storyId={storyId}

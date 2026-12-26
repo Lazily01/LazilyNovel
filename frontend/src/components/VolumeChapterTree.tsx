@@ -1010,7 +1010,7 @@ function ChapterRow({
             event.stopPropagation();
             onPick(chapter);
           }}
-          className="wp2-slip-title text-sm"
+          className="wp2-slip-title text-sm" title={display}
         >
           {display}
         </button>
@@ -1027,11 +1027,11 @@ function ChapterRow({
 
       {!renaming && failures && failures.length > 0 && (
         <span
-          className="shrink-0 inline-flex items-center gap-0.5 text-[11px] leading-none px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-medium"
+          className="wp2-slip-warning shrink-0 inline-flex items-center gap-0.5 text-[11px] leading-none px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-medium"
           title={`未达标（${failures.length} 项）：\n${failures.map((f) => `· ${f.detail}`).join('\n')}`}
         >
-          <ShieldAlert size={11} />
-          未达标
+          <ShieldAlert size={12} aria-hidden="true" />
+          <span>未达标</span>
         </span>
       )}
 

@@ -1,38 +1,838 @@
-import { useEffect, useMemo, useState } from "react"
-import { useParams } from "react-router-dom"
-import { Globe2, LayoutGrid, Loader2, Rows3, Search, Tags } from "lucide-react"
+import { useEffect, useState, useRef } from "react"
+import { useParams, useSearchParams } from "react-router-dom"
 import {
-  deleteEntityOverride,
-  fetchEncyclopediaEntries,
-  listEntityOverrides,
-} from "../api/client"
-import type { EntityOverride, EntityType } from "../api/types"
+  Search,
+  LayoutGrid,
+  Rows3,
+  BookOpen,
+  BookMarked,
+  ChevronRight,
+  MapPin,
+  Package,
+  Building2,
+  ScrollText,
+  Users,
+  Library,
+  Network,
+  History,
+  ArrowUpDown,
+  ListTree,
+  Tags,
+  ArrowUpRight,
+  X,
+  FileText,
+  Store,
+  Warehouse,
+  Mountain,
+  Landmark,
+  Milestone,
+  ArrowRight,
+} from "lucide-react"
 import { useEntityCardStore } from "../stores/entityCardStore"
-import { EntityCardDrawer } from "@/components/entity-cards/EntityCardDrawer"
+import { EntityCardDrawer } from "../components/entity-cards/EntityCardDrawer"
 import { MyEditsPanel } from "../components/shared/MyEditsPanel"
-import { WorldLocationsPanel } from "./WorldHubPage"
-import { cn } from "../lib/utils"
-
-/**
- * 百科 — Notion 式结构化世界档案库 + 右滑 Side Peek 详查。
- *
- * 改造重点（融合方向 C）：
- * - 默认表格数据库视图（可切换卡片视图），点击任意词条（含概念）统一滑出右侧 Side Peek；
- * - 自动把分号键值对（如「核心恐惧：…；说话节奏：…」）解析为紧凑属性标签，告别生硬字符串堆砌；
- * - 移除重复的「世界观」切换按钮与「其余条目」幽灵分段，用语义 token 兼容原稿纸/羊皮纸/夜读黑。
- */
-type Cat = "all" | "person" | "location" | "item" | "org" | "concept" | "locations" | "overrides"
-type Sort = "first" | "count" | "recent" | "name"
-type LayoutView = "table" | "cards"
-
-type Entry = {
-  name: string
-  type: string
-  category: string
-  definition: string
-  first_chapter: number
-  last_chapter?: number
-  chapter_count?: number
+import {
+  fetchEncyclopediaEntries,
+  fetchPersons,
+  fetchEntityProfile,
+  fetchConceptDetail,
+  fetchMapData,
+  listEntityOverrides,
+  deleteEntityOverride,
+} from "../api/client"
+import type { EntityOverride, EntityType, MapData } from "../api/types"
+import { BookReader } from "../components/world/BookReader"
+import "../components/world/encyclopedia.css"
+const categories = {
+  all: ["全部", Library],
+  person: ["人物", Users],
+  location: ["地点", MapPin],
+  item: ["物品", Package],
+  org: ["组织", Building2],
+  concept: ["概念", ScrollText],
+} as const
+type Entry = Awaited<ReturnType<typeof fetchEncyclopediaEntries>>["entries"][number] & {
+  type: EntityType
+  last_chapter: number
+  chapter_count: number
+  label: string
+  desc: string
+  query: string
+  kind: string
+}
+type ProfileEvent = {
+  chapter: number
+  summary?: string
+  description?: string
+  text?: string
+  actor?: string
+  member?: string
+  recipient?: string
+  location?: string
+}
+interface Profile {
+  experiences?: ProfileEvent[]
+  events?: ProfileEvent[]
+  member_events?: ProfileEvent[]
+  flow?: ProfileEvent[]
+  descriptions?: ProfileEvent[]
+  excerpts?: ProfileEvent[]
+  visitors?: { name: string; chapters: number[] }[]
+  relations?: { other_person: string }[]
+  related_entities?: { name: string }[]
+  related_concepts?: string[]
+  items?: { item_name: string }[]
+  related_items?: string[]
+}
+type Target = Pick<Entry, "name" | "type">
+type Open = (row: Target) => void
+function useProfile(id: string, e?: Target) {
+  const [result, set] = useState<{ key: string; data: Profile | null }>()
+  const name = e?.name,
+    type = e?.type,
+    key = JSON.stringify([id, type, name])
+  useEffect(() => {
+    if (!name || !type) return
+    let live = true
+    const job = type === "concept" ? fetchConceptDetail(id, name) : fetchEntityProfile(id, name, type)
+    Promise.resolve(job)
+      .then((data) => {
+        if (live) set({ key, data: data ?? null })
+      })
+      .catch(() => {
+        if (live) set({ key, data: null })
+      })
+    return () => {
+      live = false
+    }
+  }, [id, key, name, type])
+  return result?.key === key ? result.data : undefined
+}
+const ident = (e: Target) => e.type + ":" + e.name
+const nameOf = (e: { name: string }) => e.name
+function Sigil({ row }: { row: Entry }) {
+  const Icon = categories[row.type][1]
+  return <span className={"sigil " + row.type}>{row.type === "person" ? row.name.slice(-1) : <Icon />}</span>
+}
+function InlineDetails({
+  id,
+  e,
+  open,
+  related,
+  all,
+  chapter,
+}: {
+  id: string
+  e: Entry
+  open: Open
+  related: (e: Entry) => void
+  all: Entry[]
+  chapter: (n: number) => void
+}) {
+  const profile = useProfile(id, e)
+  const p = profile ?? {}
+  const lookup = (name: string | undefined) => {
+    const hits = all.filter((r) => r.name === name)
+    return hits.length === 1 ? hits[0] : undefined
+  }
+  const list = p.flow || p.experiences || p.events || p.member_events || p.excerpts || p.descriptions || []
+  const recent = list
+    .filter((v) => v.chapter > 0)
+    .reverse()
+    .slice(0, 3)
+  const links = [
+    ...new Set([
+      ...(p.visitors || []).map(nameOf),
+      ...(p.relations || []).map((r) => r.other_person),
+      ...(p.related_entities || []).map(nameOf),
+      ...(p.related_concepts || []),
+      ...list.flatMap((r) => [r.actor, r.recipient, r.member, r.location]),
+      ...(p.items || []).map((r) => r.item_name),
+      ...(p.related_items || []),
+    ]),
+  ]
+    .map(lookup)
+    .filter((x): x is Entry => !!x && ident(x) !== ident(e))
+    .slice(0, 6)
+  return (
+    <aside className="peek">
+      <div className="art">
+        <div className="peek-title">
+          <Sigil row={e} />
+          <div>
+            <h2>{e.name}</h2>
+            <span>
+              {e.label}
+              {e.kind ? " · " + e.kind : ""}
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="summary">
+        {e.first_chapter > 0 ? (
+          <div className="numbers">
+            <span>
+              首现 <b>第 {e.first_chapter} 章</b>
+            </span>
+            <span>
+              最近 <b>第 {e.last_chapter} 章</b>
+            </span>
+            <span>
+              共 <b>{e.chapter_count} 章</b>
+            </span>
+          </div>
+        ) : (
+          <p className="peek-note">设定条目 · 暂无正文记录</p>
+        )}
+        <p>{e.desc || "尚无条目描述"}</p>
+        {recent.length > 0 && e.type === "item" && (
+          <button className="verify" onClick={() => chapter(recent[0].chapter)}>
+            <BookMarked />
+            核对第 {recent[0].chapter} 章物品原文
+            <ChevronRight />
+          </button>
+        )}
+        {profile === undefined ? (
+          <small>正在读取记录…</small>
+        ) : profile === null ? (
+          <small>暂时无法读取关联记录。</small>
+        ) : null}
+        {!!recent.length && (
+          <section>
+            <h3>
+              <History />
+              {
+                {
+                  item: "物品流转记录",
+                  person: "人物经历",
+                  org: "成员变动",
+                  location: "地点事件",
+                  concept: "规则记录",
+                }[e.type]
+              }
+              <small>{list.length} 条记录</small>
+            </h3>
+            {recent.map((v, i) => (
+              <button key={i} className="event" onClick={() => chapter(v.chapter)}>
+                <span>第 {v.chapter} 章</span>
+                <span>{v.summary || v.description || v.text}</span>
+                <ChevronRight />
+              </button>
+            ))}
+          </section>
+        )}
+        {links.length > 0 && (
+          <section>
+            <h3>
+              <Network />
+              关联词条
+            </h3>
+            <div className="tags">
+              {links.map((row) => (
+                <button key={ident(row)} onClick={() => related(row)}>
+                  {row.name}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+      <div className="open">
+        <button onClick={() => open(e)}>
+          <FileText />
+          查看完整档案
+          <ArrowUpRight />
+        </button>
+      </div>
+    </aside>
+  )
+}
+const locationIcons: Record<string, typeof MapPin> = {
+  店铺: Store,
+  山: Mountain,
+  库房: Warehouse,
+  庙宇: Landmark,
+  巷子: Milestone,
+}
+function Places({
+  id,
+  open,
+  chapter,
+  total,
+}: {
+  id: string
+  open: Open
+  chapter: (n: number) => void
+  total: number
+}) {
+  const [start, setStart] = useState(1),
+    [end, setEnd] = useState(total),
+    [kind, pickKind] = useState(""),
+    [text, search] = useState(""),
+    [name, pick] = useState(""),
+    [events, setEvents] = useState(false)
+  const [snapshot, setSnapshot] = useState<MapData | null>()
+  useEffect(() => {
+    let live = true
+    setSnapshot(undefined)
+    fetchMapData(id, start, end)
+      .then((value) => {
+        if (live) setSnapshot(value)
+      })
+      .catch(() => {
+        if (live) setSnapshot(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [id, start, end])
+  const places = snapshot?.locations ?? []
+  const inRange = (n: number) => n >= start && n <= end
+  const available = places
+    .filter((l) => (!kind || l.type === kind) && l.name.includes(text.trim()))
+    .sort((a, b) => b.mention_count - a.mention_count)
+  const current = available.find((l) => l.name === name) || available[0]
+  const e: Target | undefined = current ? { name: current.name, type: "location" } : undefined
+  const profile = useProfile(id, e)
+  const p = profile ?? {}
+  const data = snapshot
+  const visitors = (p?.visitors || []).filter((v) => v.chapters.some(inRange))
+  const descriptions = (p?.descriptions || []).filter((d) => inRange(d.chapter))
+  const history = (p?.events || []).filter((d) => inRange(d.chapter))
+  const ties = (data?.geography_context ?? [])
+    .filter((d) => inRange(d.chapter))
+    .flatMap((x) =>
+      x.entries
+        .filter((a) => a.type === "spatial" && a.name.split(" → ").includes(current?.name))
+        .map((a) => ({ ...a, chapter: x.chapter })),
+    )
+  const span = (a: number, b: number) => (a === b ? "第 " + a + " 章" : "第 " + a + "–" + b + " 章")
+  const range = (n: number, from: boolean) => (
+    <select
+      aria-label={from ? "起始章节" : "结束章节"}
+      value={n}
+      onChange={(ev) => {
+        const v = +ev.target.value
+        if (from) {
+          setStart(v)
+          setEnd(Math.max(end, v))
+        } else {
+          setEnd(v)
+          setStart(Math.min(start, v))
+        }
+      }}
+    >
+      {Array.from({ length: total }, (_, i) => i + 1).map((x) => (
+        <option key={x} value={x}>
+          第 {x} 章
+        </option>
+      ))}
+    </select>
+  )
+  const go = (n: string) => {
+    pick(n)
+    setEvents(false)
+  }
+  return (
+    <div className="atlas">
+      <div className="place-tools">
+        <div className="pick-range">
+          <BookOpen />
+          {range(start, true)}
+          <span>至</span>
+          {range(end, false)}
+        </div>
+        <label className="find">
+          <Search />
+          <input
+            value={text}
+            placeholder="搜索地点"
+            aria-label="搜索地点"
+            onChange={(ev) => {
+              search(ev.target.value)
+            }}
+          />
+          {text && (
+            <button onClick={() => search("")} aria-label="清空搜索">
+              <X />
+            </button>
+          )}
+        </label>
+      </div>
+      <div className="places">
+        <aside className="place-list">
+          <div className="place-line">
+            <h2>
+              地点目录 <small>{available.length} 处</small>
+            </h2>
+            <select
+              aria-label="地点类型"
+              value={kind}
+              onChange={(ev) => {
+                pickKind(ev.target.value)
+              }}
+            >
+              <option value="">全部类型</option>
+              {[...new Set(places.map((l) => l.type))].map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          </div>
+          <div className="place-scroll">
+            {available.map((l) => {
+              const Icon = locationIcons[l.type] || MapPin
+              return (
+                <button key={l.name} aria-pressed={current === l} onClick={() => go(l.name)}>
+                  <span className="sigil location">
+                    <Icon />
+                  </span>
+                  <span>
+                    <strong>{l.name}</strong>
+                    <small>
+                      {l.type}
+                      {l.parent ? " · " + l.parent : ""}
+                    </small>
+                  </span>
+                  <small>{l.mention_count} 次</small>
+                  <ChevronRight />
+                </button>
+              )
+            })}
+            {!data && <p className="zero">{data === null ? "地点读取失败，请切换章节重试。" : "正在读取…"}</p>}
+            {data && !e && (
+              <div className="zero">
+                当前范围没有匹配地点
+                <button
+                  onClick={() => {
+                    pickKind("")
+                    search("")
+                    setStart(1)
+                    setEnd(total)
+                  }}
+                >
+                  重置筛选
+                </button>
+              </div>
+            )}
+          </div>
+        </aside>
+        {e && current ? (
+          <section className="place-detail" key={current.name}>
+            <div className="place-banner">
+              <h2>
+                {current.name}
+                <span>{current.type}</span>
+              </h2>
+              <div className="place-meta">
+                提及 {current.mention_count} 次 ·{" "}
+                {descriptions.length
+                  ? span(descriptions[0].chapter, descriptions[descriptions.length - 1].chapter)
+                  : span(start, end)}
+              </div>
+              <button className="place-open" onClick={() => open(e)}>
+                <FileText />
+                打开档案
+                <ArrowUpRight />
+              </button>
+            </div>
+            <div className="place-content">
+              <div className="time-col">
+                <div className="view-buttons">
+                  <button aria-pressed={!events} onClick={() => setEvents(false)}>
+                    地点描写 <small>{descriptions.length}</small>
+                  </button>
+                  <button aria-pressed={events} onClick={() => setEvents(true)}>
+                    相关事件 <small>{history.length}</small>
+                  </button>
+                </div>
+                {(events ? history : descriptions).map((v, i) => (
+                  <button key={i} className="moment" onClick={() => chapter(v.chapter)}>
+                    <small>第 {v.chapter} 章</small>
+                    <span>{v.summary || v.description}</span>
+                    <ChevronRight />
+                  </button>
+                ))}
+                {!(events ? history : descriptions).length && (
+                  <p>{profile === null ? "读取失败" : profile ? "此范围内暂无记录。" : "正在读取…"}</p>
+                )}
+              </div>
+              <div className="tie-col">
+                <h3>
+                  <Users />
+                  到访人物
+                </h3>
+                <div className="tags">
+                  {visitors.map((v) => (
+                    <button key={v.name} onClick={() => open({ name: v.name, type: "person" })}>
+                      {v.name}
+                    </button>
+                  ))}
+                  {!visitors.length && <p>暂无到访记录</p>}
+                </div>
+                <h3>
+                  <Milestone />
+                  空间联系
+                </h3>
+                {ties.map((t, i) => (
+                  <div className="tie" key={i}>
+                    <div>
+                      {t.name.split(" → ").map((n, j) => (
+                        <span key={n}>
+                          {j > 0 && <ArrowRight />}
+                          {n !== current.name && places.some((l) => l.name === n) ? (
+                            <button
+                              onClick={() => {
+                                pickKind("")
+                                search("")
+                                go(n)
+                              }}
+                            >
+                              {n}
+                            </button>
+                          ) : (
+                            n
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                    <button onClick={() => chapter(t.chapter)}>
+                      {t.text} <small>第 {t.chapter} 章</small>
+                    </button>
+                  </div>
+                ))}
+                {!ties.length && <p>本范围暂无相邻地点的记录。</p>}
+              </div>
+            </div>
+          </section>
+        ) : (
+          <div className="place-detail zero">选择地点查看它的故事</div>
+        )}
+      </div>
+    </div>
+  )
+}
+export default function EncyclopediaPage({ initialView = "all" }: { initialView?: "all" | "locations" }) {
+  const { novelId = "" } = useParams()
+  return <Encyclopedia key={novelId} id={novelId} initialView={initialView} />
+}
+function Encyclopedia({ id, initialView }: { id: string; initialView: string }) {
+  const [params, setParams] = useSearchParams()
+  const mode = params.get("section") || (initialView === "locations" ? "tree" : "index")
+  const [current, choose] = useState(""),
+    [category, setCategory] = useState("all"),
+    [q, query] = useState(""),
+    [sort, order] = useState("count"),
+    [cards, layout] = useState(false),
+    [kind, setKind] = useState("")
+  const openCard = useEntityCardStore((s) => s.openCard)
+  const closeCard = useEntityCardStore((s) => s.close)
+  const [all, update] = useState<Entry[]>([])
+  const [state, setState] = useState("正在读取百科…")
+  const [overrides, saveEdits] = useState<EntityOverride[]>([])
+  const [failed, fail] = useState(false)
+  const [revision, reload] = useState(0)
+  const [total, setTotal] = useState(0)
+  const [reading, chapter] = useState<number>()
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let live = true
+    Promise.allSettled([fetchEncyclopediaEntries(id), listEntityOverrides(id), fetchPersons(id)]).then(
+      ([data, edits, people]) => {
+        if (!live) return
+        const roster = people.status === "fulfilled" ? (people.value?.persons ?? []) : []
+        const aliases = new Map(roster.map((p) => [p.name, p.aliases ?? []]))
+        setTotal(people.status === "fulfilled" ? (people.value?.total_chapters ?? 0) : 0)
+        if (data.status === "fulfilled") {
+          update(
+            data.value.entries.map((entry) => {
+              const type = entry.type as EntityType
+              const label = categories[type]?.[0] || "概念"
+              const desc = entry.definition || ""
+              const kind =
+                entry.category && entry.category !== entry.type
+                  ? entry.category
+                  : type === "location" && entry.tier
+                    ? entry.tier
+                    : type === "item" && desc.includes(" - ")
+                      ? desc.split(" - ")[0]
+                      : ""
+              return {
+                ...entry,
+                type: categories[type] ? type : ("concept" as const),
+                kind,
+                label,
+                desc,
+                query: [entry.name, desc, label, kind, ...(aliases.get(entry.name) ?? [])].join(" ").toLowerCase(),
+                last_chapter: entry.last_chapter ?? entry.first_chapter,
+                chapter_count: entry.chapter_count ?? 0,
+              }
+            }),
+          )
+          setState("")
+        } else setState("百科读取失败")
+        fail(edits.status === "rejected")
+        if (edits.status === "fulfilled") saveEdits(edits.value.overrides)
+      },
+    )
+    return () => {
+      live = false
+      closeCard()
+    }
+  }, [id, revision, closeCard])
+  function switchView(k: string) {
+    setParams({ section: k })
+    closeCard()
+  }
+  function reset() {
+    query("")
+    setCategory("all")
+    setKind("")
+  }
+  function select(row: Entry) {
+    choose(ident(row))
+  }
+  function scroll() {
+    if (list.current) list.current.scrollTop = 0
+  }
+  function related(row: Entry) {
+    reset()
+    select(row)
+    requestAnimationFrame(() =>
+      list.current?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" }),
+    )
+  }
+  const counted = all.filter((e) => e.query.includes(q.trim().toLowerCase()) && (!kind || kind === e.kind))
+  const entries = counted
+    .filter((e) => category === "all" || category === e.type)
+    .sort((a, b) => {
+      if (sort === "name") return a.name.localeCompare(b.name, "zh-CN")
+      if (sort === "recent") return b.last_chapter - a.last_chapter || b.chapter_count - a.chapter_count
+      if (sort === "first") return a.first_chapter - b.first_chapter
+      return b.chapter_count - a.chapter_count
+    })
+  const e = entries.find((r) => ident(r) === current) || entries[0]
+  const open: Open = (r) => openCard(r.name, r.type)
+  if (state)
+    return (
+      <div className="book-notice">
+        {state}
+        {state.includes("失败") && <button onClick={() => reload((n) => n + 1)}>重试</button>}
+      </div>
+    )
+  return (
+    <div className="lex">
+      <div className="lexhead">
+        <div className="caption">
+          <h1>世界百科</h1>
+          <small>全书 {all.length} 个词条</small>
+        </div>
+        <div className="links">
+          {(
+            [
+              ["index", "词条索引", BookMarked],
+              ["tree", "地点层级", ListTree],
+              ["edits", "我的修正", History],
+            ] as const
+          ).map(([key, label, Icon]) => (
+            <button key={key} aria-pressed={key === mode} onClick={() => switchView(key)}>
+              <Icon />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {mode === "tree" ? (
+        <Places
+          id={id}
+          chapter={chapter}
+          total={Math.max(1, total, ...all.map((r) => r.last_chapter))}
+          open={open}
+        />
+      ) : mode === "edits" ? (
+        <div className="revisions">
+          <MyEditsPanel
+            overrides={overrides}
+            loadFailed={failed}
+            onUndo={async (key) => {
+              await deleteEntityOverride(id, key)
+              reload((n) => n + 1)
+            }}
+            onOpenEntity={(n) => {
+              const hit = all.find((r) => r.name === n)
+              if (hit) open(hit)
+            }}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="lexgrid">
+            <div className="registry">
+              <div className="cats">
+                {Object.entries(categories).map(([k, [label]]) => (
+                  <button
+                    key={k}
+                    aria-pressed={category === k}
+                    onClick={() => {
+                      setCategory(k)
+                      setKind("")
+                      scroll()
+                    }}
+                  >
+                    {label}
+                    <span>{all.filter((x) => k === "all" || x.type === k).length}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="utils">
+                <label className="find">
+                  <Search />
+                  <input
+                    aria-label="搜索百科"
+                    placeholder="搜索词条、别名或描述"
+                    value={q}
+                    onChange={(ev) => {
+                      query(ev.target.value)
+                      scroll()
+                    }}
+                  />
+                  {q && (
+                    <button aria-label="清空搜索" onClick={() => query("")}>
+                      <X />
+                    </button>
+                  )}
+                </label>
+                <label className="opt">
+                  <Tags />
+                  <select
+                    aria-label="细类标签"
+                    value={kind}
+                    onChange={(ev) => {
+                      setKind(ev.target.value)
+                      scroll()
+                    }}
+                  >
+                    <option value="">细类</option>
+                    {[
+                      ...new Set(
+                        all
+                          .filter((x) => category === "all" || x.type === category)
+                          .map((r) => r.kind)
+                          .filter(Boolean),
+                      ),
+                    ].map((k) => (
+                      <option key={k}>{k}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="opt">
+                  <ArrowUpDown />
+                  <select
+                    aria-label="排序"
+                    value={sort}
+                    onChange={(ev) => {
+                      order(ev.target.value)
+                      scroll()
+                    }}
+                  >
+                    <option value="count">出场最多</option>
+                    <option value="recent">最近出现</option>
+                    <option value="first">首次出现</option>
+                    <option value="name">名称排序</option>
+                  </select>
+                </label>
+                <div className="switch">
+                  <button
+                    title="表格"
+                    aria-label="表格"
+                    aria-pressed={!cards}
+                    onClick={() => {
+                      layout(false)
+                      scroll()
+                    }}
+                  >
+                    <Rows3 />
+                  </button>
+                  <button
+                    title="卡片"
+                    aria-label="卡片"
+                    aria-pressed={cards}
+                    onClick={() => {
+                      layout(true)
+                      scroll()
+                    }}
+                  >
+                    <LayoutGrid />
+                  </button>
+                </div>
+              </div>
+              {!cards && (
+                <div className="tr th">
+                  <span>词条</span>
+                  <span>类别</span>
+                  <span>简述</span>
+                  <span>涉及章节</span>
+                </div>
+              )}
+              <div ref={list} className={"scroll" + (cards ? " cards" : "")}>
+                {entries.map((row) => (
+                  <button
+                    className={"tr result " + row.type}
+                    key={ident(row)}
+                    aria-pressed={row === e}
+                    onClick={() => select(row)}
+                  >
+                    <span className="identity">
+                      <Sigil row={row} />
+                      <strong>{row.name}</strong>
+                    </span>
+                    <span className="category">{row.label}</span>
+                    <span className="desc">
+                      {parseDefinitionFields(row.desc).length
+                        ? parseDefinitionFields(row.desc).map((v, i) => (
+                            <span key={i}>
+                              <b>{v.label}</b>：<span>{v.value}</span>{" "}
+                            </span>
+                          ))
+                        : row.desc}
+                    </span>
+                    <span className="range">
+                      {!row.first_chapter
+                        ? "设定"
+                        : row.first_chapter === row.last_chapter
+                          ? "第 " + row.first_chapter + " 章"
+                          : "第 " + row.first_chapter + "–" + row.last_chapter + " 章"}
+                    </span>
+                    <ChevronRight />
+                  </button>
+                ))}
+                {!entries.length && (
+                  <div className="zero">
+                    <p>没有找到匹配的词条</p>
+                    <button onClick={reset}>清除筛选</button>
+                  </div>
+                )}
+              </div>
+            </div>
+            {e ? (
+              <InlineDetails
+                key={ident(e)}
+                id={id}
+                e={e}
+                open={open}
+                related={related}
+                all={all}
+                chapter={chapter}
+              />
+            ) : (
+              <aside className="peek empty">请选择词条查看详情</aside>
+            )}
+          </div>
+        </>
+      )}
+      <EntityCardDrawer novelId={id} />
+      {reading && <BookReader id={id} n={reading} onClose={() => chapter(undefined)} />}
+    </div>
+  )
 }
 
 interface ParsedField {
@@ -43,7 +843,10 @@ interface ParsedField {
 function parseDefinitionFields(def: string): ParsedField[] {
   const clean = (def || "").trim()
   if (!clean) return []
-  const parts = clean.split(/[；;\n]+/).map((s) => s.trim()).filter(Boolean)
+  const parts = clean
+    .split(/[；;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
   if (parts.length <= 1 && !clean.includes("：")) return []
   const fields: ParsedField[] = []
   for (const part of parts) {
@@ -54,542 +857,3 @@ function parseDefinitionFields(def: string): ParsedField[] {
   }
   return fields
 }
-
-const CAT_META: Record<string, { label: string; dot: string; badge: string }> = {
-  person: {
-    label: "人物",
-    dot: "#8a5a32",
-    badge: "bg-[var(--c-brand-faint)] text-[var(--c-brand-hover)]",
-  },
-  location: {
-    label: "地点",
-    dot: "#2f6b48",
-    badge: "bg-success-50/80 text-success-700",
-  },
-  item: {
-    label: "物品",
-    dot: "#9b6829",
-    badge: "bg-[var(--c-surface-soft)] text-[var(--c-text-soft)]",
-  },
-  org: {
-    label: "组织",
-    dot: "#6b5542",
-    badge: "bg-[var(--c-surface-soft)] text-[var(--c-text-soft)]",
-  },
-  concept: {
-    label: "概念",
-    dot: "#7d7467",
-    badge: "bg-[var(--c-surface-soft)] text-[var(--c-text-soft)]",
-  },
-}
-const FEATURED_MIN = { person: 9, location: 5, concept: 10, item: 0, org: 0 } as const
-
-export default function EncyclopediaPage({ initialView = "all" }: { initialView?: "all" | "locations" } = {}) {
-  const { novelId } = useParams<{ novelId: string }>()
-  const openEntityCard = useEntityCardStore((s) => s.openCard)
-  const activeEntityName = useEntityCardStore((s) => s.current?.name ?? null)
-
-  const [entries, setEntries] = useState<Entry[]>([])
-  const [overrides, setOverrides] = useState<EntityOverride[]>([])
-  const [overridesFailed, setOverridesFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [cat, setCat] = useState<Cat>(initialView)
-  const [sort, setSort] = useState<Sort>("count")
-  const [layout, setLayout] = useState<LayoutView>("table")
-  const [search, setSearch] = useState("")
-  const [showTagDd, setShowTagDd] = useState(false)
-
-  useEffect(() => {
-    if (!novelId) return
-    let cancelled = false
-    setLoading(true)
-    void Promise.allSettled([
-      fetchEncyclopediaEntries(novelId),
-      listEntityOverrides(novelId),
-    ]).then(([en, ov]) => {
-      if (cancelled) return
-      if (en.status === "fulfilled") setEntries(en.value.entries)
-      else setError("百科数据加载失败")
-      if (ov.status === "fulfilled") {
-        setOverrides(ov.value.overrides)
-        setOverridesFailed(false)
-      } else {
-        // 取数失败必须留痕：否则「我的修正」会显示空态，把加载失败谎报成没有数据。
-        setOverrides([])
-        setOverridesFailed(true)
-      }
-      setLoading(false)
-    })
-    return () => { cancelled = true }
-  }, [novelId])
-
-  /** 撤销一条人工修正。失败向上抛，由 MyEditsPanel 统一提示。 */
-  const undoOverride = async (id: number) => {
-    if (!novelId) return
-    await deleteEntityOverride(novelId, id)
-    setOverrides((prev) => prev.filter((o) => o.id !== id))
-  }
-
-  /**
-   * 修正记录里只有名字、没有实体类型（见 EntityOverride.override_json），
-   * 而 openCard 需要 (name, type) —— 类型从百科条目表反查。
-   * 查不到说明该实体已不在百科里（典型是已删除的概念），此时不打开：
-   * 弹一个必然 404 的档案比什么都不做更糟。
-   */
-  const openEntityByName = (name: string) => {
-    const hit = entries.find((e) => e.name === name)
-    if (!hit) return
-    openEntityCard(name, hit.type as EntityType)
-  }
-
-  const catCount = useMemo(() => {
-    const m: Record<string, number> = { all: entries.length, person: 0, location: 0, item: 0, org: 0, concept: 0 }
-    for (const e of entries) if (m[e.type] != null) m[e.type]++
-    return m
-  }, [entries])
-
-  const tagList = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const e of entries) {
-      const c = e.category
-      if (!c || c === e.type) continue
-      m.set(c, (m.get(c) ?? 0) + 1)
-    }
-    const sorted = [...m.entries()].sort((a, b) => b[1] - a[1])
-    return { high: sorted.filter(([, n]) => n >= 2), low: sorted.filter(([, n]) => n < 2) }
-  }, [entries])
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return entries.filter((e) => {
-      if (cat !== "all" && e.type !== cat) return false
-      if (q && !e.name.toLowerCase().includes(q) && !e.definition.toLowerCase().includes(q) && !e.category.toLowerCase().includes(q)) return false
-      return true
-    })
-  }, [entries, cat, search])
-
-  const featured = useMemo(() => {
-    if (cat !== "all" || layout === "table") return []
-    return entries.filter((e) => {
-      const min = FEATURED_MIN[e.type as keyof typeof FEATURED_MIN] ?? 0
-      return min > 0 && (e.chapter_count ?? 0) >= min
-    })
-  }, [entries, cat, layout])
-
-  const archiveList = useMemo(() => {
-    if (cat === "all" && layout === "cards" && featured.length > 0) {
-      const featNames = new Set(featured.map((f) => f.name))
-      return filtered.filter((e) => !featNames.has(e.name))
-    }
-    return filtered
-  }, [filtered, featured, cat, layout])
-
-  const sorted = useMemo(() => {
-    const list = [...archiveList]
-    if (sort === "count") list.sort((a, b) => (b.chapter_count ?? 0) - (a.chapter_count ?? 0))
-    else if (sort === "recent") list.sort((a, b) => (b.last_chapter ?? b.first_chapter) - (a.last_chapter ?? a.first_chapter))
-    else if (sort === "name") list.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"))
-    else list.sort((a, b) => a.first_chapter - b.first_chapter)
-    return list
-  }, [archiveList, sort])
-
-  const nameGroups = useMemo(() => {
-    if (sort !== "name") return []
-    const groups: { ch: string; items: Entry[] }[] = []
-    for (const e of sorted) {
-      const first = e.name.slice(0, 1)
-      const last = groups[groups.length - 1]
-      if (last && last.ch === first) last.items.push(e)
-      else groups.push({ ch: first, items: [e] })
-    }
-    return groups
-  }, [sorted])
-
-  if (loading) {
-    return <div className="flex h-64 items-center justify-center text-stone-400"><Loader2 className="animate-spin" /></div>
-  }
-  if (error) {
-    return <div className="flex h-64 items-center justify-center text-sm text-stone-400">{error}</div>
-  }
-
-  const byCount = (a: Entry, b: Entry) => (b.chapter_count ?? 0) - (a.chapter_count ?? 0)
-  const featuredGroups = [
-    { title: "主角团", s: "出场 ≥ 9 章 · 点击查看档案", list: featured.filter((e) => e.type === "person").sort(byCount) },
-    { title: "核心地点", s: "出场 ≥ 5 章 · 点击查看档案", list: featured.filter((e) => e.type === "location").sort(byCount) },
-    { title: "关键概念", s: "贯穿全书的设定", list: featured.filter((e) => e.type === "concept").sort(byCount) },
-  ].filter((g) => g.list.length)
-
-  return (
-    <div className="px-6 py-5">
-      {/* 页头 */}
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--c-border)] pb-4">
-        <div>
-          <p className="text-[11px] font-semibold tracking-[0.06em] text-[var(--c-brand)]">设定数据库</p>
-          <h1 className="mt-0.5 font-display text-2xl font-bold text-[var(--c-text)]">全书百科</h1>
-          <p className="mt-1 max-w-[65ch] text-[13px] text-[var(--c-text-soft)]">
-            人物、地点、物品与世界规则统一编目；点击任一词条从右侧展开 Side Peek 详查。
-          </p>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <label className="flex w-56 items-center gap-2 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 focus-within:border-[var(--c-brand)] focus-within:ring-2 focus-within:ring-[var(--c-brand)]/20">
-            <Search size={13} className="shrink-0 text-[var(--c-text-mute)]" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索名称、属性、描述…"
-              aria-label="搜索百科"
-              className="w-full bg-transparent text-xs text-[var(--c-text)] outline-none placeholder:text-[var(--c-text-mute)]"
-            />
-          </label>
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowTagDd((v) => !v)}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition",
-                showTagDd
-                  ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-[var(--c-brand-hover)]"
-                  : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-soft)] hover:border-[var(--c-border-strong)]",
-              )}
-            >
-              <Tags size={12} /> 细类标签
-            </button>
-            {showTagDd && (
-              <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-2 shadow-xl">
-                <p className="px-2 pb-1.5 pt-1 text-[11px] font-semibold text-[var(--c-text-mute)]">自动标签 · 按条目数</p>
-                {tagList.high.map(([c, n]) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => { setSearch(c); setShowTagDd(false) }}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-[var(--c-text-soft)] hover:bg-[var(--c-surface-soft)] hover:text-[var(--c-text)]"
-                  >
-                    <span className="truncate">{c}</span>
-                    <span className="ml-auto text-[11px] tabular-nums text-[var(--c-text-mute)]">{n}</span>
-                  </button>
-                ))}
-                {tagList.low.length > 0 && (
-                  <>
-                    <p className="px-2 pb-1 pt-2 text-[11px] text-[var(--c-text-mute)]">其余细类</p>
-                    <p className="px-2 text-[11px] text-[var(--c-text-soft)]">{tagList.low.map(([c]) => c).join("、")}</p>
-                  </>
-                )}
-                {tagList.high.length === 0 && tagList.low.length === 0 && <p className="px-2 py-2 text-xs text-[var(--c-text-mute)]">暂无细类标签</p>}
-              </div>
-            )}
-          </div>
-          <div className="inline-flex h-8 items-center rounded-lg border border-[var(--c-border)] bg-[var(--c-surface-soft)] p-0.5" role="group" aria-label="视图切换">
-            <button
-              type="button"
-              onClick={() => setLayout("table")}
-              aria-pressed={layout === "table"}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition",
-                layout === "table" ? "bg-[var(--c-surface)] font-semibold text-[var(--c-text)] shadow-xs" : "text-[var(--c-text-mute)] hover:text-[var(--c-text)]",
-              )}
-            >
-              <Rows3 size={12} /> 表格
-            </button>
-            <button
-              type="button"
-              onClick={() => setLayout("cards")}
-              aria-pressed={layout === "cards"}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition",
-                layout === "cards" ? "bg-[var(--c-surface)] font-semibold text-[var(--c-text)] shadow-xs" : "text-[var(--c-text-mute)] hover:text-[var(--c-text)]",
-              )}
-            >
-              <LayoutGrid size={12} /> 卡片
-            </button>
-          </div>
-          <div className="pl-2 text-right">
-            <p className="font-display text-[24px] font-semibold tabular-nums leading-none text-[var(--c-text)]">{entries.length}</p>
-            <p className="mt-0.5 text-[11px] text-[var(--c-text-mute)]">词条总数</p>
-          </div>
-        </div>
-      </header>
-
-      {/* 分类 chips */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {([["all", "全部"], ["person", "人物"], ["location", "地点"], ["item", "物品"], ["org", "组织"], ["concept", "概念"]] as const).map(([v, label]) => {
-          const meta = CAT_META[v]
-          const on = cat === v
-          return (
-            <button
-              key={v}
-              type="button"
-              onClick={() => setCat(v)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition",
-                on
-                  ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] font-medium text-[var(--c-brand-hover)]"
-                  : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-soft)] hover:border-[var(--c-border-strong)]",
-              )}
-            >
-              {meta && <span className="size-[7px] rounded-full" style={{ background: meta.dot }} />}
-              {label}<span className="tabular-nums text-[11px] opacity-75">{catCount[v] ?? 0}</span>
-            </button>
-          )
-        })}
-        <span className="mx-1 h-4 w-px bg-[var(--c-border)]" />
-        <button
-          type="button"
-          onClick={() => setCat("locations")}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition",
-            cat === "locations"
-              ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] font-medium text-[var(--c-brand-hover)]"
-              : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-soft)] hover:border-[var(--c-border-strong)]",
-          )}
-        >
-          <Globe2 size={12} /> 地点层级树
-        </button>
-        <button
-          type="button"
-          onClick={() => setCat("overrides")}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border border-dashed px-3 py-1 text-xs transition",
-            cat === "overrides"
-              ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] font-medium text-[var(--c-brand-hover)]"
-              : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-soft)] hover:border-[var(--c-border-strong)]",
-          )}
-        >
-          我的修正<span className="tabular-nums text-[11px] opacity-75">{overrides.length}</span>
-        </button>
-      </div>
-
-      {/* 地点层级树视图 */}
-      {cat === "locations" ? (
-        <div className="h-[calc(100vh-230px)] min-h-[520px] rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface)]">
-          <WorldLocationsPanel embedded />
-        </div>
-      ) : cat === "overrides" ? (
-        <MyEditsPanel
-          overrides={overrides}
-          loadFailed={overridesFailed}
-          onUndo={undoOverride}
-          onOpenEntity={openEntityByName}
-        />
-      ) : (
-        <>
-          {/* 排序行 */}
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-stone-400">排序</span>
-            {([["count", "出场最多"], ["first", "首次出现"], ["recent", "最近出现"], ["name", "名称分组"]] as const).map(([v, label]) => (
-              <button
-                key={v}
-                onClick={() => setSort(v)}
-                className={cn("rounded-full border px-3 py-1 text-xs transition",
-                  sort === v ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)] text-emerald-700 font-medium" : "border-[var(--c-border)] bg-[var(--c-surface)] text-stone-500 hover:border-[var(--c-text-faint)]")}
-              >
-                {label}
-              </button>
-            ))}
-            <span className="ml-2 text-[11px] text-stone-400">
-              {sort === "count" && "默认按出场章数从多到少 · 最重要的排最前"}
-              {sort === "first" && "按故事顺序 · 越靠前越早登场"}
-              {sort === "recent" && "按最后一次出场排 · 最近写到谁了"}
-              {sort === "name" && "按名称首字分组"}
-            </span>
-          </div>
-
-          {/* 精选层 */}
-          {featuredGroups.length > 0 && (
-            <div className="mb-8">
-              {featuredGroups.map((g) => (
-                <div key={g.title} className="mb-5">
-                  <div className="mb-2 flex items-baseline gap-2.5">
-                    <h2 className="font-display text-[17px] font-semibold text-stone-900">{g.title}</h2>
-                    <span className="h-px flex-1 bg-[var(--c-border)] opacity-70" />
-                    <span className="text-[11px] text-stone-400">{g.s}</span>
-                  </div>
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-2.5">
-                    {g.list.map((e) => <EntryCard key={e.name} e={e} featured active={activeEntityName === e.name} onOpen={() => openEntityCard(e.name, e.type as EntityType)} />)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* 档案库 */}
-          <div>
-            <div className="mb-2.5 flex items-baseline gap-2.5">
-              <h2 className="font-display text-[17px] font-semibold text-[var(--c-text)]">
-                {cat === "all" ? (featuredGroups.length > 0 ? "其余条目" : "全书档案") : CAT_LABEL(cat)}
-              </h2>
-              <span className="h-px flex-1 bg-[var(--c-border)] opacity-70" />
-              <span className="text-[11px] tabular-nums text-[var(--c-text-mute)]">
-                {sort === "name" ? "按名称首字分组" : `${sorted.length} 条`}
-              </span>
-            </div>
-            {sorted.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--c-text-mute)]">没有匹配的条目</p>
-            ) : layout === "table" && sort !== "name" ? (
-              <div className="overflow-hidden rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)]">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[var(--c-border)] bg-[var(--c-surface-soft)] text-[11px] font-semibold text-[var(--c-text-mute)]">
-                      <th className="w-40 px-4 py-2.5">词条名称</th>
-                      <th className="w-24 px-3 py-2.5">类型</th>
-                      <th className="w-28 px-3 py-2.5">出场跨度</th>
-                      <th className="px-3 py-2.5">结构化属性与概要</th>
-                      <th className="w-20 px-4 py-2.5 text-right">详情</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sorted.map((e) => {
-                      const meta = CAT_META[e.type]
-                      const parsed = parseDefinitionFields(e.definition)
-                      const isSel = activeEntityName === e.name
-                      const first = e.first_chapter > 0 ? `第${e.first_chapter}章` : "设定"
-                      const last = e.last_chapter ?? e.first_chapter
-                      const span = e.first_chapter > 0 && last > e.first_chapter ? `${first}–${last}章` : first
-                      return (
-                        <tr
-                          key={e.name}
-                          onClick={() => openEntityCard(e.name, e.type as EntityType)}
-                          className={cn(
-                            "group cursor-pointer border-b border-[var(--c-border)]/70 transition-colors last:border-none hover:bg-[var(--c-surface-soft)]",
-                            isSel && "bg-[var(--c-brand-faint)]/60",
-                          )}
-                        >
-                          <td className="px-4 py-2.5 align-top font-display text-[13.5px] font-semibold text-[var(--c-text)]">
-                            {e.name}
-                          </td>
-                          <td className="px-3 py-2.5 align-top">
-                            <span className={cn("inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium", meta?.badge ?? "bg-[var(--c-surface-soft)] text-[var(--c-text-soft)]")}>
-                              <span className="size-1.5 rounded-full" style={{ background: meta?.dot ?? "#8c8274" }} />
-                              {meta?.label ?? e.type}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 align-top text-[11.5px] tabular-nums text-[var(--c-text-mute)]">
-                            <div>{span}</div>
-                            {(e.chapter_count ?? 0) > 0 && <div className="text-[11px]">出现 {e.chapter_count} 章</div>}
-                          </td>
-                          <td className="px-3 py-2.5 align-top">
-                            {parsed.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {parsed.slice(0, 3).map((pf) => (
-                                  <span
-                                    key={pf.label}
-                                    className="inline-flex max-w-[320px] items-baseline gap-1 rounded border border-[var(--c-border)] bg-[var(--c-surface-soft)] px-2 py-0.5 text-[11.5px]"
-                                  >
-                                    <b className="shrink-0 font-semibold text-[var(--c-text-mute)]">{pf.label}</b>
-                                    <span className="truncate text-[var(--c-text-soft)]">{pf.value}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="line-clamp-2 text-[12px] leading-relaxed text-[var(--c-text-soft)]">
-                                {e.definition || "暂无补充描述"}
-                              </p>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-right align-top">
-                            <span className="inline-block rounded border border-transparent px-2 py-0.5 text-[11px] text-[var(--c-text-mute)] transition group-hover:border-[var(--c-border)] group-hover:bg-[var(--c-surface)] group-hover:text-[var(--c-brand-hover)]">
-                              侧览 &rsaquo;
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : sort === "name" ? (
-              <div>
-                {nameGroups.map((g) => (
-                  <div key={g.ch} className="grid grid-cols-[40px_1fr] gap-3">
-                    <div className="sticky top-0 h-fit py-2 text-center font-display text-[16px] font-semibold text-[var(--c-text-mute)]">{g.ch}</div>
-                    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2 py-2">
-                      {g.items.map((e) => <EntryCard key={e.name} e={e} active={activeEntityName === e.name} onOpen={() => openEntityCard(e.name, e.type as EntityType)} />)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2 pt-1">
-                {sorted.map((e) => <EntryCard key={e.name} e={e} active={activeEntityName === e.name} onOpen={() => openEntityCard(e.name, e.type as EntityType)} />)}
-              </div>
-            )}
-          </div>
-        </>
-      )}
-
-      {/* 详情 Side Peek 侧抽屉 */}
-      {novelId && <EntityCardDrawer novelId={novelId} />}
-    </div>
-  )
-}
-
-function CAT_LABEL(cat: string): string {
-  return ({ person: "人物", location: "地点", item: "物品", org: "组织", concept: "概念" } as Record<string, string>)[cat] ?? cat
-}
-
-// ─── 词条卡片 ───────────────────────────────────────────────────────────────
-function EntryCard({ e, featured, active, onOpen }: {
-  e: Entry
-  featured?: boolean
-  active?: boolean
-  onOpen: () => void
-}) {
-  const meta = CAT_META[e.type]
-  const count = e.chapter_count ?? 0
-  const last = e.last_chapter ?? e.first_chapter
-  const parsed = parseDefinitionFields(e.definition)
-  if (featured) {
-    return (
-      <button
-        type="button"
-        onClick={onOpen}
-        className={cn(
-          "rounded-[10px] border bg-[var(--c-surface)] p-3 text-left transition hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-brand)]/35",
-          active ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)]/40" : "border-[var(--c-border)] hover:border-[var(--c-border-strong)]",
-        )}
-      >
-        <span className="flex items-center gap-2">
-          <span className="size-2 rounded-full" style={{ background: meta?.dot ?? "#8c8274" }} />
-          <span className="min-w-0 flex-1 truncate font-display text-[15px] font-semibold text-[var(--c-text)]">{e.name}</span>
-          <span className="rounded-full bg-[var(--c-brand-faint)] px-2 py-px text-[11px] font-medium text-[var(--c-brand-hover)]">主要</span>
-          <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[11px] text-[var(--c-text-soft)]">{meta?.label ?? e.type}</span>
-        </span>
-        <span className="mt-1.5 block truncate text-xs text-[var(--c-text-soft)]">
-          {parsed.length > 0 ? parsed.map((pf) => `${pf.label}：${pf.value}`).slice(0, 2).join(" · ") : (e.definition || "暂无描述")}
-        </span>
-        <span className="mt-2 flex gap-3 text-[11px] tabular-nums text-[var(--c-text-mute)]">
-          <span>出场 <b className="font-medium text-[var(--c-text)]">{count}</b> 章</span>
-          <span>首现 <b className="font-medium text-[var(--c-text)]">{e.first_chapter > 0 ? `第${e.first_chapter}章` : "设定"}</b></span>
-          <span>最近 <b className="font-medium text-[var(--c-text)]">第{last}章</b></span>
-        </span>
-      </button>
-    )
-  }
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className={cn(
-        "rounded-lg border bg-[var(--c-surface)] p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-brand)]/35",
-        active ? "border-[var(--c-brand)] bg-[var(--c-brand-faint)]/40" : "border-[var(--c-border)] hover:border-[var(--c-brand)]",
-      )}
-    >
-      <span className="flex items-center gap-2">
-        <span className="size-[7px] shrink-0 rounded-full" style={{ background: meta?.dot ?? "#8c8274" }} />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--c-text)]">{e.name}</span>
-        <span className="shrink-0 rounded-full bg-[var(--c-surface-soft)] px-2 py-px text-[11px] text-[var(--c-text-soft)]">{meta?.label ?? e.type}</span>
-      </span>
-      <span className="mt-1.5 block truncate text-[11.5px] text-[var(--c-text-soft)]">
-        {parsed.length > 0 ? parsed.map((pf) => `${pf.label}：${pf.value}`).slice(0, 2).join(" · ") : (e.definition || "暂无描述")}
-      </span>
-      <span className="mt-1.5 flex gap-2.5 text-[11px] text-stone-400">
-        <span>{e.first_chapter > 0 ? `首现 第${e.first_chapter}章` : "设定条目"}</span>
-        <span>{count > 0 ? `出场 ${count} 章` : "正文未出现"}</span>
-      </span>
-    </button>
-  )
-}
-
-// 「我的修正」列表见 components/shared/MyEditsPanel —— 2026-09-15，
-// 本页原有的只读 OverridesList 被它取代（它多一条逐条撤销的能力）。

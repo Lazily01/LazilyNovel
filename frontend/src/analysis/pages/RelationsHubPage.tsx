@@ -869,7 +869,7 @@ export default function RelationsHubPage({ initialMode }: RelationsHubProps) {
                     )}
                   </>
                 ) : (
-                  <span className="text-[var(--c-text-mute)]">当前范围人物已全部建立互动连线</span>
+                  <span className="text-[var(--c-text-mute)]">{filteredNodes.length > 0 ? "当前范围人物已全部建立互动连线" : ""}</span>
                 )}
               </div>
 
@@ -942,7 +942,7 @@ export default function RelationsHubPage({ initialMode }: RelationsHubProps) {
                     <p className="mt-1 text-xs text-[var(--c-text-mute)]">
                       {activeGroup
                         ? `共 ${activeGroup.memberCount} 位有效成员；点击人物即可切入个人关系案卷。`
-                        : `已收拢 ${topology.archivedOrgs.length} 条空场所噪点；右侧直接呈现实质串联起各单位的枢纽人物与往来。`}
+                        : `选择阵营查看成员及跨阵营往来。`}
                     </p>
                   </div>
 

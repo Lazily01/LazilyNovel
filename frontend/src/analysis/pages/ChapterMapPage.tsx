@@ -1,538 +1,431 @@
-/**
- * 大纲 Tab：真正的全书大纲（规划结构 + 写作进度对照）。
- *
- * - 卷级卡：卷目标/主要对手/卷末高潮（来自情绪节拍表「## 第X卷」段）
- * - 章级行：章名/定位/状态（已写✓字数 或 未写）
- * - 点开一章：本章节拍（核心事件/情绪起止/章末钩子）+ 本章伏笔（埋/收）+「去写」
- */
-import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { BookOpen, Check, ChevronDown, ChevronRight, Clapperboard, Flag, Loader2, PenLine } from 'lucide-react';
-import { toast } from 'sonner';
-import { extractChapterScenesLLM, fetchChapterScenes } from '../api/client';
-import type { Scene } from '../api/types';
-import { SceneCard, SCENE_BORDER_COLORS } from '../components/shared/ScenePanel';
-import AppModal from '../../components/shared/AppModal';
-import { getOutline, type OutlineNode } from '../../lib/api/outlines';
-import { listChapters, type Chapter } from '../../lib/api/chapters';
-import { goWriteChapter } from '../lib/mainBridge';
-import { usePlanningAssets } from '../lib/planningAssets';
-import { cn } from '@/lib/utils';
+import { useEffect, useMemo, useState, useRef } from "react"
+import { useParams, useNavigate, useSearchParams } from "react-router-dom"
+import {
+  NotebookText,
+  Feather,
+  ChevronLeft,
+  ChevronRight,
+  Clapperboard,
+  Flag,
+  Loader2,
+  PenLine,
+  GitBranch,
+} from "lucide-react"
+import { toast } from "sonner"
+import { extractChapterScenesLLM, fetchChapterScenes } from "../api/client"
+import type { Scene } from "../api/types"
+import { SceneCard, SCENE_BORDER_COLORS } from "../components/shared/ScenePanel"
+import AppModal from "../../components/shared/AppModal"
+import { useBookIndex, pointLabel, threadPath, type BookChapter, similarChapter } from "../lib/worldIndex"
+import { BookNotice, BookReader, ReadButton, useChapterText } from "../components/world/BookReader"
+import { goWriteChapter } from "../lib/mainBridge"
+import { usePlanningAssets } from "../lib/planningAssets"
+import { useWorldActions } from "../app/WorldActionsContext"
 
 interface ChapterBeat {
-  lines: string[]; // 核心事件/情绪/钩子等原始行
+  lines: string[] // 核心事件/情绪/钩子等原始行
 }
 
 interface VolumeBeat {
-  lines: string[];
+  lines: string[]
 }
 
 const CN_NUM: Record<string, number> = {
-  一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
-};
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+}
 
 function cnToInt(s: string): number | null {
-  if (/^\d+$/.test(s)) return Number(s);
-  if (!s) return null;
-  if (s === '十') return 10;
-  if (s.length === 1) return CN_NUM[s] ?? null;
-  if (s.startsWith('十')) return 10 + (CN_NUM[s[1]] ?? 0);
-  if (s.includes('十')) {
-    const [tens, ones] = s.split('十');
-    return (CN_NUM[tens] ?? 1) * 10 + (CN_NUM[ones] ?? 0);
+  if (/^\d+$/.test(s)) return Number(s)
+  if (!s) return null
+  if (s === "十") return 10
+  if (s.length === 1) return CN_NUM[s] ?? null
+  if (s.startsWith("十")) return 10 + (CN_NUM[s[1]] ?? 0)
+  if (s.includes("十")) {
+    const [tens, ones] = s.split("十")
+    return (CN_NUM[tens] ?? 1) * 10 + (CN_NUM[ones] ?? 0)
   }
-  return null;
+  return null
 }
 
 /** 解析节拍表文档：卷级节拍 + 章级节拍 */
 function parseBeatsDoc(beats: string): { vols: Map<number, VolumeBeat>; chs: Map<number, ChapterBeat> } {
-  const vols = new Map<number, VolumeBeat>();
-  const chs = new Map<number, ChapterBeat>();
-  if (!beats) return { vols, chs };
-  const lines = beats.split('\n');
-  let curVol: number | null = null;
-  let curCh: number | null = null;
+  const vols = new Map<number, VolumeBeat>()
+  const chs = new Map<number, ChapterBeat>()
+  if (!beats) return { vols, chs }
+  const lines = beats.split("\n")
+  let curVol: number | null = null
+  let curCh: number | null = null
   for (const raw of lines) {
-    const line = raw.trim();
-    const vm = line.match(/^##\s*第\s*([一二三四五六七八九十\d]+)\s*卷/);
+    const line = raw.trim()
+    const vm = line.match(/^##\s*第\s*([一二三四五六七八九十\d]+)\s*卷/)
     if (vm) {
-      const n = cnToInt(vm[1]);
+      const n = cnToInt(vm[1])
       if (n != null) {
-        curVol = n;
-        curCh = null;
-        if (!vols.has(n)) vols.set(n, { lines: [] });
-        continue;
+        curVol = n
+        curCh = null
+        if (!vols.has(n)) vols.set(n, { lines: [] })
+        continue
       }
     }
-    const cm = line.match(/^##\s*第\s*(\d+)\s*章/);
+    const cm = line.match(/^##\s*第\s*(\d+)\s*章/)
     if (cm) {
-      const n = Number(cm[1]);
-      curCh = n;
-      curVol = null;
-      if (!chs.has(n)) chs.set(n, { lines: [] });
-      continue;
+      const n = Number(cm[1])
+      curCh = n
+      curVol = null
+      if (!chs.has(n)) chs.set(n, { lines: [] })
+      continue
     }
-    if (line.startsWith('## ') || line.startsWith('# ')) {
-      curVol = null;
-      curCh = null;
-      continue;
+    if (line.startsWith("## ") || line.startsWith("# ")) {
+      curVol = null
+      curCh = null
+      continue
     }
-    if (!line || line.startsWith('>') || line.startsWith('|')) continue;
+    if (!line || line.startsWith(">") || line.startsWith("|")) continue
     if (curCh != null && chs.has(curCh)) {
-      if (line.startsWith('- ')) chs.get(curCh)!.lines.push(line.slice(2).trim());
+      if (line.startsWith("- ")) chs.get(curCh)!.lines.push(line.slice(2).trim())
     } else if (curVol != null && vols.has(curVol)) {
-      if (line.startsWith('- ')) vols.get(curVol)!.lines.push(line.slice(2).trim());
+      if (line.startsWith("- ")) vols.get(curVol)!.lines.push(line.slice(2).trim())
     }
   }
-  return { vols, chs };
+  return { vols, chs }
 }
 
-interface GroupedChapter {
-  chapter: Chapter;
-  number: number;
-  cleanName: string;
-  position: string;
-  written: boolean;
-  words: number;
-  beat: ChapterBeat | undefined;
-  foreshadowIn: string[]; // 本章埋设
-  foreshadowOut: string[]; // 本章回收
+function Excerpts({ id, n }: { id: string; n: number }) {
+  const data = useChapterText(id, n)
+  if (!data || data.error) return <p className="empty">{data?.error ? "暂时无法读取原文" : "正在读取正文…"}</p>
+  const lines = data.text.split(/\n+/).filter((s) => s.trim())
+  return (
+    <>
+      {[...new Set([0, Math.floor(lines.length / 2), lines.length - 1])].map(
+        (i) =>
+          lines[i] && (
+            <section key={i}>
+              <h3>{i === 0 ? "开头" : i === lines.length - 1 ? "结尾" : "中段"}</h3>
+              <blockquote className="words">{lines[i]}</blockquote>
+            </section>
+          ),
+      )}
+    </>
+  )
 }
 
-interface VolumeGroup {
-  key: string;
-  title: string;
-  volNumber: number | null;
-  beat: VolumeBeat | undefined;
-  items: GroupedChapter[];
-}
-
-function stripChapterPrefix(raw: string): string {
-  return raw.replace(/^第\s*[一二三四五六七八九十百千0-9０-９]+\s*章\s*/, '').trim() || raw;
-}
-
+const stateNames = { written: "已写", draft: "疑似草稿", empty: "空章", planned: "仅计划" }
 export default function ChapterMapPage() {
-  const { novelId } = useParams<{ novelId: string }>();
-  const storyId = Number(novelId);
+  const { novelId = "" } = useParams()
+  const storyId = Number(novelId)
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const { lastChapter } = useWorldActions()
+  const { book, retry } = useBookIndex(novelId)
+  const { docs } = usePlanningAssets(novelId)
+  const beats = useMemo(() => parseBeatsDoc(docs.beats ?? ""), [docs.beats])
+  const [sceneView, setSceneView] = useState(false)
+  const [reading, setReading] = useState<number>()
+  const [sceneChapter, setSceneChapter] = useState<{ number: number; title: string } | null>(null)
+  const [chapterScenes, setChapterScenes] = useState<Scene[]>([])
+  const [sceneSource, setSceneSource] = useState<"llm" | "rule" | null>(null)
+  const [scenesLoading, setScenesLoading] = useState(false)
+  const [refiningScenes, setRefiningScenes] = useState(false)
 
-  const [nodes, setNodes] = useState<OutlineNode[]>([]);
-  const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [expandedVols, setExpandedVols] = useState<Set<string>>(new Set());
-  const [expandedChs, setExpandedChs] = useState<Set<number>>(new Set());
-  const [sceneChapter, setSceneChapter] = useState<{ number: number; title: string } | null>(null);
-  const [chapterScenes, setChapterScenes] = useState<Scene[]>([]);
-  const [sceneSource, setSceneSource] = useState<'llm' | 'rule' | null>(null);
-  const [scenesLoading, setScenesLoading] = useState(false);
-  const [refiningScenes, setRefiningScenes] = useState(false);
-
+  const generation = useRef(0)
   const openChapterScenes = (num: number, title: string) => {
-    setSceneChapter({ number: num, title });
-    setChapterScenes([]);
-    setSceneSource(null);
-    setScenesLoading(true);
+    const requestId = ++generation.current
+    setSceneChapter({ number: num, title })
+    setChapterScenes([])
+    setSceneSource(null)
+    setScenesLoading(true)
     fetchChapterScenes(novelId ?? String(storyId), num)
       .then((res) => {
-        setChapterScenes(res.scenes ?? []);
-        setSceneSource(res.source ?? 'rule');
+        if (requestId !== generation.current) return
+        setChapterScenes(res.scenes ?? [])
+        setSceneSource(res.source ?? "rule")
       })
       .catch(() => {
-        setChapterScenes([]);
-      })
-      .finally(() => setScenesLoading(false));
-  };
-
-  const refineChapterScenes = async () => {
-    if (!sceneChapter || refiningScenes) return;
-    setRefiningScenes(true);
-    try {
-      const res = await extractChapterScenesLLM(novelId ?? String(storyId), sceneChapter.number);
-      setChapterScenes(res.scenes ?? []);
-      setSceneSource('llm');
-      toast.success(`已精修第 ${sceneChapter.number} 章：${res.scene_count} 个场景`);
-    } catch {
-      toast.error('AI 精修失败，请稍后重试');
-    } finally {
-      setRefiningScenes(false);
-    }
-  };
-
-  const { bible, docs } = usePlanningAssets(novelId);
-
-  useEffect(() => {
-    if (!storyId) return;
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([getOutline(storyId), listChapters(storyId, { withContent: false })])
-      .then(([o, chs]) => {
-        if (cancelled) return;
-        setNodes(o.nodes ?? []);
-        setChapters(chs);
-        setExpandedVols(new Set((o.nodes ?? []).filter((n) => n.parentId == null).map((n) => n.id)));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setNodes([]);
-          setChapters([]);
-        }
+        if (requestId !== generation.current) return
+        setChapterScenes([])
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [storyId]);
+        if (requestId === generation.current) setScenesLoading(false)
+      })
+  }
 
-  const beatData = useMemo(() => parseBeatsDoc(docs.beats ?? ''), [docs.beats]);
-
-  const foreshadowByChapter = useMemo(() => {
-    const into = new Map<number, string[]>();
-    const out = new Map<number, string[]>();
-    for (const f of bible?.foreshadowing_plan ?? []) {
-      const seed = f.seed || '';
-      if (!seed) continue;
-      if (f.setup_chapter) {
-        const arr = into.get(f.setup_chapter) ?? [];
-        arr.push(seed);
-        into.set(f.setup_chapter, arr);
-      }
-      if (f.payoff_chapter) {
-        const arr = out.get(f.payoff_chapter) ?? [];
-        arr.push(`${seed} → ${f.payoff ?? ''}`);
-        out.set(f.payoff_chapter, arr);
-      }
+  const refineChapterScenes = async () => {
+    if (!sceneChapter || refiningScenes) return
+    const requestId = ++generation.current
+    setRefiningScenes(true)
+    try {
+      const res = await extractChapterScenesLLM(novelId ?? String(storyId), sceneChapter.number)
+      if (generation.current !== requestId) return
+      setChapterScenes(res.scenes ?? [])
+      setSceneSource("llm")
+      toast.success(`已精修第 ${sceneChapter.number} 章：${res.scene_count} 个场景`)
+    } catch {
+      toast.error("AI 精修失败，请稍后重试")
+    } finally {
+      setRefiningScenes(false)
     }
-    return { into, out };
-  }, [bible]);
+  }
 
-  const volumes = useMemo<VolumeGroup[]>(() => {
-    const children = new Map<string | null, OutlineNode[]>();
-    for (const n of nodes) {
-      const key = n.parentId;
-      if (!children.has(key)) children.set(key, []);
-      children.get(key)!.push(n);
-    }
-    for (const group of children.values()) {
-      group.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    }
-    const groups: VolumeGroup[] = [];
-    let rootGroup: VolumeGroup | null = null;
-    let idx = 0;
-    let volNum = 0;
-    const walk = (pid: string | null, curGroup: VolumeGroup | null) => {
-      for (const n of children.get(pid) ?? []) {
-        const text = (n.text || '').trim();
-        if (!text) continue;
-        if (children.has(n.id)) {
-          volNum += 1;
-          const g: VolumeGroup = {
-            key: n.id,
-            title: text.slice(0, 60),
-            volNumber: volNum,
-            beat: beatData.vols.get(volNum),
-            items: [],
-          };
-          groups.push(g);
-          walk(n.id, g);
-        } else {
-          idx += 1;
-          const ch = chapters.find((c) => c.chapter_number === idx);
-          const rawName = text.split(/[:：]/)[0] || '';
-          const cleanName = stripChapterPrefix(rawName) || ch?.title || `第${idx}章`;
-          const position = text.split(/[:：]/).slice(1).join('：').trim();
-          const words = ch?.word_count ?? 0;
-          const written = words > 0;
-          let target = curGroup;
-          if (!target) {
-            if (!rootGroup) {
-              rootGroup = { key: '__root__', title: '章节', volNumber: null, beat: undefined, items: [] };
-              groups.push(rootGroup);
-            }
-            target = rootGroup;
-          }
-          target.items.push({
-            chapter: ch ?? ({} as Chapter),
-            number: idx,
-            cleanName,
-            position,
-            written,
-            words,
-            beat: beatData.chs.get(idx),
-            foreshadowIn: foreshadowByChapter.into.get(idx) ?? [],
-            foreshadowOut: foreshadowByChapter.out.get(idx) ?? [],
-          });
-        }
-      }
-    };
-    walk(null, null);
-    if (groups.length === 0 && chapters.length > 0) {
-      const g: VolumeGroup = { key: '__fallback__', title: '章节', volNumber: null, beat: undefined, items: [] };
-      chapters.forEach((c) => {
-        const words = c.word_count ?? 0;
-        const written = words > 0;
-        g.items.push({
-          chapter: c,
-          number: c.chapter_number,
-          cleanName: c.title || `第${c.chapter_number}章`,
-          position: '',
-          written,
-          words,
-          beat: beatData.chs.get(c.chapter_number),
-          foreshadowIn: foreshadowByChapter.into.get(c.chapter_number) ?? [],
-          foreshadowOut: foreshadowByChapter.out.get(c.chapter_number) ?? [],
-        });
-      });
-      groups.push(g);
-    }
-    return groups;
-  }, [nodes, chapters, beatData, foreshadowByChapter]);
-
-  const writtenCount = chapters.filter((c) => (c.word_count ?? 0) > 0).length;
-  const total = chapters.length;
-  const pct = total ? Math.round((writtenCount / total) * 100) : 0;
-  const latestWritten = useMemo(() => {
-    const written = chapters.filter((c) => (c.word_count ?? 0) > 0);
-    return written.length
-      ? written.reduce((a, b) => (a.chapter_number > b.chapter_number ? a : b))
-      : null;
-  }, [chapters]);
-
-  const toggleCh = (n: number) =>
-    setExpandedChs((prev) => {
-      const next = new Set(prev);
-      if (next.has(n)) next.delete(n);
-      else next.add(n);
-      return next;
-    });
-
+  const rows = book?.rows ?? []
+  const active =
+    rows.find((r) => r.number === Number(params.get("chapter") || lastChapter)) ??
+    rows.filter((r) => r.state === "written").at(-1) ??
+    rows[0]
+  const n = active?.number
+  useEffect(() => {
+    document.querySelector(".world-book .dir .pick")?.scrollIntoView?.({ block: "nearest" })
+  }, [n])
+  if (!book) return <p className="book-notice">正在读取章节…</p>
+  const written = rows.filter((r) => r.state === "written")
+  const draftCount = rows.filter((r) => r.state === "draft").length
+  const volumes = new Map<string, BookChapter[]>()
+  for (const row of rows) {
+    const group = volumes.get(row.volume) ?? []
+    group.push(row)
+    volumes.set(row.volume, group)
+  }
+  const select = (chapter: number) => setParams({ chapter: String(chapter) })
+  const related = book.threads.flatMap((t) => t.points.filter((p) => p.chapter === n).map((p) => ({ t, p })))
+  const planned = book.seeds.filter(
+    (s) => s.setup_chapter === n || s.payoff_chapter === n || s.echo_chapters?.includes(n),
+  )
+  const review =
+    book.health?.foreshadowing.filter(
+      (f) => (f.setup === n || f.payoff === n) && ["red", "yellow"].includes(f.level),
+    ) ?? []
+  const near = active ? similarChapter(active, rows) : null
+  const pos = rows.indexOf(active)
+  const beat = beats.chs.get(n)
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-4xl px-6 sm:px-8 py-6">
-        {/* 页头 */}
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--c-brand)]">
-              设定集 · 作品大纲
-            </div>
-            <h1 className="font-display mt-2 text-[28px] font-bold leading-tight text-stone-900">作品大纲</h1>
-            <p className="mt-1.5 max-w-lg text-[13px] leading-relaxed text-stone-500">
-              全书写作地图：卷目标、每章节拍（核心事件/情绪/钩子）与伏笔埋收，对照实际进度。
-            </p>
-          </div>
-          <div className="shrink-0 text-right">
-            <div className="font-display text-3xl font-bold tabular-nums text-stone-900">
-              {writtenCount}
-              <span className="text-lg text-stone-400">/{total}</span>
-            </div>
-            <div className="text-[11px] uppercase tracking-wider text-stone-400">已写章节</div>
-          </div>
+    <div className="world-book">
+      <BookNotice book={book} retry={retry} />
+      <div className="bar">
+        <div>
+          <h1>作品大纲</h1>
+          <small>
+            {book.target > 0 ? "计划 " + book.target + " 章 · " : ""}已写 {written.length} 章 · 草稿 {draftCount}{" "}
+            章
+          </small>
         </div>
-
-        {/* 进度条 */}
-        <div className="mt-4">
-          <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
-            <div
-              className="h-full rounded-full bg-[var(--c-brand)] transition-all duration-500"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          <div className="mt-1.5 text-[11px] text-stone-400">
-            {pct}%
-            {latestWritten && (
-              <span className="ml-3">
-                最近更新：第{latestWritten.chapter_number}章《{latestWritten.title ?? ''}》
-              </span>
-            )}
-          </div>
+        <div className="tabs">
+          <button className={!sceneView ? "active" : ""} onClick={() => setSceneView(false)}>
+            章节对照
+          </button>
+          <button className={sceneView ? "active" : ""} onClick={() => setSceneView(true)}>
+            场景摘录
+          </button>
         </div>
-
-        {/* 卷章树 */}
-        {loading ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-20 text-stone-400">
-            <Loader2 size={20} className="animate-spin" />
-            <span className="text-xs">正在翻开作品大纲…</span>
-          </div>
-        ) : volumes.length === 0 && chapters.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-20 text-stone-400">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100">
-              <BookOpen size={22} strokeWidth={1.5} className="text-stone-300" />
-            </div>
-            <p className="text-xs">还没有作品大纲和章节</p>
-          </div>
-        ) : (
-          <div className="mt-5 space-y-3">
-            {volumes.map((vol) => {
-              const open = expandedVols.has(vol.key);
-              return (
-                <div key={vol.key} className="overflow-hidden rounded-xl border border-stone-200/80 bg-[var(--c-surface)]">
+      </div>
+      {!active ? (
+        <p className="empty">暂无章节或大纲。</p>
+      ) : (
+        <section className="sheet vbook">
+          <aside className="vside dir">
+            {[...volumes.entries()].map(([vol, group], i) => (
+              <div key={vol}>
+                <h3>
+                  {vol} · {group.length} 章
+                </h3>
+                {beats.vols.get(i + 1) && (
+                  <details>
+                    <summary>卷目标与节拍</summary>
+                    {beats.vols.get(i + 1)?.lines.map((v, j) => (
+                      <p key={j} className="note">
+                        {v}
+                      </p>
+                    ))}
+                  </details>
+                )}
+                {group.map((r) => (
                   <button
-                    onClick={() =>
-                      setExpandedVols((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(vol.key)) next.delete(vol.key);
-                        else next.add(vol.key);
-                        return next;
-                      })
-                    }
-                    className="flex w-full items-center gap-2 px-4 py-3 text-left transition hover:bg-stone-50"
+                    key={r.number}
+                    className={active === r ? "pick" : ""}
+                    onClick={() => select(r.number)}
+                    title={r.title}
                   >
-                    {open ? (
-                      <ChevronDown size={14} className="text-stone-400" />
+                    <span className="volno">{String(r.number).padStart(2, "0")}</span>
+                    <b>{r.title || "第 " + r.number + " 章"}</b>
+                    {r.state === "written" ? (
+                      <small>{r.words.toLocaleString()} 字</small>
                     ) : (
-                      <ChevronRight size={14} className="text-stone-400" />
+                      <span className="tag">{stateNames[r.state]}</span>
                     )}
-                    <span className="font-display text-[14px] font-bold text-stone-900">{vol.title}</span>
-                    <span className="ml-auto text-[11px] text-stone-400">
-                      {vol.items.filter((i) => i.written).length}/{vol.items.length} 章
-                    </span>
                   </button>
-                  {/* 卷级节拍（卷目标/对手/高潮） */}
-                  {open && vol.beat && vol.beat.lines.length > 0 && (
-                    <div className="border-b border-stone-100 bg-amber-50/40 px-4 py-2.5">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-700">卷级节拍</div>
-                      <ul className="mt-1 space-y-0.5">
-                        {vol.beat.lines.slice(0, 4).map((l, i) => (
-                          <li key={i} className="text-[11.5px] leading-relaxed text-stone-600">
-                            {l}
-                          </li>
-                        ))}
-                      </ul>
+                ))}
+              </div>
+            ))}
+          </aside>
+          <div className="vmain">
+            <div className="ohero">
+              <div className="flex">
+                <h2>
+                  第 {n} 章 {active.title || "未命名"}
+                </h2>
+                <span className={active.state === "written" ? "tag ok" : "tag"}>{stateNames[active.state]}</span>
+              </div>
+              <div className="flex">
+                {!!active.words && (
+                  <>
+                    <small>{active.words.toLocaleString()} 字</small>
+                    <ReadButton id={novelId} n={n} />
+                  </>
+                )}
+                {active.state !== "planned" && (
+                  <button className="btn brown" onClick={() => goWriteChapter(storyId, n)}>
+                    <PenLine />
+                    去稿纸
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="vpad">
+              {sceneView ? (
+                active.state !== "written" ? (
+                  <p className="empty">本章暂无正文可供摘录。</p>
+                ) : (
+                  <>
+                    <div className="modtitle">
+                      <h3>正文摘录</h3>
+                      <button className="btn" onClick={() => openChapterScenes(n, active.title)}>
+                        <Clapperboard />
+                        场景拆解与精修
+                      </button>
+                    </div>
+                    <Excerpts id={novelId} n={n} />
+                  </>
+                )
+              ) : (
+                <>
+                  <div className="duo">
+                    <section>
+                      <h3>
+                        <NotebookText />
+                        {active.plan ? "原计划" : "章节规划"}
+                      </h3>
+                      <p>{active.plan || active.outline || "暂无对应的章节规划。"}</p>
+                    </section>
+                    <section>
+                      <h3>
+                        <Feather />
+                        现稿进展
+                      </h3>
+                      <p>
+                        {active.state === "written"
+                          ? active.actual || "尚未提取本章事件，可查看正文。"
+                          : active.state === "draft"
+                            ? "疑似数字占位，暂未计入正文。"
+                            : "尚未写入正文。"}
+                      </p>
+                    </section>
+                  </div>
+                  {near && (
+                    <div className="move">
+                      <div className="flex">
+                        <GitBranch />
+                        相似情节 · 请核对
+                      </div>
+                      <button onClick={() => select(near.number)}>
+                        查看第 {near.number} 章<ChevronRight />
+                      </button>
+                      <small>{near.reason}</small>
                     </div>
                   )}
-                  {open && (
-                    <ol className={cn(vol.beat && vol.beat.lines.length > 0 ? '' : 'border-t border-stone-100')}>
-                      {vol.items.map((it) => {
-                        const chOpen = expandedChs.has(it.number);
-                        return (
-                          <li key={it.number} className={cn('border-b border-stone-50 last:border-b-0', it.written && 'bg-emerald-50/20')}>
-                            <div
-                              className="flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-stone-50"
-                              onClick={() => toggleCh(it.number)}
-                            >
-                              {chOpen ? (
-                                <ChevronDown size={12} className="shrink-0 text-stone-400" />
-                              ) : (
-                                <ChevronRight size={12} className="shrink-0 text-stone-400" />
-                              )}
-                              <span
-                                className={cn(
-                                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-bold tabular-nums',
-                                  it.written ? 'bg-emerald-500 text-white' : 'bg-stone-100 text-stone-400',
-                                )}
-                              >
-                                {it.number}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[13px] font-medium text-stone-800">
-                                  《{it.cleanName}》
-                                </span>
-                                {it.position && (
-                                  <span className="block truncate text-[11px] text-stone-400">{it.position}</span>
-                                )}
-                              </span>
-                              <span className="shrink-0 text-[11px]">
-                                {it.written ? (
-                                  <span className="inline-flex items-center gap-1 text-[var(--c-brand)]">
-                                    <Check size={12} /> {it.words} 字
-                                  </span>
-                                ) : (
-                                  <span className="text-stone-400">未写</span>
-                                )}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openChapterScenes(it.number, it.cleanName);
-                                }}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
-                              >
-                                <Clapperboard size={11} /> 场景 / AI精修
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  goWriteChapter(storyId, it.number);
-                                }}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1 text-[11px] text-[var(--c-text-soft)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
-                              >
-                                <PenLine size={11} /> {it.written ? '去修改' : '去写'}
-                              </button>
-                            </div>
-                            {/* 章节节拍 + 伏笔（点开可见） */}
-                            {chOpen && (
-                              <div className="space-y-2.5 border-t border-stone-100 px-4 py-3 pl-12">
-                                {it.beat && it.beat.lines.length > 0 ? (
-                                  <div>
-                                    <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">本章节拍</div>
-                                    <ul className="mt-1 space-y-1">
-                                      {it.beat.lines.slice(0, 6).map((l, i) => (
-                                        <li key={i} className="text-[12px] leading-relaxed text-stone-600">
-                                          {l}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                ) : (
-                                  <div className="text-[11px] text-stone-400">
-                                    本章节拍尚未规划（写前会由 AI 现场规划）
-                                  </div>
-                                )}
-                                {it.foreshadowIn.length > 0 && (
-                                  <div>
-                                    <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-amber-700">
-                                      <Flag size={10} /> 本章埋设
-                                    </div>
-                                    <ul className="mt-1 space-y-0.5">
-                                      {it.foreshadowIn.map((f, i) => (
-                                        <li key={i} className="text-[11.5px] text-stone-600">
-                                          「{f}」
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-                                {it.foreshadowOut.length > 0 && (
-                                  <div>
-                                    <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-                                      <Flag size={10} /> 本章回收
-                                    </div>
-                                    <ul className="mt-1 space-y-0.5">
-                                      {it.foreshadowOut.map((f, i) => (
-                                        <li key={i} className="text-[11.5px] text-stone-600">
-                                          {f}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ol>
+                  {active.outline && active.plan && active.outline !== active.plan && (
+                    <details>
+                      <summary>当前章纲</summary>
+                      <p>{active.outline}</p>
+                    </details>
                   )}
-                </div>
-              );
-            })}
+                  {beat && (
+                    <details>
+                      <summary>本章节拍</summary>
+                      {beat.lines.map((s, i) => (
+                        <p key={i}>{s}</p>
+                      ))}
+                    </details>
+                  )}
+                  {review.map((f, i) => (
+                    <div className="proof" key={i}>
+                      <div>
+                        <span className="tag">待核对</span>
+                        <b>{f.seed}</b>
+                      </div>
+                      <small>{f.label}</small>
+                      {f.evidence?.map((e) => (
+                        <ReadButton key={e.number} id={novelId} n={e.number} phrase={e.key} />
+                      ))}
+                    </div>
+                  ))}
+                  <div className="modtitle spaced">
+                    <h3>
+                      <Flag />
+                      本章线索 <small>{related.length} 条</small>
+                    </h3>
+                    <button onClick={() => navigate("/foreshadowing/" + novelId)}>
+                      全部伏笔
+                      <ChevronRight />
+                    </button>
+                  </div>
+                  <div className="rel">
+                    {related.map(({ t, p }, i) => (
+                      <button key={i} onClick={() => navigate(threadPath(novelId, t, n))}>
+                        <span className="tag">{pointLabel[p.kind]}</span>
+                        <span>{t.name}</span>
+                        <small>{p.summary.slice(0, 42)}</small>
+                        <ChevronRight />
+                      </button>
+                    ))}
+                  </div>
+                  {planned.length > 0 && (
+                    <details className="planlist">
+                      <summary>原计划在本章埋设或回收的伏笔</summary>
+                      {planned.map((s, i) => (
+                        <p key={i}>
+                          {s.setup_chapter === n ? "计划埋设" : s.payoff_chapter === n ? "计划回收" : "计划呼应"}{" "}
+                          {s.seed} {s.payoff_chapter === n && s.payoff}
+                        </p>
+                      ))}
+                    </details>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="vstep">
+              <button disabled={!pos} onClick={() => select(rows[pos - 1].number)}>
+                <ChevronLeft />
+                上一章
+              </button>
+              <button disabled={!rows[pos + 1]} onClick={() => select(rows[pos + 1].number)}>
+                下一章 {rows[pos + 1]?.title}
+                <ChevronRight />
+              </button>
+            </div>
           </div>
-        )}
-      </div>
-
+        </section>
+      )}
+      {reading && <BookReader id={novelId} n={reading} onClose={() => setReading(undefined)} />}
       {sceneChapter && (
         <AppModal
           variant="drawer"
           size="xl"
           title={`第 ${sceneChapter.number} 章 · 《${sceneChapter.title}》场景拆解`}
           description={
-            sceneSource === 'llm'
+            sceneSource === "llm"
               ? `共 ${chapterScenes.length} 个场景 · AI 精修版`
               : `共 ${chapterScenes.length} 个场景 · 规则版分段（按需可精修）`
           }
-          onClose={() => setSceneChapter(null)}
+          onClose={() => {
+            generation.current++
+            setSceneChapter(null)
+          }}
           actions={
             <button
               type="button"
@@ -541,7 +434,7 @@ export default function ChapterMapPage() {
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--c-brand)] bg-[var(--c-brand-faint)] px-3 text-xs font-medium text-[var(--c-brand-hover)] transition disabled:opacity-50"
             >
               {refiningScenes && <Loader2 size={12} className="animate-spin" />}
-              {refiningScenes ? '精修中…' : 'AI 精修'}
+              {refiningScenes ? "精修中…" : "AI 精修"}
             </button>
           }
         >
@@ -562,7 +455,7 @@ export default function ChapterMapPage() {
                   scene={scene}
                   active={false}
                   borderColor={SCENE_BORDER_COLORS[scene.index % SCENE_BORDER_COLORS.length]}
-                  onClick={() => {}}
+                  onClick={() => setReading(sceneChapter.number)}
                 />
               ))
             )}
@@ -570,5 +463,5 @@ export default function ChapterMapPage() {
         </AppModal>
       )}
     </div>
-  );
+  )
 }

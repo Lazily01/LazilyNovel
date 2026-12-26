@@ -255,15 +255,17 @@ describe("Worldview Consensus Studio Redesign", () => {
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByText("全书百科")).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole("heading", { name: "世界百科" })).toBeInTheDocument())
     expect(screen.getByText("核心恐惧")).toBeInTheDocument()
     expect(screen.getByText("停职断薪")).toBeInTheDocument()
 
     await user.click(screen.getByText("四号位空座规则"))
+    expect(await screen.findByRole("heading", { name: "四号位空座规则" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "查看完整档案" }))
 
     await waitFor(() => expect(mockFetchConceptDetail).toHaveBeenCalledWith("191", "四号位空座规则"))
     await waitFor(() => expect(screen.getByRole("dialog", { name: /概念与规则 · 四号位空座规则/ })).toBeInTheDocument())
-    expect(screen.getByText("挡板玻璃上倒映着空座，唯有四号位始终空着。")).toBeInTheDocument()
+    expect(screen.getByRole("dialog")).toHaveTextContent("挡板玻璃上倒映着空座，唯有四号位始终空着。")
   })
 
   it("hides duplicate skin/model header buttons when embedded inside main Sidebar shell", async () => {
@@ -380,4 +382,24 @@ describe("Worldview Consensus Studio Redesign", () => {
     await user.click(derivedToggle)
     expect(screen.getByText("周野 获得 备份卡")).toBeInTheDocument()
   })
+})
+
+it('keeps the selected source and paid-off filters consistent between the two plot views', async () => {
+  const user = userEvent.setup()
+  mockFetchForeshadowing.mockResolvedValue({foreshadowing:[
+    {name:'落款',content:'谁写的信',first_chapter:1,last_chapter:1,status:'pending',related:[],chapter_count:1},
+    {name:'去向',content:'丢失的信',first_chapter:1,last_chapter:3,status:'paid_off',related:[],chapter_count:2,
+     trail:[{kind:'planted',chapter:1,quote:'信封空了',summary:''},{kind:'paid_off',chapter:3,quote:'原件在保管箱里',summary:'找回原件'}]},
+  ]})
+  mockFetchLocationConflicts.mockResolvedValue({})
+  mockFetchTimelineData.mockResolvedValue({events:[]})
+  render(<MemoryRouter initialEntries={['/foreshadowing/191']}><Routes><Route path="/foreshadowing/:novelId" element={<PlotHubPage/>}/></Routes></MemoryRouter>)
+  await user.click(await screen.findByRole('button',{name:'已回收 1'}))
+  expect(screen.queryByRole('heading',{name:'落款'})).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button',{name:'去向 · 第 3 章 · 回收'}))
+  expect(screen.getByText(/原件在保管箱里/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button',{name:'查看整条线索'}))
+  expect(screen.getByRole('button',{name:'查看第 3 章大纲'})).toBeInTheDocument()
+  expect(screen.queryByText('泳道时间线')).not.toBeInTheDocument()
+  expect(screen.queryByText('伏笔山脉')).not.toBeInTheDocument()
 })

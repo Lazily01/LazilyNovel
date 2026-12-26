@@ -9,13 +9,14 @@
  * RightAssistant 组件只剩 collapsed / mobile / onToggle 三个布局壳 props。
  */
 import { create } from 'zustand';
+import { clearPlans } from './chapterPlanStore';
 
 import type { AiWriteInfo, ChatQuote } from './AssistantChatPanel';
 import type { RecallResult } from './useWritingRecall';
 
 export type AssistantTab = 'analysis' | 'chat';
-export type ChatSubTab = 'chat' | 'outline' | 'review';
-export type DraftMode = 'confirm' | 'direct';
+export type ChatSubTab = 'chat' | 'review';
+export type PlanRequest = {storyId:number; chapterNumber:number; action:'view'|'generate'|'branches'};
 
 export interface PostWriteNudge {
   writtenCount: number;
@@ -35,7 +36,8 @@ export interface AssistantActions {
   onWriteStart?: (chapterNumber: number | null) => void;
   onWriteDelta?: (text: string) => void;
   onWriteEnd?: (reload?: boolean) => void;
-  onV2DraftCommit?: (chapterNumber: number, plainText: string) => void;
+  onPreviewDraft?: (storyId: number, chapterNumber: number) => boolean;
+  onViewMemoryChapter?: (chapterNumber: number) => void;
   onLocateQuote?: (quote: string) => void;
   onApplyParagraphDiff?: (before: string, after: string) => boolean;
   onOpenCharacters?: () => void;
@@ -54,6 +56,8 @@ export interface AssistantSession {
    * 0 会被下游当成合法 id，导致 `/api/stories/0/...` 一连串 404（2026-09-12 修）。
    */
   storyId: number | null;
+  isScript?: boolean;
+  hasText?: boolean;
   getChapterContent: () => string;
   currentChapterId: number | null;
   currentChapterNumber: number | null;
@@ -61,6 +65,8 @@ export interface AssistantSession {
   recallLoading: boolean;
   /** 写完章后递增：记忆 Tab 收到后轮询图谱状态并自动刷新 */
   graphRefreshKey: number;
+  /** 建书时的文风名，未叠加模板时显示。 */
+  bookStyleName?: string;
   /** 当前作品已应用的风格模板 id（null=默认规则） */
   currentStyleTemplateId: number | null;
   /** 写满 3~5 章后的「基于前文访谈定大纲」提示状态 */
@@ -83,15 +89,12 @@ interface AssistantStore {
   /** 面板 UI ── */
   activeTab: AssistantTab;
   setActiveTab: (tab: AssistantTab) => void;
-  /** 对话面板内子视图：对话 / 写前短细纲 / 举证审稿 */
+  /** 对话面板内子视图：对话 / 审稿 */
   chatSubTab: ChatSubTab;
   setChatSubTab: (tab: ChatSubTab) => void;
-  /** 写章流程模式：先确认细纲 / 一键直出 */
-  draftMode: DraftMode;
-  setDraftMode: (mode: DraftMode) => void;
-  /** 从蓝图弹窗跳转过来时指定要生成短细纲的章节号 */
-  outlineTriggerNonce: number;
-  requestShortOutline: (chapterNumber?: number) => void;
+  planRequest: PlanRequest | null;
+  requestShortOutline: (storyId:number, chapterNumber:number, action?:PlanRequest['action'])=>void;
+  clearPlanRequest: ()=>void;
   /** 读后访谈/蓝图提交后递增：通知 v2 面板刷新状态与角色列表 */
   blueprintRevision: number;
   bumpBlueprintRevision: () => void;
@@ -118,24 +121,9 @@ export const useAssistantStore = create<AssistantStore>((set) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
   chatSubTab: 'chat',
   setChatSubTab: (chatSubTab) => set({ chatSubTab }),
-  draftMode: (() => {
-    try {
-      return localStorage.getItem('lazily.v2.draft-mode') === 'direct' ? 'direct' : 'confirm';
-    } catch {
-      return 'confirm';
-    }
-  })(),
-  setDraftMode: (draftMode) => {
-    try { localStorage.setItem('lazily.v2.draft-mode', draftMode); } catch { /* ignore */ }
-    set({ draftMode });
-  },
-  outlineTriggerNonce: 0,
-  requestShortOutline: () => set((s) => ({
-    activeTab: 'chat',
-    activePanel: null,
-    chatSubTab: 'outline',
-    outlineTriggerNonce: s.outlineTriggerNonce + 1,
-  })),
+  planRequest:null,
+  requestShortOutline:(storyId,chapterNumber,action='view')=>set({planRequest:{storyId,chapterNumber,action}}),
+  clearPlanRequest:()=>set({planRequest:null}),
   blueprintRevision: 0,
   bumpBlueprintRevision: () => set((s) => ({ blueprintRevision: s.blueprintRevision + 1 })),
   activePanel: null,
@@ -153,11 +141,12 @@ export const useAssistantStore = create<AssistantStore>((set) => ({
 
 /** 测试 / 卸载时重置：清空会话数据与事件绑定，避免跨用例串状态。 */
 export function resetAssistantStore(): void {
+  clearPlans();
   useAssistantStore.setState({
     activeTab: 'chat',
     chatSubTab: 'chat',
     activePanel: null,
-    outlineTriggerNonce: 0,
+    planRequest: null,
     blueprintRevision: 0,
     session: EMPTY_SESSION,
     actions: {},

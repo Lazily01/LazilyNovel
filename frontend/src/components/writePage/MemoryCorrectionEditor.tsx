@@ -100,6 +100,7 @@ export default function MemoryCorrectionEditor({ storyId, name, nameOptions, kin
         onChange={(event) => setNote(event.target.value)} className="mt-1 block w-full rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-2" /></label>
       <p className="text-[12px] leading-5 text-[var(--c-text-mute)]">{scope === 'chapter'
         ? '只纠正这一章；正文改变后需重新确认。后续章节允许状态和态度自然变化。'
+        : kind === 'foreshadowing' ? '这条纠正对全书生效，可在记忆勘误中撤销。'
         : '作为作者固定规则使用，不将每章的临时情绪固定成全书人设。'}</p>
       {initialCorrection?.scope === 'legacy' && <p className="text-[12px] text-[var(--c-text-mute)]">原记录是旧版全书勘误。此次调整范围会保留原记录，撤销后可恢复。</p>}
       {error && <p role="alert" className="text-[var(--c-danger,#a03c32)]">{error}</p>}

@@ -102,8 +102,8 @@ describe('章节目录：交付清单未达标标记', () => {
     renderTree();
 
     const badge = await screen.findByText('未达标', {}, { timeout: 4000 });
-    expect(badge.getAttribute('title')).toContain('字数 1200 未达 2000');
-    expect(badge.getAttribute('title')).toContain('章末没有钩子');
+    expect(badge.closest('[title]')?.getAttribute('title')).toContain('字数 1200 未达 2000');
+    expect(badge.closest('[title]')?.getAttribute('title')).toContain('章末没有钩子');
     expect(screen.getAllByText('未达标')).toHaveLength(1);
   });
 

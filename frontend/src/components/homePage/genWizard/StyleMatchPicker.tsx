@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, FileText, Loader2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { WritingPack } from '../../../lib/api/writingPacks';
 import { extractStyle } from '../../../lib/api/writingContext';
 
 interface StyleMatchPickerProps {
+  showExcerpt?: boolean;
+  onExtractingChange?: (busy: boolean) => void;
   style: string;
   stylePackId: string;
   stylePacks: WritingPack[];
@@ -17,6 +19,8 @@ interface StyleMatchPickerProps {
 
 export default function StyleMatchPicker({
   style,
+  showExcerpt = true,
+  onExtractingChange,
   stylePackId,
   stylePacks,
   activeStylePack,
@@ -33,6 +37,14 @@ export default function StyleMatchPicker({
   const extractSeq = useRef(0);
   const sampleTextRef = useRef('');
   sampleTextRef.current = sampleText;
+
+  useEffect(() => {
+    onExtractingChange?.(extracting);
+  }, [extracting, onExtractingChange]);
+  useEffect(() => () => {
+    extractSeq.current += 1;
+    onExtractingChange?.(false);
+  }, [onExtractingChange]);
 
   const featuredPacks = stylePacks.filter((p) => p.featured);
   const primaryPacks = featuredPacks.length > 0
@@ -181,18 +193,8 @@ export default function StyleMatchPicker({
             </div>
           )}
 
-          {activeStylePack?.sample_excerpt && !customStyleConstraint && (
-            <div className="hwz-style-preview-card">
-              <div className="hwz-style-preview-title">
-                <span>同题试读 · 雨夜敲门</span>
-                {activeStylePack.voice_family_name && (
-                  <span className="hwz-style-family-pill">声线：{activeStylePack.voice_family_name}</span>
-                )}
-              </div>
-              <p className="hwz-style-preview-text whitespace-pre-line">
-                {activeStylePack.sample_excerpt}
-              </p>
-            </div>
+          {showExcerpt && activeStylePack?.sample_excerpt && !customStyleConstraint && (
+            <StyleExcerpt pack={activeStylePack} />
           )}
         </div>
       ) : (
@@ -282,6 +284,22 @@ export default function StyleMatchPicker({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+export function StyleExcerpt({ pack }: { pack: WritingPack }) {
+  return (
+    <div className="hwz-style-preview-card">
+      <div className="hwz-style-preview-title">
+        <span>同题试读 · 雨夜敲门</span>
+        {pack.voice_family_name && (
+          <span className="hwz-style-family-pill">声线：{pack.voice_family_name}</span>
+        )}
+      </div>
+      <p className="hwz-style-preview-text whitespace-pre-line">
+        {pack.sample_excerpt}
+      </p>
     </div>
   );
 }

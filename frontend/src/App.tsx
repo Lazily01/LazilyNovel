@@ -416,7 +416,6 @@ function App() {
       viewpoint: PERSPECTIVE_LABEL[brief.perspective],
       wordCount: profile.defaultWords,
       totalChapters: profile.defaultChapters,
-      platform: '番茄',
       resumeDraft: false,
       autoStart: brief.autoStart ?? true,
     });
@@ -435,7 +434,7 @@ function App() {
           // 只有真带预填值（扫榜候选入口）时才传对象：弹窗用它判断「本次以预填为准、
           // 不恢复旧草稿」，而对象字面量恒为真值——之前无条件传，
           // 等于把草稿恢复整条路径永久跳过，未确认的规划再也找不回来。
-          genWizard.bookTitle || genWizard.protagonist || genWizard.goldenFinger || genWizard.interview
+          genWizard.bookTitle || genWizard.protagonist || genWizard.goldenFinger || genWizard.interview || genWizard.platform
             ? {
                 bookTitle: genWizard.bookTitle,
                 protagonist: genWizard.protagonist,
@@ -636,7 +635,18 @@ function App() {
           onOpenWorld={() => nav.story && nav.enterAnalysisDetail(nav.story.id)}
           onGoChapter={(num) => {
             const ch = nav.chapters.find((c) => c.chapter_number === num);
-            if (ch) nav.selectChapterById(ch.id);
+            if (ch) {
+              nav.selectChapterById(ch.id);
+            } else if (nav.story && num === Math.max(0, ...nav.chapters.map(c => c.chapter_number)) + 1) {
+              const storyId = nav.story.id;
+              void createNextChapter(storyId, nav.volumes.at(-1)?.id).then(created => {
+                if (window.location.pathname !== '/story/' + storyId) return;
+                nav.selectChapterById(created.id);
+                nav.setChapters(prev => prev.some(c => c.id === created.id) ? prev : [...prev, created]);
+              }).catch(err => toast.error('新建章节失败', { description: errorMessage(err) }));
+            } else {
+              toast.info('请先按顺序创建前面的章节');
+            }
           }}
           skin={skin}
           onSkinChange={setSkin}

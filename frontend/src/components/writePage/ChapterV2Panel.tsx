@@ -1,8 +1,5 @@
-/**
- * v2 写章流程面板：写前短细纲（DB 持久化 + ≤6 条可编辑 + 多分支推演 + 技能弹窗）
- * 与举证审稿（版本化豁免 + 正文过期提示 + 原文定位 + 邻段/字数 Diff）。
- */
-import { useCallback, useEffect, useRef, useState } from 'react';
+/** 举证审稿、连读体检与单段修改。 */
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -12,17 +9,11 @@ import {
   Crosshair,
   Database,
   FileSearch,
-  GitBranch,
-  ListOrdered,
   Loader2,
-  MessageSquareQuote,
-  Plus,
   RefreshCw,
   ShieldOff,
   SlidersHorizontal,
   Sparkles,
-  Square,
-  Trash2,
   Undo2,
   Wand2,
 } from 'lucide-react';
@@ -30,18 +21,12 @@ import { toast } from 'sonner';
 import {
   addChapterExemption,
   adjustChapterLength,
-  generateShortOutline,
-  generateStoryBranches,
   getV2ChapterState,
   lintProseHygiene,
   polishParagraphForSlop,
   refineParagraphForFinding,
   removeChapterExemption,
   reviewChapterEvidence,
-  saveShortOutline,
-  SHORT_OUTLINE_TAGS,
-  streamV2Draft,
-  type BranchCard,
   type ReadingReport,
   type EvidenceFinding,
   type EvidenceRefineResponse,
@@ -51,8 +36,6 @@ import {
   type ProseLintFinding,
   type ProseLintResponse,
   type ProsePolishDiffResponse,
-  type ShortOutlineItem,
-  type ShortOutlineTag,
 } from '../../lib/api/chapterV2';
 import { listLLMEndpoints, type LLMEndpoint } from '../../lib/api/llmEndpoints';
 import { errorMessage } from '../../lib/errors';
@@ -77,29 +60,6 @@ const SEV_LABEL: Record<string, string> = {
   pass: '通过',
 };
 
-function outlineStorageKey(storyId: number, chapterNumber: number): string {
-  return `lazily.v2.outline.${storyId}.${chapterNumber}`;
-}
-
-function loadSavedOutline(storyId: number, chapterNumber: number): ShortOutlineItem[] {
-  try {
-    const raw = localStorage.getItem(outlineStorageKey(storyId, chapterNumber));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, 6) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveOutlineLocal(storyId: number, chapterNumber: number, items: ShortOutlineItem[]): void {
-  try {
-    localStorage.setItem(outlineStorageKey(storyId, chapterNumber), JSON.stringify(items.slice(0, 6)));
-  } catch {
-    /* ignore storage quota */
-  }
-}
-
 async function computeShortSha256(raw: string): Promise<string> {
   const normalized = (raw || '').trim().replace(/\r\n/g, '\n');
   if (!normalized || typeof crypto === 'undefined' || !crypto.subtle) return '';
@@ -115,14 +75,10 @@ async function computeShortSha256(raw: string): Promise<string> {
 }
 
 interface Props {
-  mode: 'outline' | 'review';
+  mode: 'review';
   storyId: number;
   chapterNumber: number | null;
   getChapterContent?: () => string;
-  onWriteStart?: (chapterNumber: number | null) => void;
-  onWriteDelta?: (text: string) => void;
-  onWriteEnd?: (reload?: boolean) => void;
-  onCommitDraft?: (chapterNumber: number, plainText: string) => void;
   onLocateQuote?: (quote: string) => void;
   onApplyParagraphDiff?: (before: string, after: string) => boolean;
 }
@@ -138,29 +94,16 @@ export default function ChapterV2Panel({
   storyId,
   chapterNumber,
   getChapterContent,
-  onWriteStart,
-  onWriteDelta,
-  onWriteEnd,
-  onCommitDraft,
   onLocateQuote,
   onApplyParagraphDiff,
 }: Props) {
-  const draftMode = useAssistantStore((s) => s.draftMode);
-  const setDraftMode = useAssistantStore((s) => s.setDraftMode);
-  const outlineTriggerNonce = useAssistantStore((s) => s.outlineTriggerNonce);
   const blueprintRevision = useAssistantStore((s) => s.blueprintRevision);
   const sessionChapterId = useAssistantStore((s) => s.session.currentChapterId);
-  const onOpenCharacters = useAssistantStore((s) => s.actions.onOpenCharacters);
   const onMemoryCorrected = useAssistantStore((s) => s.actions.onMemoryCorrected);
 
-  const [report, setReport] = useState<ReadingReport | null>(null);
-  const [items, setItems] = useState<ShortOutlineItem[]>([]);
-  const [upcomingPreview, setUpcomingPreview] = useState('');
-  const [guidance, setGuidance] = useState('');
-  const [planning, setPlanning] = useState(false);
-  const [drafting, setDrafting] = useState(false);
-  const [hygiene, setHygiene] = useState<HygieneWarning[]>([]);
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [report, setReport] = useState<ReadingReport | null>(null);
+  const [hygiene, setHygiene] = useState<HygieneWarning[]>([]);
   const [stateChapterId, setStateChapterId] = useState<number | null>(null);
   const [stateSourceDigest, setStateSourceDigest] = useState('');
   const [canonNames, setCanonNames] = useState<string[]>([]);
@@ -169,20 +112,14 @@ export default function ChapterV2Panel({
     initialText: string;
     nameOptions?: string[];
   } | null>(null);
-  const [branches, setBranches] = useState<BranchCard[]>([]);
-  const [branching, setBranching] = useState(false);
   const [lengthDiff, setLengthDiff] = useState<{ data?: LengthAdjustResponse; loading?: boolean; adopted?: boolean }>({});
   const [linting, setLinting] = useState(false);
   const [proseLint, setProseLint] = useState<ProseLintResponse | null>(null);
   const [ignoredLintIds, setIgnoredLintIds] = useState<Record<string, boolean>>({});
   const [polishMap, setPolishMap] = useState<Record<string, { candidate?: ProsePolishDiffResponse; loading?: boolean; adopted?: boolean }>>({});
-  const abortRef = useRef<AbortController | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
-  const lastTriggerRef = useRef(0);
   const chapterEpoch = useRef(0);
   useEffect(() => () => {
     chapterEpoch.current++;
-    abortRef.current?.abort();
   }, [storyId, chapterNumber]);
 
   // 举证审稿状态
@@ -208,21 +145,13 @@ export default function ChapterV2Panel({
     };
   }, []);
 
-  // 切书或切章时优先读取 DB 持久化状态（离线或接口未返回时回退 localStorage）
+  // 切书或切章时读取已保存的审稿快照
   useEffect(() => {
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
     setReport(null);
-    setGuidance('');
     if (chapterNumber == null) {
-      setItems([]);
       setReview(null);
       setReviewStale(false);
       setHygiene([]);
-      setUpcomingPreview('');
-      setBranches([]);
       setLengthDiff({});
       setProseLint(null);
       setIgnoredLintIds({});
@@ -230,14 +159,11 @@ export default function ChapterV2Panel({
       return;
     }
     let cancelled = false;
-    setItems(loadSavedOutline(storyId, chapterNumber));
-    setUpcomingPreview('');
     setHygiene([]);
     setReview(null);
     setReviewStale(false);
     setShowExempted(false);
     setDiffMap({});
-    setBranches([]);
     setLengthDiff({});
     setProseLint(null);
     setIgnoredLintIds({});
@@ -254,19 +180,13 @@ export default function ChapterV2Panel({
         if (typeof state.chapter_id === 'number') setStateChapterId(state.chapter_id);
         if (typeof state.source_digest === 'string') setStateSourceDigest(state.source_digest);
         if (Array.isArray(state.canon_names)) setCanonNames(state.canon_names);
-        if (Array.isArray(state.short_outline) && state.short_outline.length > 0) {
-          setItems(state.short_outline.slice(0, 6));
-          saveOutlineLocal(storyId, chapterNumber, state.short_outline.slice(0, 6));
-        }
-        if (state.guidance) setGuidance(state.guidance);
-        if (state.upcoming_preview) setUpcomingPreview(state.upcoming_preview);
         if (state.review) {
           setReview(state.review);
           if (Array.isArray(state.review.hygiene)) setHygiene(state.review.hygiene);
         }
       })
       .catch(() => {
-        /* 接口离线时保留本地细纲 */
+        /* 接口离线时可手动重新审稿 */
       });
 
     return () => {
@@ -289,147 +209,6 @@ export default function ChapterV2Panel({
       cancelled = true;
     };
   }, [review, getChapterContent, mode]);
-
-  const scheduleSaveOutline = useCallback((nextItems: ShortOutlineItem[], nextGuidance?: string, nextPreview?: string) => {
-    if (chapterNumber == null) return;
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void saveShortOutline(storyId, chapterNumber, {
-        items: nextItems,
-        guidance: nextGuidance,
-        upcoming_preview: nextPreview,
-      }).catch(() => {
-        /* localStorage 已兜底，静默降级不打断编辑 */
-      });
-    }, 450);
-  }, [storyId, chapterNumber]);
-
-  useEffect(() => () => {
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-  }, []);
-
-  const persistItems = useCallback((next: ShortOutlineItem[]) => {
-    setItems(next);
-    if (chapterNumber != null) {
-      saveOutlineLocal(storyId, chapterNumber, next);
-      scheduleSaveOutline(next, guidance, upcomingPreview || undefined);
-    }
-  }, [storyId, chapterNumber, guidance, upcomingPreview, scheduleSaveOutline]);
-
-  const handleGenerateOutline = useCallback(async () => {
-    if (chapterNumber == null || planning) return;
-    const epoch = chapterEpoch.current;
-    setPlanning(true);
-    try {
-      const res = await generateShortOutline(storyId, chapterNumber, guidance.trim());
-      if (epoch !== chapterEpoch.current) return;
-      const next = res.items.slice(0, 6);
-      setItems(next);
-      saveOutlineLocal(storyId, chapterNumber, next);
-      setUpcomingPreview(res.upcoming_preview || '');
-      toast.success(`已生成第 ${chapterNumber} 章短细纲（${res.items.length} 条）`);
-    } catch (err) {
-      toast.error(errorMessage(err, '生成短细纲失败'));
-    } finally {
-      setPlanning(false);
-    }
-  }, [chapterNumber, guidance, planning, storyId]);
-
-  const handleGenerateBranches = useCallback(async () => {
-    if (chapterNumber == null || branching) return;
-    const epoch = chapterEpoch.current;
-    setBranching(true);
-    try {
-      const avoid = branches.map((b) => b.label).filter(Boolean);
-      const res = await generateStoryBranches(storyId, chapterNumber, {
-        guidance: guidance.trim(),
-        avoid_labels: avoid,
-      });
-      if (epoch !== chapterEpoch.current) return;
-      setBranches(res.branches || []);
-      toast.success(`已推演 ${res.branches?.length ?? 0} 条本章走向`);
-    } catch (err) {
-      toast.error(errorMessage(err, '推演走向失败'));
-    } finally {
-      setBranching(false);
-    }
-  }, [branches, branching, chapterNumber, guidance, storyId]);
-
-  const handleAdoptBranch = (branch: BranchCard) => {
-    const next = (branch.bullets || []).slice(0, 6);
-    if (!next.length) return;
-    persistItems(next);
-    setBranches([]);
-    toast.success(`已采用「${branch.label}」作为短细纲`);
-  };
-
-  // 蓝图弹窗或空白章 CTA「带去生成短细纲」触发
-  useEffect(() => {
-    if (outlineTriggerNonce <= 0 || outlineTriggerNonce === lastTriggerRef.current) return;
-    lastTriggerRef.current = outlineTriggerNonce;
-    if (chapterNumber != null && items.length === 0 && loadSavedOutline(storyId, chapterNumber).length === 0) {
-      void handleGenerateOutline();
-    }
-  }, [outlineTriggerNonce, chapterNumber, storyId, items.length, handleGenerateOutline]);
-
-  const handleAddItem = () => {
-    if (items.length >= 6) return;
-    const next: ShortOutlineItem[] = [
-      ...items,
-      { id: `so-local-${Date.now()}`, tag: '行动转折', text: '' },
-    ];
-    persistItems(next);
-  };
-
-  const handleUpdateItem = (id: string, patch: Partial<ShortOutlineItem>) => {
-    persistItems(items.map((it) => (it.id === id ? { ...it, ...patch } : it)));
-  };
-
-  const handleRemoveItem = (id: string) => {
-    persistItems(items.filter((it) => it.id !== id));
-  };
-
-  const handleStopDraft = () => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-  };
-
-  const handleRunDraft = async (skipOutline = false) => {
-    if (chapterNumber == null || drafting) return;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setDrafting(true);
-    setHygiene([]);
-    setLengthDiff({});
-    onWriteStart?.(chapterNumber);
-    try {
-      const result = await streamV2Draft(storyId, chapterNumber, {
-        shortOutline: skipOutline ? [] : items.filter((it) => it.text.trim()),
-        guidance: guidance.trim(),
-        signal: controller.signal,
-        onDelta: (delta) => onWriteDelta?.(delta),
-      });
-      if (controller.signal.aborted) throw new Error('已停止生成');
-      setHygiene(result.hygiene);
-      onWriteEnd?.(false);
-      if (result.text.trim()) {
-        onCommitDraft?.(chapterNumber, result.text);
-        toast.success(`第 ${chapterNumber} 章直出完成`, {
-          description: result.hygiene.length > 0 ? `有 ${result.hygiene.length} 条卫生提醒待查看` : '可直接切换「举证审稿」核查连续性',
-        });
-      }
-    } catch (err) {
-      onWriteEnd?.(true);
-      if (controller.signal.aborted) {
-        toast.info('已停止生成，编辑器已恢复');
-      } else {
-        toast.error(errorMessage(err, '单次直出失败'));
-      }
-    } finally {
-      abortRef.current = null;
-      setDrafting(false);
-    }
-  };
 
   const handleRunReview = async () => {
     if (chapterNumber == null || reviewing) return;
@@ -723,186 +502,6 @@ export default function ChapterV2Panel({
         <div className="cv2-scroll">
           <div className="cv2-empty">请先在左侧打开一个章节。</div>
         </div>
-      </div>
-    );
-  }
-
-  if (mode === 'outline') {
-    return (
-      <div className="cv2-panel" aria-label="写前短细纲">
-        <div className="cv2-scroll">
-          <div className="cv2-head">
-            <div>
-              <div className="cv2-title">写前短细纲</div>
-              <div className="cv2-sub">第 {chapterNumber} 章 · 最多 6 条（自动保存 · 计划 ≠ 事实）</div>
-            </div>
-            <div className="cv2-head-actions">
-              {onOpenCharacters && (
-                <button
-                  type="button"
-                  className="cv2-btn sm"
-                  title="打开统一角色面板编辑人设与说话声线"
-                  aria-label="角色声线"
-                  onClick={() => onOpenCharacters()}
-                >
-                  <MessageSquareQuote size={11} /> 角色声线
-                </button>
-              )}
-              <button
-                type="button"
-                className="cv2-btn sm"
-                title="管理分阶段纯提示词技能"
-                aria-label="分阶段技能"
-                onClick={() => setSkillsOpen(true)}
-              >
-                <SlidersHorizontal size={11} /> 技能
-              </button>
-              <button
-                type="button"
-                className="cv2-btn sm"
-                disabled={branching || planning || drafting}
-                onClick={() => void handleGenerateBranches()}
-              >
-                {branching ? <Loader2 size={11} className="animate-spin" /> : <GitBranch size={11} />}
-                {branches.length > 0 ? '换一批' : '推演走向'}
-              </button>
-              <button type="button" className="cv2-btn sm" disabled={planning || drafting} onClick={() => void handleGenerateOutline()}>
-                {planning ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
-                {items.length > 0 ? '重拟' : '生成细纲'}
-              </button>
-            </div>
-          </div>
-
-          {branches.length > 0 && (
-            <div className="cv2-branch-list" aria-label="走向推演方案">
-              {branches.map((b) => (
-                <div className="cv2-branch-card" key={b.id}>
-                  <div className="cv2-branch-head">
-                    <strong>{b.label}</strong>
-                    <button type="button" className="cv2-btn sm primary" onClick={() => handleAdoptBranch(b)}>
-                      采用此走向
-                    </button>
-                  </div>
-                  <div className="cv2-branch-line">{b.summary}</div>
-                  {b.twist && <div className="cv2-branch-meta">转折：{b.twist}</div>}
-                  {b.ending_hook && <div className="cv2-branch-meta">钩子：{b.ending_hook}</div>}
-                  {b.risk && <div className="cv2-branch-risk">留意：{b.risk}</div>}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {upcomingPreview && (
-            <div className="cv2-spoiler-note">
-              <b>防剧透参考（只控节奏，不提前写）：</b>
-              <div className="cv2-spoiler-lines">{upcomingPreview}</div>
-            </div>
-          )}
-
-          {items.length === 0 ? (
-            <div className="cv2-empty">
-              <ListOrdered size={18} className="mx-auto mb-1.5 opacity-60" />
-              先生成 3~6 条精简要点或推演 3 条走向，删改确认后再单次直出整章；也可切换下方「一键直出」跳过确认。
-            </div>
-          ) : (
-            <div className="cv2-bullet-list">
-              {items.map((it) => (
-                <div className="cv2-bullet" key={it.id}>
-                  <div className="cv2-bullet-top">
-                    <select
-                      className="cv2-tag-select"
-                      aria-label="要点类型"
-                      value={it.tag}
-                      onChange={(e) => handleUpdateItem(it.id, { tag: e.target.value as ShortOutlineTag })}
-                    >
-                      {SHORT_OUTLINE_TAGS.map((tag) => (
-                        <option key={tag} value={tag}>{tag}</option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      className="cv2-icon-del"
-                      title="删除此条"
-                      aria-label="删除细纲要点"
-                      onClick={() => handleRemoveItem(it.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                  <textarea
-                    className="cv2-bullet-input"
-                    value={it.text}
-                    rows={2}
-                    maxLength={200}
-                    placeholder="用一句话写清动作、状态变化或避让边界"
-                    onChange={(e) => handleUpdateItem(it.id, { text: e.target.value })}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {items.length < 6 && (
-            <button type="button" className="cv2-btn sm self-start" onClick={handleAddItem}>
-              <Plus size={12} /> 添加一条（{items.length}/6）
-            </button>
-          )}
-
-          <label className="cv2-guidance-label">
-            <span>本章补充要求（可选）</span>
-            <textarea
-              className="cv2-guidance-input"
-              rows={2}
-              value={guidance}
-              placeholder="如：节奏紧凑些、结尾留在对方推门那一刻"
-              onChange={(e) => {
-                setGuidance(e.target.value);
-                scheduleSaveOutline(items, e.target.value, upcomingPreview || undefined);
-              }}
-            />
-          </label>
-
-          {renderHygieneBox()}
-        </div>
-
-        <div className="cv2-footer">
-          <div className="cv2-mode-row">
-            <span>生成模式</span>
-            <div className="cv2-seg" role="group" aria-label="生成模式">
-              <button
-                type="button"
-                className={draftMode === 'confirm' ? 'on' : ''}
-                onClick={() => setDraftMode('confirm')}
-              >
-                先确认细纲
-              </button>
-              <button
-                type="button"
-                className={draftMode === 'direct' ? 'on' : ''}
-                onClick={() => setDraftMode('direct')}
-              >
-                一键直出
-              </button>
-            </div>
-          </div>
-          {drafting ? (
-            <button type="button" className="cv2-btn danger w-full" onClick={handleStopDraft}>
-              <Square size={12} /> 停止直出
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="cv2-btn primary w-full"
-              disabled={planning}
-              onClick={() => void handleRunDraft(draftMode === 'direct')}
-            >
-              <Wand2 size={13} />
-              {draftMode === 'direct' ? `一键直出第 ${chapterNumber} 章正文` : `按此细纲直出第 ${chapterNumber} 章`}
-            </button>
-          )}
-        </div>
-
-        {skillsOpen && <StageSkillsModal storyId={storyId} onClose={() => setSkillsOpen(false)} />}
       </div>
     );
   }

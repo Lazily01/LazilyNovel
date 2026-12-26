@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { OverviewDesk } from "../components/world/OverviewDesk"
 import { useParams } from "react-router-dom"
 import {
   BookOpen,
@@ -51,7 +52,7 @@ export default function OverviewPage() {
   // 进度/待办数据（状态条与侧栏档案目录共用）
   const desk = useWorldDeskData(novelId ?? "")
   // 总概 Tab：总概 | 情绪节拍表 | 故事确认表 | 进度账本（文档 tab 无数据不出现）
-  const [tab, setTab] = useState<'overview' | 'confirmation' | 'beats' | 'progress'>('overview')
+  const [tab, setTab] = useState<'overview' | 'settings' | 'confirmation' | 'beats' | 'progress'>('overview')
 
   const load = useCallback(async () => {
     if (!novelId) return
@@ -94,17 +95,17 @@ export default function OverviewPage() {
   const style = overview?.style || {}
 
   return (
-    <div className="px-6 py-5">
-      {/* 只有存在附属规划文档时才展示二级切换，避免单独一个“总概”形成重复导航。 */}
-      {(docs.beats || docs.confirmation || docs.progress) && <div className="wb-tabs" role="tablist" aria-label="总概视图">
+    <div className="world-overview">
+      <div className="wb-tabs" style={{margin:"20px 26px 0"}} role="tablist" aria-label="全书概览">
         <button
           role="tab"
           aria-selected={tab === 'overview'}
           className={`wb-tab ${tab === 'overview' ? 'on' : ''}`}
           onClick={() => setTab('overview')}
         >
-          <LayoutDashboard size={12} /> 总概
+          <LayoutDashboard size={14} /> 总览
         </button>
+        <button role="tab" aria-selected={tab==='settings'} className={tab==='settings'?'wb-tab on':'wb-tab'} onClick={()=>setTab('settings')}><BookOpen size={14}/>原始设定与报告</button>
         {docs.beats && (
           <button
             role="tab"
@@ -135,9 +136,9 @@ export default function OverviewPage() {
             <TrendingUp size={12} /> 进度账本
           </button>
         )}
-      </div>}
-
-      {tab === 'overview' ? (
+      </div>
+      {tab==='overview'?<OverviewDesk id={novelId??''} title={desk.data.novel?.title} persons={desk.data.persons} total={desk.total} analyzed={desk.analyzed}/>:<div className="px-6 py-5">
+      {tab === 'settings' ? (
       <div className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
       <WorldStatusStrip loading={desk.loading} analyzed={desk.analyzed} total={desk.total} progress={desk.progress} />
@@ -341,6 +342,7 @@ export default function OverviewPage() {
         </section>
       )}
 
+      </div>}
       {/* 弹窗 */}
       {modal === "vol" && activeVol && (
         <VolModal vol={activeVol} onClose={() => setModal(null)} />

@@ -112,7 +112,7 @@ describe('扫榜草稿恢复', () => {
     }));
     mount();
     fireEvent.click(screen.getByRole('button', { name: '恢复继续' }));
-    await screen.findByText('这本书讲什么');
+    await screen.findByRole('heading', { name:'全书规划' });
     fireEvent.click(screen.getByRole('button', { name: /进入写作页/ }));
     await waitFor(() => expect(applyOutline).toHaveBeenCalledWith(expect.objectContaining({ draft_id: 71 })));
   });
@@ -126,13 +126,13 @@ describe('扫榜草稿恢复', () => {
     }));
     mount();
     fireEvent.click(screen.getByRole('button', { name: '恢复继续' }));
-    await screen.findByText('这本书讲什么');
+    await screen.findByRole('heading', { name:'全书规划' });
     // 规划生成后候选区被规划面板替换；要先「返回修改参数」才能换清样
     expect(screen.queryByRole('button', { name: /清样 B/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '返回修改参数' }));
-    await waitFor(() => expect(screen.queryByText('这本书讲什么')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('heading', { name:'全书规划' })).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: /清样 B/ }));
-    await waitFor(() => expect(screen.queryByText('这本书讲什么')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('heading', { name:'全书规划' })).toBeNull());
     expect(screen.getByRole('button', { name: /确认清样 B · 生成全书规划/ })).toBeTruthy();
     expect(JSON.parse(localStorage.getItem('lazilynovel.marketDraft') || '{}').planOutline).toBeUndefined();
   });

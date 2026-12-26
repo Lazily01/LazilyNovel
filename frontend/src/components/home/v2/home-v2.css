@@ -967,78 +967,6 @@
   line-height: 1.6;
 }
 
-/* 3. 写之前，瞄一眼 (连载状态 vs 空态) */
-.wb-pre-write-notes {
-  background: var(--wb-surface);
-  border: 1px solid var(--wb-border);
-  border-radius: 14px;
-  padding: 20px;
-  box-shadow: var(--wb-shadow-sm);
-}
-.wb-notes-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
-}
-.wb-notes-header h2 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--wb-ink);
-}
-.wb-notes-count-tag {
-  font-size: 11px;
-  color: var(--wb-brand-brown);
-  font-weight: 600;
-}
-
-.wb-note-card {
-  padding: 14px 0;
-  border-bottom: 1px solid var(--wb-border-subtle);
-}
-.wb-note-card:last-child {
-  border-bottom: 0;
-  padding-bottom: 4px;
-}
-.wb-note-tag {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--wb-brand-brown);
-  letter-spacing: 0.04em;
-}
-.wb-note-card h3 {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--wb-ink);
-  margin: 5px 0 6px;
-}
-.wb-note-card p {
-  font-size: 11px;
-  color: var(--wb-ink-secondary);
-  line-height: 1.55;
-  margin-bottom: 6px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.wb-note-link-btn {
-  font-size: 11px;
-  color: var(--wb-brand-brown);
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-}
-.wb-note-link-btn:hover {
-  text-decoration: underline;
-}
-
 .wb-view-all-btn {
   font-size: 11px;
   font-weight: 600;
@@ -1327,13 +1255,6 @@
   .wb-task-modal-foot { padding: 10px 17px 13px; }
 }
 
-.wb-empty-notes-notice {
-  font-size: 12px;
-  line-height: 1.8;
-  color: var(--wb-ink-secondary);
-  padding: 8px 0;
-}
-
 .wb-quiet-footer-note {
   font-family: var(--wb-font-serif);
   font-size: 14px;
@@ -1385,8 +1306,7 @@
   .wb-idea-wrap,
   .wb-recent-wrap,
   .wb-panda-companion-header,
-  .wb-side-task-card,
-  .wb-pre-write-notes {
+  .wb-side-task-card {
     transition:
       transform 180ms var(--motion-out),
       box-shadow 200ms var(--motion-out),
@@ -1396,8 +1316,7 @@
   .wb-idea-wrap:hover,
   .wb-recent-wrap:hover,
   .wb-panda-companion-header:hover,
-  .wb-side-task-card:hover,
-  .wb-pre-write-notes:hover {
+  .wb-side-task-card:hover {
     border-color: var(--wb-border);
     box-shadow: var(--wb-shadow-md);
     transform: translateY(-1px);
@@ -1431,8 +1350,7 @@
   .wb-idea-wrap,
   .wb-recent-wrap,
   .wb-panda-companion-header,
-  .wb-side-task-card,
-  .wb-pre-write-notes {
+  .wb-side-task-card {
     transition: none;
   }
 }

@@ -19,7 +19,6 @@ import {
   FilePlus,
   FileSearch,
   History,
-  ListOrdered,
   Loader2,
   MessageCircle,
   PenLine,
@@ -43,7 +42,6 @@ import {
 } from '../../lib/api/conversations';
 import { listChapters } from '../../lib/api/chapters';
 import StyleTemplateModal from './StyleTemplateModal';
-import StyleProbeModal from './StyleProbeModal';
 import ComposerBar from './assistant/ComposerBar';
 import MessageBubble from './assistant/MessageBubble';
 import ChapterV2Panel from './ChapterV2Panel';
@@ -92,7 +90,6 @@ interface Props {
   onWriteStart?: (chapterNumber: number | null) => void;
   onWriteDelta?: (text: string) => void;
   onWriteEnd?: (reload?: boolean) => void;
-  onV2DraftCommit?: (chapterNumber: number, plainText: string) => void;
   onLocateQuote?: (quote: string) => void;
   onApplyParagraphDiff?: (before: string, after: string) => boolean;
   /** 当前作品已应用的风格模板 id（null=默认规则） */
@@ -132,7 +129,6 @@ export default function AssistantChatPanel({
   onWriteStart,
   onWriteDelta,
   onWriteEnd,
-  onV2DraftCommit,
   onLocateQuote,
   onApplyParagraphDiff,
   currentStyleTemplateId,
@@ -172,9 +168,10 @@ export default function AssistantChatPanel({
   const [showScrollDown, setShowScrollDown] = useState(false);
   // 风格模板弹窗
   const [styleModalOpen, setStyleModalOpen] = useState(false);
-  const [probeModalOpen, setProbeModalOpen] = useState(false);
   // 当前风格模板名（选中后按钮展示）；挂载时若已有应用的模板，拉一次名字补上
-  const [styleTemplateName, setStyleTemplateName] = useState<string | null>(null);
+  const bookStyleName = useAssistantStore((s) => s.session.storyId === storyId ? s.session.bookStyleName : undefined);
+  const [template, setTemplate] = useState<{ storyId: number; id: number; name: string } | null>(null);
+  const styleTemplateName = template?.storyId === storyId && template.id === currentStyleTemplateId ? template.name : null;
   useEffect(() => {
     if (currentStyleTemplateId == null || styleTemplateName != null) return;
     let cancelled = false;
@@ -185,17 +182,16 @@ export default function AssistantChatPanel({
         for (const s of scopes) {
           const rows = await listPromptTemplates(s);
           const found = rows.find((r) => r.id === currentStyleTemplateId);
-          if (found && !cancelled) { setStyleTemplateName(found.name); return; }
+          if (found && !cancelled) { setTemplate({ storyId, id: found.id, name: found.name }); return; }
         }
       } catch { /* 取不到名字就保持默认文案 */ }
     })();
     return () => { cancelled = true; };
-  }, [currentStyleTemplateId, styleTemplateName]);
+  }, [storyId, currentStyleTemplateId, styleTemplateName]);
   // 切换作品时关闭弹窗并清掉上一作品的模板名，避免旧状态带进新书
   useEffect(() => {
-    setProbeModalOpen(false);
     setStyleModalOpen(false);
-    setStyleTemplateName(null);
+    setTemplate(null);
   }, [storyId]);
 
   const lastQuoteRef = useRef<number | null>(null);
@@ -608,20 +604,11 @@ export default function AssistantChatPanel({
         <button
           type="button"
           role="tab"
-          aria-selected={chatSubTab === 'outline'}
-          className={`wp2-subtab${chatSubTab === 'outline' ? ' on' : ''}`}
-          onClick={() => setChatSubTab('outline')}
-        >
-          <ListOrdered size={12} /> 短细纲
-        </button>
-        <button
-          type="button"
-          role="tab"
           aria-selected={chatSubTab === 'review'}
           className={`wp2-subtab${chatSubTab === 'review' ? ' on' : ''}`}
           onClick={() => setChatSubTab('review')}
         >
-          <FileSearch size={12} /> 举证审稿
+          <FileSearch size={12} /> 审稿
         </button>
       </div>
 
@@ -631,10 +618,6 @@ export default function AssistantChatPanel({
           storyId={storyId}
           chapterNumber={currentChapterNumber ?? null}
           getChapterContent={getChapterContent}
-          onWriteStart={onWriteStart}
-          onWriteDelta={onWriteDelta}
-          onWriteEnd={onWriteEnd}
-          onCommitDraft={onV2DraftCommit}
           onLocateQuote={onLocateQuote}
           onApplyParagraphDiff={onApplyParagraphDiff}
         />
@@ -975,9 +958,9 @@ export default function AssistantChatPanel({
         onStop={chat.stop}
         sending={sending}
         hasQuote={Boolean(activeQuote)}
+        bookStyleName={bookStyleName}
         styleTemplateName={styleTemplateName}
         onOpenStyle={() => setStyleModalOpen(true)}
-        onProbe={() => setProbeModalOpen(true)}
         onKeyDown={onKeyDown}
       />
       </div>
@@ -988,23 +971,13 @@ export default function AssistantChatPanel({
           storyId={storyId}
           currentTemplateId={currentStyleTemplateId ?? null}
           onApplied={(id, name) => {
-            setStyleTemplateName(name ?? null);
+            setTemplate(id != null && name ? { storyId, id, name } : null);
             onStyleTemplateChanged?.(id);
           }}
           onClose={() => setStyleModalOpen(false)}
         />
       )}
 
-      {/* 300 字试笔：两种声线各写一段开头，只预览不落库；可一键采用 */}
-      {probeModalOpen && (
-        <StyleProbeModal
-          storyId={storyId}
-          onClose={() => setProbeModalOpen(false)}
-          onApplied={() => {
-            setProbeModalOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 }

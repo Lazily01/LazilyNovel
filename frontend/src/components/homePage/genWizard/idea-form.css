@@ -1,0 +1,100 @@
+/* 只在建书向导的创意输入区使用。 */
+.app-modal-panel.popup-wizard-form {
+  width: min(740px, calc(100vw - 48px));
+  height: auto;
+  max-height: calc(100dvh - 48px);
+}
+.popup-wizard-form .app-modal-header { padding: 15px 26px; gap: 14px; }
+.popup-wizard-form .app-modal-description { font-size: 12.5px; margin-top: 3px; }
+.popup-wizard-form .app-modal-footer { padding: 14px 28px; }
+.popup-wizard-form .hwz-foot { justify-content: space-between; }
+.popup-wizard-form .hwz-foot .hwz-cta { min-width: 176px; min-height: 42px; padding: 9px 25px; box-shadow: 0 5px 12px rgb(116 73 31 / 9%); }
+.popup-wizard-form .hwz-idea-tip { font-size: 12.5px; color: var(--c-text-soft); line-height: 1.65; }
+.popup-wizard-form .hwz-idea-tip small { color: var(--c-text-mute); font-size: 11.5px; }
+.popup-wizard-form .hwz-body { padding: 20px 27px 22px; }
+.popup-wizard-form .hwz-form-pane { gap: 19px; }
+.popup-wizard .hwz-idea-row, .popup-wizard .hwz-sheet-actions, .popup-wizard .hwz-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.popup-wizard .hwz-idea-row > .hwz-label { margin: 0 auto 0 0; font-size: 14px; }
+.popup-wizard .hwz-link, .popup-wizard .hwz-tools [role=status] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 1px 6px;
+  min-height: 28px;
+  border-radius: 8px;
+  color: var(--popup-accent);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.popup-wizard .hwz-link:not(:disabled) { cursor: pointer; }
+.popup-wizard .hwz-link:disabled { opacity: .55; }
+.popup-wizard .hwz-link:hover:not(:disabled) { background: var(--popup-accent-soft); }
+.popup-wizard .hwz-link[aria-expanded=true] .lucide-chevron-down { transform: rotate(180deg); }
+.popup-wizard .hwz-link.hwz-muted { color: var(--c-text-soft); }
+.popup-wizard .hwz-compose {
+  border: 1px solid var(--c-border-strong);
+  border-radius: 11px;
+  margin-top: 9px;
+  background: var(--c-surface);
+}
+.popup-wizard .hwz-compose:focus-within { border-color: var(--popup-accent); box-shadow: 0 0 0 3px var(--c-brand-faint); }
+.popup-wizard .hwz-compose textarea {
+  width: 100%;
+  display: block;
+  padding: 12px 14px 2px;
+  min-height: 98px;
+  resize: vertical;
+  font-size: 15px;
+  line-height: 1.86;
+  outline: none;
+}
+.popup-wizard .hwz-tools { padding: 6px 9px 9px; gap: 6px; }
+.popup-wizard .hwz-count { font-size: 11.5px; color: var(--c-text-mute); margin: 0 auto 0 6px; font-variant-numeric: tabular-nums; }
+.popup-wizard .hwz-directions { margin-top: 8px; border-radius: 10px; overflow: hidden; border: 1px solid var(--c-border); }
+.popup-wizard .hwz-directions button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 88px minmax(0,1fr) 16px;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  padding: 10px 13px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--c-text-soft);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.popup-wizard .hwz-directions button + button { border-top: 1px solid var(--c-border); }
+.popup-wizard .hwz-directions button:hover { background: var(--c-surface-soft); }
+.popup-wizard .hwz-directions button:focus-visible { outline-offset: -2px; }
+.popup-wizard .hwz-directions strong, .popup-wizard .hwz-idea-row > svg { color: var(--popup-accent); }
+.popup-wizard .hwz-form-pane > .hwz-group { gap: 9px; }
+.popup-wizard .hwz-form-pane > .hwz-group .hwz-tag { padding: 6px 14px; font-size: 12.5px; }
+.popup-wizard .hwz-form-pane .gl { min-width: 63px; font-size: 13px; }
+.popup-wizard .hwz-settings.hwz-sheet { padding: 0 16px; background: var(--c-surface-soft); }
+.popup-wizard .hwz-sheet section { padding: 13px 0; scroll-margin-top: 12px; }
+.popup-wizard .hwz-sheet section + section { border-top: 1px solid var(--c-border); }
+.popup-wizard .hwz-sheet .hwz-idea-row { font-size: 13px; }
+.popup-wizard .hwz-sheet strong { font-weight: 600; }
+.popup-wizard .hwz-sheet-value { padding-left: 13px; border-left: 1px solid var(--c-border-strong); color: var(--c-text-soft); }
+.popup-wizard .hwz-sheet section:first-child .hwz-sheet-value { color: var(--popup-accent); font-weight: 550; }
+.popup-wizard .hwz-sheet-actions { margin-left: auto; gap: 8px; }
+.popup-wizard .hwz-sheet-desc { font-size: 12px; color: var(--c-text-soft); margin: 4px 0 0 25px; }
+.popup-wizard .hwz-inset:not([hidden]) { display: grid; gap: 12px; margin-top: 10px; padding-top: 13px; border-top: 1px solid var(--c-border); }
+.popup-wizard .hwz-sheet .hwz-style-preview-card { background: var(--c-surface); border-left-width: 1px; }
+.popup-wizard .hwz-sheet .hwz-style-preview-text { font-size: 13px; line-height: 1.85; }
+.popup-wizard .hwz-sheet .hwz-style-mode-tabs { background: var(--c-surface); }
+.popup-wizard .hwz-sheet .hwz-style-tab.on { background: var(--popup-accent-soft); }
+@media (max-height: 700px) {
+  .popup-wizard-form .hwz-form-pane { gap: 13px; }
+  .popup-wizard-form .hwz-body { padding-block: 15px; }
+  .popup-wizard-form .app-modal-header, .popup-wizard-form .app-modal-footer { padding-block: 11px; }
+  .popup-wizard-form .hwz-compose textarea { min-height: 80px; }
+}

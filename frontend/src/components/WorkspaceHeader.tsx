@@ -15,20 +15,14 @@ import { type Chapter, type Story } from '../lib/api';
 import { metaLabel } from '../storyMeta';
 import { SKIN_OPTIONS, type Skin } from '../useSkin';
 import { getStoryStyle, type StyleConstraint } from '../lib/api/styleSample';
+import { useAssistantStore, type PlanRequest } from './writePage/assistantStore';
 import BlueprintModal from './writePage/BlueprintModal';
 import HealthReportModal from './health/HealthReportModal';
 import './health/health.css';
 
 type PillKind = 'length' | 'perspective' | 'audience' | 'genre' | 'era';
 
-/* 案头牌小签的墨色：每种元数据一枚歪斜彩签 */
-const SLIP_KIND: Record<PillKind, string> = {
-  length: 'g',
-  perspective: 'b',
-  audience: 'p',
-  genre: 'a',
-  era: 'r',
-};
+/* 书案顶栏元数据标签类型 */
 
 function buildMetaPills(story: Story | null): { label: string; kind: PillKind }[] {
   if (!story) return [];
@@ -107,21 +101,16 @@ export default function WorkspaceHeader({
     return () => { cancelled = true; };
   }, [story?.id, story?.has_style_constraint]);
 
-  // 写作页「采用此声线」后立即刷新顶栏文风显示（不改动 story 对象）。
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ storyId?: number }>).detail;
-      if (!story?.id || (detail?.storyId && detail.storyId !== story.id)) return;
-      void getStoryStyle(story.id)
-        .then((res) => setStyleDetail(res.constraint))
-        .catch(() => { /* 刷新失败保留旧显示 */ });
-    };
-    window.addEventListener('lazilynovel:style-pack-changed', handler);
-    return () => window.removeEventListener('lazilynovel:style-pack-changed', handler);
-  }, [story?.id]);
-
   // 创作大纲弹窗（顶栏「大纲」入口：完整大纲 + 字数调整 + 进世界观）
   const [blueprintOpen, setBlueprintOpen] = useState(false);
+  const [planStart, setPlanStart] = useState<PlanRequest>();
+  const request = useAssistantStore(s => s.planRequest);
+  useEffect(() => {
+    if (request && request.storyId === story?.id && view === 'write') {
+      setPlanStart(request);
+      setBlueprintOpen(true);
+    }
+  }, [request, story?.id, view]);
   const [healthOpen, setHealthOpen] = useState(false);
 
   const openStyleDetail = async () => {
@@ -159,23 +148,19 @@ export default function WorkspaceHeader({
       </span>
 
       {metaPills.length > 0 && (
-        <div className="wp2-slips">
-          {metaPills.map((p, i) => (
-            <span key={`${p.kind}-${i}`} className={`wp2-slip ${SLIP_KIND[p.kind]}`}>
-              {p.label}
-            </span>
-          ))}
-        </div>
+        <span className="wp2-meta" title={metaPills.map((p) => p.label).join(' · ')}>
+          {metaPills.map((p) => p.label).join(' · ')}
+        </span>
       )}
 
       {(story?.has_style_constraint || Boolean(styleDetail?.tone)) && (
         <button
           onClick={() => void openStyleDetail()}
-          className="wp2-slip g inline-flex items-center gap-1 transition hover:brightness-95"
-          title="查看当前文风"
+          className="wp2-style-chip"
+          title={styleDetail?.tone ? `当前文风：${styleDetail.tone}` : '查看当前文风'}
         >
-          <Lock size={10} />
-          {styleDetail?.tone || '文风'}
+          <Lock size={11} aria-hidden="true" />
+          <span>文风已设</span>
         </button>
       )}
 
@@ -187,7 +172,7 @@ export default function WorkspaceHeader({
             title="创作大纲：篇纲/伏笔账本/进度/纪律"
           >
             <Map size={13} />
-            {!isMobile && '创作大纲'}
+            {!isMobile && '大纲'}
           </button>
         )}
         {view === 'write' && (
@@ -197,7 +182,7 @@ export default function WorkspaceHeader({
             title="一致性检查：伏笔埋收/角色消失/字数异常/章节缺口"
           >
             <Activity size={13} />
-            {!isMobile && '一致性检查'}
+            {!isMobile && '检查'}
           </button>
         )}
         {view === 'write' && (
@@ -292,8 +277,14 @@ export default function WorkspaceHeader({
         <BlueprintModal
           open={blueprintOpen}
           storyId={story.id}
+          storyTitle={story.title}
           chapterNumber={currentChapter?.chapter_number ?? null}
-          onClose={() => setBlueprintOpen(false)}
+          planStart={planStart}
+          onClose={() => {
+            setBlueprintOpen(false);
+            setPlanStart(undefined);
+            useAssistantStore.getState().clearPlanRequest();
+          }}
           onOpenWorld={onOpenWorld}
           onGoChapter={onGoChapter}
         />
@@ -304,6 +295,7 @@ export default function WorkspaceHeader({
         <HealthReportModal
           open={healthOpen}
           storyId={story.id}
+          storyTitle={story.title}
           onClose={() => setHealthOpen(false)}
         />
       )}

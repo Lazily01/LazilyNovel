@@ -138,35 +138,6 @@ export function extractStyle(text: string): Promise<{ ok: boolean; constraint?: 
   return request(`/api/stories/extract-style`, { method: 'POST', body: { text }, timeoutMs: 60_000 });
 }
 
-export interface StyleProbeCandidate {
-  style_pack_id: string;
-  style_name: string;
-  /** 是否为作品当前声线（贴样章/自定义配方时用占位 id，不可被“采用”覆盖） */
-  is_current?: boolean;
-  text: string;
-  chars: number;
-  error?: string;
-}
-
-/** 一键采用指定文风声线（重建 style_constraint 快照，旧贴样章归档，下一章生效）。 */
-export function applyStylePack(
-  storyId: number,
-  stylePackId: string,
-): Promise<{ ok: boolean; constraint: StyleConstraint }> {
-  return request(`/api/stories/${storyId}/style-pack`, {
-    method: 'POST',
-    body: { style_pack_id: stylePackId },
-  });
-}
-
-/** 300 字试笔：同一作品/章纲用指定声线并行生成开头，不落库；先验声线再写全章。 */
-export function probeStyles(
-  storyId: number,
-  payload: { style_pack_ids?: string[]; words?: number } = {},
-): Promise<{ ok: boolean; candidates: StyleProbeCandidate[]; error?: string }> {
-  return request(`/api/stories/${storyId}/style-probe`, { method: 'POST', body: payload, timeoutMs: 120_000 });
-}
-
 // ─── 分析结果持久化 ────────────────────────────────────
 
 export type AnalysisType = 'consistency' | 'foreshadowing' | 'outline' | 'timeline' | 'mindmap' | 'graph';

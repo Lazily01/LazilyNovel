@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { History, Layers3, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import AppModal from '../shared/AppModal';
 import {
@@ -14,6 +14,7 @@ interface Props {
   chapterNumber?: number | null;
   sourceDigest?: string;
   status?: string;
+  showActions?: boolean;
   onChanged: () => void;
 }
 interface Snapshot {
@@ -22,7 +23,7 @@ interface Snapshot {
   foreshadowing?: { name: string; content?: string }[];
 }
 
-export default function MemoryUpgradePanel({ storyId, chapterId, chapterNumber, sourceDigest, status, onChanged }: Props) {
+export default function MemoryUpgradePanel({ storyId, chapterId, chapterNumber, sourceDigest, status, showActions = true, onChanged }: Props) {
   const [open, setOpen] = useState<'upgrade' | 'history' | null>(null);
   const [plan, setPlan] = useState<MemoryUpgradePlan | null>(null);
   const [range, setRange] = useState<'chapter' | 'story'>('chapter');
@@ -128,8 +129,14 @@ export default function MemoryUpgradePanel({ storyId, chapterId, chapterNumber, 
       <strong>{label}</strong><p>升级会保留旧结果和作者纠正，成功章节不会重复提取。</p>
       <button type="button" className="text-[var(--c-brand)] underline" onClick={() => setOpen('upgrade')}>查看升级</button>
     </div>}
-    <div className="wp2-memory-history-entry"><button type="button" onClick={() => setOpen('upgrade')}>记忆版本与升级</button>
-      {chapterNumber && <button type="button" onClick={() => setOpen('history')}>历史与恢复</button>}</div>
+    {showActions && <div className="wp2-memory-history-entry">
+      <button type="button" className="mem-flex" onClick={() => setOpen('upgrade')}>
+        <Layers3 size={14} />记忆版本与升级
+      </button>
+      {chapterNumber != null && <button type="button" className="mem-flex" onClick={() => setOpen('history')}>
+        <History size={14} />历史与恢复
+      </button>}
+    </div>}
     {open && <AppModal size="sm" title={open === 'upgrade' ? '升级旧版记忆' : `第 ${chapterNumber} 章 · 历史记忆`}
       onClose={() => setOpen(null)} closeDisabled={busy} description="原稿和作者纠正单独保留；历史恢复不调用生成模型。">
       <div className="space-y-4 px-5 py-4 text-[13px]">

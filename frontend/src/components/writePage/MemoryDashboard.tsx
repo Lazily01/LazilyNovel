@@ -1,9 +1,13 @@
-/**
- * 本章记忆：人物身份、有效伏笔、时空环境三张卡，维护入口置于底部。
- */
+/** 本章记忆与作品记忆管理。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bookmark,
+  ChevronRight,
+  MapPin,
+  NotebookPen,
+  Settings2,
+  Users,
   Database,
   Globe2,
   Loader2,
@@ -14,7 +18,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import CharacterSnapshotPopover from './CharacterSnapshotPopover';
-import ChapterAffectTags from './ChapterAffectTags';
+import { MemoryClue, MemoryGroup, MemoryPerson } from './MemorySections';
+import './memory-dashboard.css';
 import ChapterSceneSettings from './ChapterSceneSettings';
 import MemoryCorrectionEditor from './MemoryCorrectionEditor';
 import MemoryUpgradePanel from './MemoryUpgradePanel';
@@ -36,13 +41,14 @@ import {
   listForeshadowing,
   type GraphStatus,
   type WritingContext,
-  type ForeshadowingItem,
 } from '../../lib/api/stories';
 
 interface Props {
   storyId: number;
   chapterId: number | null;
   chapterNumber?: number | null;
+  onLocateQuote?: (text: string) => void;
+  onGoChapter?: (number: number) => void;
   onOpenAnalysis?: (key: string) => void;
   onGoSettings?: () => void;
   onOpenWorld?: (tab?: string) => void;
@@ -53,23 +59,22 @@ interface Props {
   refreshKey?: number;
 }
 
-function formatAge(age: number | null | undefined): string {
-  if (age === null || age === undefined) return '章次未记录';
-  if (age <= 0) return '本章';
-  if (age === 1) return '1 章前';
-  return `${age} 章前`;
-}
-
-export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onOpenAnalysis, onGoSettings, onOpenWorld, recall, recallLoading, onRecallCharacter, refreshKey }: Props) {
+export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onLocateQuote, onGoChapter, onOpenAnalysis, onGoSettings, onOpenWorld, recall, recallLoading, onRecallCharacter, refreshKey }: Props) {
   const [graphStatus, setGraphStatus] = useState<GraphStatus | null>(null);
   const [writingContext, setWritingContext] = useState<WritingContext | null>(null);
-  const [foreshadowing, setForeshadowing] = useState<ForeshadowingItem[]>([]);
+  const [hasForeshadowing, setHasForeshadowing] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [correctionsOpen, setCorrectionsOpen] = useState(false);
+  const [worldOpen, setWorldOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const manager = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   // 点击角色 → 弹出角色现状快照（全屏大弹窗）
   const [snapName, setSnapName] = useState<string | null>(null);
-  const [correctingCharacter, setCorrectingCharacter] = useState<{ name: string; text: string } | null>(null);
-  useEffect(() => { setCorrectingCharacter(null); setSnapName(null); }, [storyId, chapterId]);
+  const [correction, setCorrection] = useState<{
+    kind: 'character' | 'foreshadowing'; name: string; key: string; text: string;
+  } | null>(null);
   // 本章增量同步：idle=空闲 / syncing=构建中
   const [syncState, setSyncState] = useState<'idle' | 'syncing'>('idle');
   const [syncProgress, setSyncProgress] = useState(0);
@@ -77,6 +82,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
   // 看不见 —— 实测某书写了 23 章、记忆只到第 5 章，后面每章锚点都是过期状态。
   const [chain, setChain] = useState<Awaited<ReturnType<typeof getMemoryChain>> | null>(null);
   const [chainBusy, setChainBusy] = useState(false);
+  const syncToken = useRef(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loadTokenRef = useRef(0);
   const observedStatusRef = useRef<GraphStatus | null>(null);
@@ -126,16 +132,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       setGraphStatus(status.status === 'fulfilled' ? status.value : null);
       observedStatusRef.current = status.status === 'fulfilled' ? status.value : null;
       setWritingContext(contextResult.status === 'fulfilled' ? contextResult.value : null);
-      const fsItems = (fsResult.status === 'fulfilled' ? fsResult.value.foreshadowing || [] : []).map((f) => ({
-        uuid: f.uuid || f.name,
-        name: f.name,
-        summary: f.summary || '',
-        // M14：直接用后端 latest_status，不要回退到 labels[0]（那是实体类型标签如 'Foreshadowing'，
-        // 会让 pendingFs 过滤为空、待回收伏笔和回收率显示错误）。与 ForeshadowingPanel 一致。
-        latest_status: f.latest_status || 'pending',
-        age_chapters: f.age_chapters ?? null,
-      })) as ForeshadowingItem[];
-      setForeshadowing(fsItems);
+      setHasForeshadowing(fsResult.status === 'fulfilled' && !!fsResult.value.foreshadowing?.length);
     } finally {
       if (token === loadTokenRef.current) setLoading(false);
     }
@@ -143,7 +140,12 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
 
   useEffect(() => {
     setWritingContext(null);
-    setForeshadowing([]);
+    setHasForeshadowing(false);
+    setCorrection(null);
+    setToolsOpen(false);
+    setCorrectionsOpen(false);
+    setWorldOpen(false);
+    if (panel.current) panel.current.scrollTop = 0;
     setGraphStatus(null);
     observedStatusRef.current = null;
     setSnapName(null);
@@ -187,13 +189,6 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     };
   }, [refreshKey, storyId, load]);
 
-  // 卸载时清轮询
-  useEffect(() => {
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, []);
-
   const stopPoll = useCallback(() => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
@@ -201,19 +196,31 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     }
   }, []);
 
+  // 切章后旧的同步请求可能才返回任务号，此时不再建立旧章的轮询。
+  useEffect(() => {
+    setSyncState('idle');
+    return () => {
+      syncToken.current += 1;
+      stopPoll();
+    };
+  }, [storyId, chapterId, stopPoll]);
+
   /** 同步本章：增量构建当前章节图谱，轮询到完成后全量刷新记忆数据。 */
   const handleSyncChapter = useCallback(async () => {
     if (!chapterId || syncState === 'syncing') return;
+    const token = ++syncToken.current;
     setSyncState('syncing');
     setSyncProgress(0);
     try {
       const started = await buildChapterGraph(storyId, chapterId);
+      if (token !== syncToken.current) return;
       const taskId = started.task_id;
       if (!taskId) throw new Error('同步任务启动失败');
       stopPoll();
       pollRef.current = setInterval(async () => {
         try {
           const task = await getTaskStatus(taskId);
+          if (token !== syncToken.current) return;
           setSyncProgress(task.progress ?? 0);
           if (task.status === 'completed') {
             stopPoll();
@@ -228,6 +235,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
             toast.error('同步失败', { description: task.error || '未知错误' });
           }
         } catch {
+          if (token !== syncToken.current) return;
           stopPoll();
           setSyncState('idle');
           setSyncProgress(0);
@@ -235,6 +243,7 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         }
       }, 2500);
     } catch (err) {
+      if (token !== syncToken.current) return;
       setSyncState('idle');
       setSyncProgress(0);
       toast.error('同步失败', { description: err instanceof Error ? err.message : '请稍后重试' });
@@ -247,19 +256,58 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
     graphStatus?.synced_chapter_numbers?.includes(chapterNumber),
   );
 
-  // 回收率小字（状态条内展示：已回收/总数）
-  const totalFs = foreshadowing.length;
+  const characters = writingContext?.current_characters ?? [];
+  const peopleKnown = writingContext?.current_characters_known !== false;
 
   // 待回收伏笔：实时年龄来自开写状态卡（后端按当前章号实时计算 age_chapters，零 LLM 成本）
   const pendingFs = writingContext?.pending_foreshadowing ?? [];
 
   const setting = writingContext?.chapter_setting;
   const hasMemoryDetails = pendingFs.length > 0
-    || (writingContext?.current_characters.length ?? 0) > 0
+    || characters.length > 0 || !!setting?.scenes?.length
     || Boolean(setting?.time || setting?.location || setting?.environment);
 
+  const canCorrect = memoryReady || hasForeshadowing || hasMemoryDetails;
+  const status = writingContext?.memory_status;
+  const statusLabel = loading ? '读取中…' : status === 'legacy' ? '旧版提取'
+    : status === 'review_pending' ? '复核待完成' : status === 'light' ? '轻量记忆'
+    : status === 'source_changed' ? '正文已变化' : status === 'unreadable' ? '记忆待核对'
+    : currentSynced ? '已同步' : '待同步';
+  const canManage = Boolean(status || canCorrect || onOpenWorld);
+  const sceneCount = setting?.scenes?.length || (setting?.time || setting?.location || setting?.environment ? 1 : 0);
+
   return (
-    <div className="wp2-memory h-full overflow-y-auto px-4 py-5">
+    <div className="wp2-memory" ref={panel} aria-label="作品记忆">
+      <div className="mem-flex mem-toolbar">
+        <span>{chapterNumber != null ? `第 ${chapterNumber} 章` : '作品记忆'}</span>
+        <b title={writingContext?.chapter_title}>{writingContext?.chapter_title}</b>
+        {canManage ? <button type="button" ref={manager} className="mem-flex mem-push" title="记忆管理"
+          aria-label={`记忆管理，${statusLabel}`} aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen(!toolsOpen)}>
+          <span>{statusLabel}</span><Settings2 size={15} />
+        </button> : <span className="mem-push">{statusLabel}</span>}
+      </div>
+      <div className={toolsOpen ? 'mem-tools' : undefined}>
+        {status && <MemoryUpgradePanel key={`upgrade-${storyId}-${chapterId}`} showActions={toolsOpen}
+          storyId={storyId} chapterId={chapterId} chapterNumber={chapterNumber}
+          sourceDigest={writingContext?.source_digest} status={status} onChanged={() => void load()} />}
+        {toolsOpen && canCorrect && <MemoryCorrectionSection
+          key={`${storyId}-${chapterId}`} storyId={storyId} chapterId={chapterId} chapterNumber={chapterNumber}
+          open={correctionsOpen} onToggle={() => setCorrectionsOpen(!correctionsOpen)}
+          sourceDigest={writingContext?.source_digest} onChanged={() => void load()} />}
+        {toolsOpen && onOpenWorld && <>
+          <button type="button" className="mem-flex mem-tool" aria-expanded={worldOpen}
+            onClick={() => setWorldOpen(!worldOpen)}>
+            <Globe2 size={14} />世界观设定集<ChevronRight size={14} className="mem-push" />
+          </button>
+          {worldOpen && <div className="mem-world">
+            <button type="button" onClick={() => onOpenWorld('overview')}>全书概览</button>
+            <button type="button" onClick={() => onOpenWorld('persons')}>人物档案</button>
+            <button type="button" onClick={() => onOpenWorld('foreshadowing')}>剧情与伏笔</button>
+            <button type="button" onClick={() => onOpenWorld('analysis')}>全书记忆同步</button>
+          </div>}
+        </>}
+      </div>
       {/* ── 边写边召回：光标上下文 → 相关记忆 ── */}
       <RecallPanel
         recall={recall ?? null}
@@ -299,18 +347,6 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         </div>
       )}
 
-      <div className="wp2-memory-heading">
-        <h2>{chapterNumber != null ? `第 ${chapterNumber} 章 · 作品记忆` : '作品记忆'}</h2>
-        <span>{loading ? '读取中…' : writingContext?.memory_status === 'legacy' ? '旧版提取'
-          : writingContext?.memory_status === 'review_pending' ? '复核待完成'
-          : writingContext?.memory_status === 'light' ? '轻量记忆'
-          : writingContext?.memory_status === 'source_changed' ? '正文已变化'
-          : currentSynced ? '已同步' : '待同步'}</span>
-      </div>
-      {writingContext?.memory_status && <MemoryUpgradePanel key={`upgrade-${storyId}-${chapterId}`}
-        storyId={storyId} chapterId={chapterId} chapterNumber={chapterNumber}
-        sourceDigest={writingContext.source_digest} status={writingContext.memory_status} onChanged={() => void load()} />}
-
       {/* 本章未同步只作状态提示：同步消耗 AI 额度，保持手动触发，不抢视觉 */}
       {memoryReady && !currentSynced && chapterId && (
         <p className="mt-2 flex items-center gap-1.5 text-[11px] leading-4 text-[var(--c-text-mute)]">
@@ -327,71 +363,27 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
       {loading && <p role="status" className="wp2-memory-empty"><Loader2 size={14} className="inline animate-spin" /> 正在加载本章记忆…</p>}
       {loadError && !loading && <p role="alert" className="wp2-memory-empty">部分记忆加载失败。<button type="button" onClick={() => void load()} className="text-[var(--c-brand)] underline">重试</button></p>}
 
-      {!loading && writingContext && (
-        <section className="wp2-memory-card">
-          <div className="wp2-memory-card-head">
-            <h3>本章出场人物</h3>
-            <span>{writingContext.current_characters_known === false ? '待同步' : `${writingContext.current_characters.length} 条人物记录${writingContext.presence_review_needed ? ' · 名单待核对' : ''}`}</span>
-          </div>
-          {writingContext.current_characters.length === 0 ? <p className="wp2-memory-empty">{writingContext.current_characters_known === false ? '本章人物出场记录尚未同步。' : '本章暂无已抽取的人物记忆。'}</p> : (
-            <div>
-              {writingContext.current_characters.map((c, i) => (
-                <div key={`${c.name}-${i}`}>
-                  <button type="button" onClick={() => c.is_local_unresolved ? undefined : setSnapName(c.name)} className="wp2-memory-character" title={c.is_local_unresolved ? '本章未实名参与者' : `查看「${c.name}」现状`} disabled={c.is_local_unresolved}>
-                    <span className="wp2-memory-tag character">{c.role_tag || '角色'}</span>
-                    <span className="wp2-memory-copy"><strong>{c.display_name || c.name}</strong><span> · {c.display_summary || c.summary || '暂无人物摘要，点击查看已记录的事实。'}</span></span>
-                  </button>
-                  {c.is_local_unresolved && <details className="wp2-affect-proof">
-                    <summary>查看本章原句</summary>
-                    {!!c.local_aliases?.length && <small>本章称呼补充：{c.local_aliases.join('、')}</small>}
-                    <p>{c.local_evidence}</p>
-                    <small>身份尚未确认；同称呼不代表其他章节的同一个人。</small>
-                  </details>}
-                  <ChapterAffectTags key={`${chapterId}-${c.name}`} character={c} />
-                  <button type="button" className="wp2-memory-correct-link" aria-label={`纠正${c.display_name || c.name}的本章记忆`}
-                    onClick={() => setCorrectingCharacter({ name: c.name, text: c.display_summary || '' })}>纠正本章记忆</button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {!loading && writingContext && (
-        <section className="wp2-memory-card">
-          <div className="wp2-memory-card-head">
-            <h3>当前有效伏笔</h3>
-            <span>{currentSynced ? `${pendingFs.length} 条活跃` : pendingFs.length > 0 ? `${pendingFs.length} 条记录 · 待更新` : '待同步'}</span>
-          </div>
-          <div>
-            {pendingFs.length === 0 && <p className="wp2-memory-empty">{currentSynced ? '当前提取未识别到待回收伏笔。' : '本章伏笔记录尚未同步。'}</p>}
-            {pendingFs.slice(0, 3).map((f, i) => {
-              const age = f.age_chapters ?? 0;
-              const ageClass = age >= 20
-                ? 'bg-[color-mix(in_srgb,var(--c-danger)_8%,var(--c-surface))] text-[var(--c-danger)]'
-                : age >= 10
-                  ? 'bg-[color-mix(in_srgb,var(--c-warning)_8%,var(--c-surface))] text-[color-mix(in_srgb,var(--c-warning)_70%,var(--c-text))]'
-                  : 'bg-[var(--c-brand-faint)] text-[var(--c-brand)]';
-              return (
-                <div key={f.uuid} className="wp2-memory-row">
-                  <span className="wp2-memory-tag clue">伏笔 #{i + 1}</span>
-                  <span className="wp2-memory-copy"><strong>{f.name}</strong>{f.summary && <span> · {f.summary}</span>}<span className={`wp2-memory-age ${ageClass}`}>{formatAge(f.age_chapters)}</span></span>
-                </div>
-              );
-            })}
-          </div>
-          {pendingFs.length > 0 && <TextAction onClick={() => onOpenAnalysis?.('foreshadowing')}>查看全部伏笔</TextAction>}
-        </section>
-      )}
-
-      {!loading && writingContext && (
-        <section className="wp2-memory-card">
-          <div className="wp2-memory-card-head">
-            <h3>时空与环境设定</h3>
-          </div>
-          <ChapterSceneSettings key={`${chapterId}-${refreshKey ?? 0}`} setting={setting} />
-        </section>
-      )}
+      {!loading && writingContext && (memoryReady || hasMemoryDetails) && <>
+        <MemoryGroup title="出场人物" icon={Users}
+          count={!peopleKnown ? '待同步' : characters.length + (writingContext.presence_review_needed ? ' · 名单待核对' : '')}>
+          {characters.length === 0 && <p>{peopleKnown ? '本章暂无已抽取的人物记忆。' : '本章人物出场记录尚未同步。'}</p>}
+          {characters.map((c, i) => <MemoryPerson key={`${chapterId}-${c.name}-${i}`} character={c}
+            onLocate={onLocateQuote} onSnapshot={() => setSnapName(c.name)}
+            onCorrect={() => setCorrection({ kind: 'character', name: c.display_name || c.name,
+              key: c.name, text: c.display_summary || c.summary || '' })} />)}
+        </MemoryGroup>
+        <MemoryGroup title="待回收伏笔" icon={Bookmark}
+          count={currentSynced ? pendingFs.length : pendingFs.length ? pendingFs.length + ' · 待更新' : '待同步'}>
+          {pendingFs.length === 0 && <p>{currentSynced ? '当前提取未识别到待回收伏笔。' : '本章伏笔记录尚未同步。'}</p>}
+          {pendingFs.map((item, i) => <MemoryClue key={item.uuid || i} item={item} chapterNumber={chapterNumber}
+            onGoChapter={onGoChapter} onCorrect={() => setCorrection({
+              kind: 'foreshadowing', key: item.uuid, name: item.name, text: item.summary || '',
+            })} />)}
+        </MemoryGroup>
+        <MemoryGroup title="场景记录" icon={MapPin} count={setting?.source === 'unsynced' ? '待同步' : sceneCount}>
+          <ChapterSceneSettings key={`${chapterId}-${refreshKey ?? 0}`} setting={setting} onLocate={onLocateQuote} />
+        </MemoryGroup>
+      </>}
 
       {!loading && !loadError && !memoryReady && !hasMemoryDetails && (
         <div className="py-10 text-center">
@@ -407,62 +399,33 @@ export default function MemoryDashboard({ storyId, chapterId, chapterNumber, onO
         </div>
       )}
 
-      {(memoryReady || totalFs > 0) && (
-      <MemoryCorrectionSection key={`${storyId}-${chapterId}`} storyId={storyId} chapterId={chapterId} chapterNumber={chapterNumber}
-        sourceDigest={writingContext?.source_digest} onChanged={() => void load()} />
+      {canManage && <button type="button" className="mem-flex mem-bottom" onClick={() => {
+        setToolsOpen(true);
+        setCorrectionsOpen(canCorrect);
+        manager.current?.focus({ preventScroll: true });
+        if (panel.current) panel.current.scrollTop = 0;
+      }}>
+        <NotebookPen size={14} />记忆勘误与管理<ChevronRight className="mem-push" size={14} />
+      </button>}
+      {onOpenAnalysis && (hasForeshadowing || pendingFs.length > 0) && (
+        <button type="button" className="mem-flex mem-bottom" onClick={() => onOpenAnalysis('foreshadowing')}>
+          <Bookmark size={14} />查看全部伏笔<ArrowRight className="mem-push" size={14} />
+        </button>
       )}
-      {correctingCharacter && <MemoryCorrectionEditor key={`${chapterId}-${correctingCharacter.name}`} storyId={storyId} name={correctingCharacter.name}
-        initialText={correctingCharacter.text} chapterId={chapterId} chapterNumber={chapterNumber}
-        sourceDigest={writingContext?.source_digest} onClose={() => setCorrectingCharacter(null)} onSaved={() => void load()} />}
-
+      {correction && <MemoryCorrectionEditor key={`${chapterId}-${correction.kind}-${correction.key}`}
+        storyId={storyId} name={correction.name} kind={correction.kind} entityKey={correction.key}
+        initialText={correction.text} chapterId={chapterId} chapterNumber={chapterNumber}
+        sourceDigest={writingContext?.source_digest} onClose={() => setCorrection(null)} onSaved={() => void load()} />}
       {snapName && (
         <CharacterSnapshotPopover storyId={storyId} name={snapName} chapterNumber={chapterNumber} onClose={() => setSnapName(null)} />
-      )}
-
-      {onOpenWorld && (
-        <section className="mt-4 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface-soft)] p-3">
-          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-[var(--c-text-soft)]">
-            <Globe2 size={13} className="text-[var(--c-brand)]" />
-            <span>前往世界观设定集</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenWorld('overview')}
-              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
-            >
-              设定集总概
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenWorld('persons')}
-              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
-            >
-              人物档案
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenWorld('foreshadowing')}
-              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
-            >
-              伏笔与时间线
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenWorld('analysis')}
-              className="rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--c-text)] transition hover:border-[var(--c-brand)] hover:text-[var(--c-brand-hover)]"
-            >
-              全书记忆同步
-            </button>
-          </div>
-        </section>
       )}
     </div>
   );
 }
 
 /** 记忆勘误：作者查看并纠正 AI 抽取错的事实，勘误立即影响后续写作注入 */
-function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDigest, onChanged }: {
+function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDigest, onChanged, open, onToggle }: {
+  open: boolean; onToggle: () => void;
   storyId: number; chapterId: number | null; chapterNumber?: number | null; sourceDigest?: string; onChanged: () => void;
 }) {
   const [facts, setFacts] = useState<{
@@ -470,20 +433,21 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
     foreshadowing: (MemoryFact & { uuid: string })[];
   } | null>(null);
   const [corrections, setCorrections] = useState<MemoryFactCorrection[]>([]);
-  const [collapsed, setCollapsed] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [editing, setEditing] = useState<{ kind: 'character' | 'foreshadowing'; key: string; label: string; text: string; correctionId?: number | null } | null>(null);
 
   const load = useCallback(async () => {
     try {
+      setLoadFailed(false);
       const res = await listMemoryFacts(storyId, chapterNumber);
       setFacts({ characters: res.characters, foreshadowing: res.foreshadowing });
       setCorrections(res.corrections || []);
-    } catch { /* 静默 */ }
+    } catch { setLoadFailed(true); }
   }, [storyId, chapterNumber]);
 
   useEffect(() => {
-    if (!collapsed) void load();
-  }, [collapsed, load]);
+    if (open) void load();
+  }, [open, load]);
 
   const total = (facts?.characters.length ?? 0) + (facts?.foreshadowing.length ?? 0);
 
@@ -515,7 +479,7 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
           </span>
           {item.summary && <span className="mt-0.5 block line-clamp-2 text-[11px] leading-4 text-[var(--c-text-mute)]">{item.summary}</span>}
         </span>
-        <span className="flex shrink-0 items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
+        <span className="flex shrink-0 items-center gap-0.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100">
           {item.corrected && (
             <button
               type="button"
@@ -542,27 +506,20 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
   };
 
   return (
-    <section className="wp2-memory-card">
-      <button
-        type="button"
-        onClick={() => setCollapsed((v) => !v)}
-        className="flex w-full items-center gap-2 text-left"
-      >
-        <Wrench size={14} className="shrink-0 text-[var(--c-text-mute)]" />
-        <h3 className="m-0 text-[11px] font-bold text-[var(--c-text)]">记忆勘误</h3>
-        <span className="ml-auto text-[11px] tabular-nums text-[var(--c-text-mute)]">{total} 条</span>
-        <ArrowRight size={12} className={`shrink-0 text-[var(--c-text-mute)] transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+    <section>
+      <button type="button" aria-expanded={open} onClick={onToggle} className="mem-flex mem-tool">
+        <Wrench size={14} />记忆勘误
+        {facts && <small>{total} 条</small>}
+        <ChevronRight size={14} className="mem-push" />
       </button>
-      <p className="mt-1 text-[11px] leading-4 text-[var(--c-text-mute)]">
-        AI 抽取的记忆可能出错，纠正后立即影响后续写作
-      </p>
-      {!collapsed && (
+      {open && (
         <div className="mt-2">
-          {facts === null ? (
+          <p className="text-xs">纠正记忆会影响后续写作，不会改动正文。</p>
+          {loadFailed ? <p role="alert">读取勘误失败。<button type="button" onClick={() => void load()}>重试</button></p> : facts === null ? (
             <div className="flex items-center justify-center py-4 text-[var(--c-text-mute)]">
               <Loader2 size={14} className="animate-spin" />
             </div>
-          ) : total === 0 ? (
+          ) : total === 0 && corrections.length === 0 ? (
             <p className="py-3 text-center text-[11px] text-[var(--c-text-mute)]">还没有记忆事实，先同步作品</p>
           ) : (
             <>
@@ -591,14 +548,5 @@ function MemoryCorrectionSection({ storyId, chapterId, chapterNumber, sourceDige
         chapterId={chapterId} chapterNumber={chapterNumber} sourceDigest={sourceDigest}
         onClose={() => setEditing(null)} onSaved={() => { void load(); onChanged(); }} />}
     </section>
-  );
-}
-
-function TextAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button onClick={onClick} className="mt-2 inline-flex h-7 items-center gap-1 text-[11px] font-semibold text-[var(--c-brand)] transition hover:text-[var(--c-brand-hover)]">
-      {children}
-      <ArrowRight size={12} />
-    </button>
   );
 }

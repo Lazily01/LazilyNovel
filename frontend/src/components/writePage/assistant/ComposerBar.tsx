@@ -18,11 +18,10 @@ interface ComposerBarProps {
   sending: boolean;
   /** 引用模式下输入框占位文案区分 */
   hasQuote: boolean;
+  bookStyleName?: string;
   /** 风格模板名（选中后按钮展示） */
   styleTemplateName: string | null;
   onOpenStyle: () => void;
-  /** 300 字试笔：用不同声线各写一段开头，先选声线再写全章 */
-  onProbe?: () => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
@@ -36,9 +35,9 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
     onStop,
     sending,
     hasQuote,
+    bookStyleName = '本书文风',
     styleTemplateName,
     onOpenStyle,
-    onProbe,
     onKeyDown,
   },
   inputRef,
@@ -126,23 +125,13 @@ const ComposerBar = forwardRef<HTMLTextAreaElement, ComposerBarProps>(function C
         />
         {/* 工具行（输入框内部） */}
         <div className="wp2-chat-model-row">
-          {onProbe && (
-            <button
-              type="button"
-              onClick={onProbe}
-              title="300 字试笔：用不同声线各写一段开头，先选声线再写全章"
-              className="wp2-chat-model-btn wp2-prompt-button"
-            >
-              <span className="wp2-prompt-label">300字试笔</span>
-            </button>
-          )}
           <button
             onClick={onOpenStyle}
-            title="叠加模板（可选）：叠加在写章文风上"
-            aria-label={styleTemplateName ? `叠加模板：${styleTemplateName}` : '选择文风模板'}
+            title={styleTemplateName ? `本书文风 · ${bookStyleName} / 叠加模板 · ${styleTemplateName}` : bookStyleName}
+            aria-label={styleTemplateName || (bookStyleName === '本书文风' ? '选择文风模板' : bookStyleName)}
             className="wp2-chat-model-btn wp2-prompt-button"
           >
-            <span className="wp2-prompt-label">{styleTemplateName ? `叠加模板：${styleTemplateName}` : '叠加模板'}</span>
+            <span className="wp2-prompt-label">{styleTemplateName || bookStyleName}</span>
             <span className="wp2-prompt-chevron"><ChevronDown size={12} /></span>
           </button>
           <div className="wp2-model-picker" ref={pickerRef}>

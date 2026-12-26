@@ -2,13 +2,14 @@ import { useState, type ComponentProps } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GenWizardModal } from '../GenWizardModal';
-import { genMaterialsStream, genOutlineStream } from '../../../lib/api/chapters';
+import { aiChatStream, genMaterialsStream, genOutlineStream } from '../../../lib/api/chapters';
 import { getGenerationJob } from '../../../lib/api/generationJobs';
 import { saveStoryDraft } from '../../../lib/api/storyDrafts';
 import { listWritingPacks } from '../../../lib/api/writingPacks';
 import { LS_KEYS } from '../../../lib/persist';
 
 vi.mock('../../../lib/api/chapters', () => ({
+  aiChatStream: vi.fn(),
   genMaterialsStream: vi.fn(),
   genOutlineStream: vi.fn(),
 }));
@@ -83,13 +84,158 @@ describe('GenWizardModal background generation', () => {
   it('shows inherited meta in the header and keeps writing settings visible', () => {
     render(<SpyHost onConfirm={vi.fn()} />);
     expect(screen.getByRole('dialog')).toHaveClass('popup-wizard-form');
-    const meta = screen.getByLabelText('首页已选创作方向');
-    expect(meta).toHaveTextContent('读者 男频');
-    expect(meta).toHaveTextContent('篇幅 长篇');
-    expect(meta).toHaveTextContent('题材 悬疑');
+    expect(screen.getByRole('dialog')).toHaveTextContent('男频 · 长篇 · 悬疑 · 第三人称');
     expect(screen.getByText('写作设定')).toBeInTheDocument();
-    expect(screen.getByText('文风在开写前选')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '开篇切入方式' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '调整设定' }));
+    expect(screen.getByRole('group', { name: '开篇切入方式' })).toBeVisible();
     expect(screen.queryByRole('textbox', { name: '题材' })).not.toBeInTheDocument();
+  });
+
+  it('offers an explicit sample and retains pasted text when the picker is collapsed', async () => {
+    vi.mocked(listWritingPacks).mockResolvedValue({
+      styles: [{ id: 'fast', kind: 'styles', name: '悬疑推理', featured: true,
+        tags: ['悬疑'], sample_excerpt: '半夜有人敲了三下门。' }],
+    });
+    render(<WizardHost />);
+    const read = await screen.findByRole('button', { name: '同题试读' });
+    expect(screen.queryByText('半夜有人敲了三下门。')).not.toBeInTheDocument();
+    fireEvent.click(read);
+    expect(screen.getByText('半夜有人敲了三下门。')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '更换文风' }));
+    fireEvent.click(screen.getByRole('tab', { name: '贴样章学文风' }));
+    fireEvent.change(screen.getByLabelText('样章文本'), { target: { value: '自己的样章' } });
+    fireEvent.click(screen.getByRole('button', { name: '收起文风' }));
+    fireEvent.click(screen.getByRole('button', { name: '更换文风' }));
+    expect(screen.getByLabelText('样章文本')).toHaveValue('自己的样章');
+  });
+
+  function ideaReply(ideas: string[]) {
+    vi.mocked(aiChatStream).mockImplementationOnce(async function* () {
+      yield { event: 'delta', data: JSON.stringify({ ideas: ideas.map(idea => ({ label: idea, idea })) }) };
+      yield { event: 'done', data: '' };
+    });
+  }
+
+  it('uses the current input for suggestions, waits for direction selection and supports undo', async () => {
+    render(<WizardHost />);
+    const input = screen.getByRole('textbox', { name: '故事想法' });
+    fireEvent.change(input, { target: { value: '天文台确认' } });
+    vi.mocked(aiChatStream).mockImplementationOnce(async function* () {
+      yield { event: 'delta', data: '【时差】星光慢了' };
+      yield { event: 'delta', data: '一拍【时空】时间倒流【月球】有人寄来“月球来信”' };
+      yield { event: 'done', data: '' };
+    });
+    fireEvent.click(screen.getByRole('button', { name: /3 个故事方向/ }));
+    const direction = await screen.findByRole('button', { name: /星光慢了一拍/ });
+    expect(input).toHaveValue('天文台确认');
+    const request = vi.mocked(aiChatStream).mock.calls[0][0].messages[0].content;
+    expect(request).toContain('天文台确认');
+    expect(request).toContain('题材：悬疑');
+    expect(request).toContain('目标读者：男频');
+    expect(request).not.toContain('番茄');
+    fireEvent.click(direction);
+    expect(input).toHaveValue('星光慢了一拍');
+    ideaReply(['看星星的人']);
+    fireEvent.click(screen.getByRole('button', { name: '完善创意' }));
+    await waitFor(() => expect(input).toHaveValue('看星星的人'));
+    fireEvent.click(screen.getByRole('button', { name: '撤回' }));
+    expect(input).toHaveValue('星光慢了一拍');
+    fireEvent.click(screen.getByRole('button', { name: '撤回' }));
+    expect(input).toHaveValue('天文台确认');
+    expect(genOutlineStream).not.toHaveBeenCalled();
+  });
+
+  it('does not apply a late reply over manual typing or submit a plan during a request', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(aiChatStream).mockImplementationOnce(async function* () {
+      await gate;
+      yield { event: 'delta', data: '{"ideas":[{"label":"旧","idea":"迟到的建议"}]}' };
+      yield { event: 'done', data: '' };
+    });
+    render(<WizardHost />);
+    fireEvent.click(screen.getByRole('button', { name: '随机灵感' }));
+    const signal = vi.mocked(aiChatStream).mock.calls[0][0].signal;
+    expect(screen.getByRole('button', { name: /正在构思/ })).toBeDisabled();
+    const input = screen.getByRole('textbox', { name: '故事想法' });
+    fireEvent.change(input, { target: { value: '我刚输入的创意' } });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => { release(); await gate; });
+    expect(input).toHaveValue('我刚输入的创意');
+    expect(screen.getByRole('button', { name: /生成全书规划/ })).toBeEnabled();
+  });
+
+  it('keeps the input when a direction is missing and allows retry', async () => {
+    render(<WizardHost />);
+    ideaReply(['只有一条']);
+    fireEvent.click(screen.getByRole('button', { name: /3 个故事方向/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('原文已保留');
+    expect(screen.getByRole('textbox', { name: '故事想法' })).toHaveValue('一部悬疑长篇');
+    ideaReply(['新的灵感']);
+    fireEvent.click(screen.getByRole('button', { name: '随机灵感' }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '故事想法' })).toHaveValue('新的灵感'));
+  });
+
+  it('does not assume a platform and removes the model guess before confirmation', async () => {
+    vi.mocked(genOutlineStream).mockImplementationOnce(async function* () {
+      yield { event: 'delta', data: JSON.stringify({
+        title: '未指定平台', premise: '新创意', bible: { platform: '番茄' }, outline: [],
+      }) };
+    });
+    vi.mocked(genMaterialsStream).mockImplementationOnce(async function* () {
+      yield { event: 'done', data: '{}' };
+    });
+    const onConfirm = vi.fn<ConfirmHandler>();
+    render(<SpyHost onConfirm={onConfirm} />);
+    expect(screen.queryByText('发布平台')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '目标平台' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '调整设定' }));
+    const none = screen.getByRole('button', { name: '不指定' });
+    expect(none).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '起点' }));
+    fireEvent.click(none);
+    fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认建书并开写第 1 章' }));
+    expect(vi.mocked(genOutlineStream).mock.calls[0][0].platform).toBe('');
+    expect(vi.mocked(genOutlineStream).mock.calls[0][0].platform_pack_id).toBeUndefined();
+    expect(onConfirm.mock.calls[0][0].bible?.platform).toBe('');
+    expect(onConfirm.mock.calls[0][4]?.platform_pack_id).toBe('');
+  });
+
+  it('shows actual stage output, keeps it after backgrounding and cancels only after confirmation', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(genOutlineStream).mockImplementationOnce(async function* () {
+      yield { event: 'job', data: '643' };
+      yield { event: 'stage', data: 'premise' };
+      yield { event: 'plan_preview', data: JSON.stringify({ title: '午夜来信', premise: '一封寄给明天的信。' }) };
+      yield { event: 'stage', data: 'characters' };
+      yield { event: 'plan_preview', data: JSON.stringify({ people: [{ name: '周禾', role: '主角', goal: '找到送信人' }] }) };
+      yield { event: 'stage', data: 'rules_audit' };
+      await gate;
+    });
+    render(<WizardHost />);
+    fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
+    expect(await screen.findByText('周禾')).toBeVisible();
+    expect(screen.getByText('午夜来信')).toBeVisible();
+    expect(screen.getByText('核对设定与矛盾')).toHaveAttribute('aria-current', 'step');
+    expect(screen.queryByText(/字已输出/)).not.toBeInTheDocument();
+    expect(screen.queryByText('目标平台', { selector: 'dt' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看原始想法' }));
+    expect(screen.getByText('一部悬疑长篇', { selector: 'p' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '转入后台' }));
+    fireEvent.click(screen.getByRole('button', { name: '重新打开向导' }));
+    expect(await screen.findByText('周禾')).toBeVisible();
+    expect(genOutlineStream).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '取消生成' }));
+    fireEvent.click(screen.getByRole('button', { name: '继续生成' }));
+    expect(screen.getByText('午夜来信')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '取消生成' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认取消' }));
+    expect(vi.mocked(genOutlineStream).mock.calls[0][0].signal?.aborted).toBe(true);
+    await act(async () => { finish(); await gate; });
+    expect(await screen.findByRole('textbox', { name: '故事想法' })).toHaveValue('一部悬疑长篇');
   });
 
   it('does not let an old draft replace a newly submitted one-sentence idea', () => {
@@ -141,6 +287,7 @@ describe('GenWizardModal background generation', () => {
     });
 
     render(<WizardHost />);
+    fireEvent.click(screen.getByRole('button', { name: '调整设定' }));
     fireEvent.click(screen.getByRole('button', { name: '起点' }));
     const formPane = screen.getByRole('dialog').querySelector('.hwz-form-pane');
     fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
@@ -161,7 +308,7 @@ describe('GenWizardModal background generation', () => {
     expect(genMaterialsStream).toHaveBeenCalledTimes(1);
   });
 
-  it('confirms immediately without blocking on in-flight pre-generated materials', async () => {
+  it('opens a clear choice dialog when materials are still running and preserves auto-write count', async () => {
     localStorage.setItem(LS_KEYS.genWizardDraft, JSON.stringify({
       prompt: '一部悬疑长篇', length: '长篇',
       outline: {
@@ -190,9 +337,15 @@ describe('GenWizardModal background generation', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('等待材料的规划'));
     await waitFor(() => expect(genMaterialsStream).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole('button', { name: '没问题，开始写正文' }));
+    fireEvent.click(screen.getByRole('button', { name: '写前3章' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认建书并连写前 3 章' }));
+    expect(await screen.findByRole('heading', { name: '角色档案还在后台准备中' })).toBeVisible();
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '先进稿纸，就绪后自动写前 3 章' }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     expect(onConfirm.mock.calls[0][1]).toBeNull();
+    expect(onConfirm.mock.calls[0][4]?.auto_write_chapters).toBe(3);
     expect(capturedSignal?.aborted).toBe(true);
   });
 
@@ -252,6 +405,7 @@ describe('GenWizardModal background generation', () => {
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
     try {
       render(<WizardHost />);
+      fireEvent.click(screen.getByRole('button', { name: '调整设定' }));
       fireEvent.click(screen.getByRole('button', { name: '起点' }));
       fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
       await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('12字已输出'));
@@ -300,7 +454,7 @@ describe('GenWizardModal background generation', () => {
     render(<WizardHost resumeDraftOnMount />);
 
     expect(screen.getByRole('dialog')).toHaveTextContent('135字已输出');
-    expect(screen.getByRole('dialog')).toHaveTextContent('撰写规划正文（已 135 字）');
+    expect(screen.getByText('撰写规划正文')).toBeVisible();
     expect(screen.getByText('后台仍在生成')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '返回工作台' })).toBeInTheDocument();
     expect(screen.queryByText('关闭弹窗后继续生成 · 请保持网页打开')).not.toBeInTheDocument();
@@ -324,7 +478,7 @@ describe('GenWizardModal background generation', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('已有规划'));
 
     const adjust = screen.getByPlaceholderText(/女主戏份|前三章/);
-    const submit = screen.getByRole('button', { name: '重新整理规划' });
+    const submit = screen.getByRole('button', { name: '按意见微调' });
     expect(submit).toBeDisabled();
     fireEvent.change(adjust, { target: { value: '节奏更快' } });
     expect(submit).toBeEnabled();
@@ -352,8 +506,7 @@ describe('GenWizardModal background generation', () => {
     render(<WizardHost resumeDraftOnMount />);
     await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('已有规划'));
 
-    expect(screen.getByText('沿用已填设定，只按新的要求重写规划。')).toBeInTheDocument();
-    expect(screen.getByText(/先创建第 1 章/)).toBeInTheDocument();
+    expect(screen.getByText('先创建第 1 章，其余章节写作时按大纲逐步创建。微调会保留旧版便于撤销。')).toBeInTheDocument();
 
     const adjust = screen.getByRole('textbox', { name: '规划微调要求' });
     fireEvent.change(adjust, { target: { value: '前三章直接进主线' } });
@@ -369,6 +522,7 @@ describe('GenWizardModal background generation', () => {
       styles: [
         {
           id: 'tomato-fast',
+          featured: true,
           kind: 'styles',
           name: '番茄快节奏',
           desc: '开篇冲突、章末钩子',
@@ -407,9 +561,15 @@ describe('GenWizardModal background generation', () => {
 
     render(<SpyHost onConfirm={onConfirm} />);
 
-    // 包清单到手后按平台/读者自动推荐，表单只展示「规划参考文风」
+    fireEvent.click(screen.getByRole('button', { name: '调整设定' }));
+    fireEvent.click(screen.getByRole('button', { name: '番茄' }));
+    // 平台和文风独立选择。
     expect((await screen.findAllByText('番茄快节奏')).length).toBeGreaterThan(0);
-    expect(screen.getByText(/开篇 50 字内冲突/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '更换文风' }));
+    fireEvent.click(screen.getByRole('button', { name: '番茄快节奏' }));
+    expect(screen.getByText(/开篇 50 字内冲突/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '调整设定' }));
+    fireEvent.click(screen.getByRole('button', { name: '日常暗线' }));
     fireEvent.click(screen.getByRole('button', { name: '第一人称' }));
     fireEvent.click(screen.getByRole('button', { name: /生成全书规划/ }));
 
@@ -417,6 +577,7 @@ describe('GenWizardModal background generation', () => {
     expect(vi.mocked(genOutlineStream).mock.calls[0][0]).toMatchObject({
       style_pack_id: 'tomato-fast',
       platform_pack_id: 'tomato',
+      opening: '日常烟火带出暗线',
     });
     await waitFor(() => expect(genMaterialsStream).toHaveBeenCalled());
     expect(vi.mocked(genMaterialsStream).mock.calls[0][0]).toMatchObject({
@@ -424,14 +585,14 @@ describe('GenWizardModal background generation', () => {
       platform_pack_id: 'tomato',
     });
 
-    // 文风的最终选择在规划确认页底部，不再阻塞规划生成。
+    // 文风的最终选择在左栏，不再阻塞规划生成。
     expect(screen.getByText('写章文风')).toBeInTheDocument();
-    expect(screen.getByText('只影响写章，不重排规划')).toBeInTheDocument();
+    expect(screen.getByText('仅影响正文口吻，不会重排大纲。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '写前1章' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: '写前5章' }));
     expect(screen.getByRole('button', { name: '写前5章' })).toHaveAttribute('aria-pressed', 'true');
 
-    const confirm = await screen.findByRole('button', { name: '没问题，开始写正文' }, { timeout: 3000 });
+    const confirm = await screen.findByRole('button', { name: '确认建书并连写前 5 章' }, { timeout: 3000 });
     fireEvent.click(confirm);
 
     await waitFor(() => expect(onConfirm).toHaveBeenCalled());
@@ -456,6 +617,7 @@ describe('GenWizardModal background generation', () => {
       ],
     });
     render(<SpyHost onConfirm={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '调整设定' }));
     fireEvent.click(screen.getByRole('button', { name: '番茄' }));
     fireEvent.change(screen.getByPlaceholderText('自定义'), { target: { value: '1000' } });
     expect(await screen.findByText(/平台建议每章 2000-2400 字/)).toBeInTheDocument();
@@ -465,7 +627,7 @@ describe('GenWizardModal background generation', () => {
   it('does not require a style before generating the plan', async () => {
     render(<SpyHost onConfirm={vi.fn()} />);
     await waitFor(() => expect(listWritingPacks).toHaveBeenCalled());
-    expect(screen.getByText('规划参考文风')).toBeInTheDocument();
+    expect(screen.getByText('写作文风')).toBeVisible();
     expect(screen.getByRole('button', { name: /生成全书规划/ })).not.toBeDisabled();
   });
 

@@ -46,6 +46,7 @@ describe('BlueprintModal single-chapter story save', () => {
     render(
       <BlueprintModal open storyId={131} chapterNumber={1} onClose={vi.fn()} onOpenWorld={vi.fn()} />,
     );
+    fireEvent.click(await screen.findByRole('button', { name: '更多工具' }));
     fireEvent.click(await screen.findByTitle('第1章 开篇'));
     fireEvent.click(screen.getByRole('button', { name: '改写' }));
     const editor = screen.getByRole('textbox') as HTMLTextAreaElement;

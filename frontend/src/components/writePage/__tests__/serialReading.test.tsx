@@ -1,5 +1,7 @@
+import { ChapterPlanCard } from '../ChapterPlan';
+import PlanDraft from '../PlanDraft';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { render, fireEvent, screen, waitFor, act } from '@testing-library/react';
+import { render, fireEvent, screen, act } from '@testing-library/react';
 import ChapterV2Panel from '../ChapterV2Panel';
 import { resetAssistantStore } from '../assistantStore';
 const state = vi.fn(),
@@ -21,8 +23,8 @@ afterEach(() => {
 });
 for (const complete of [true, false]) {
   it('正文提交须收到完成事件 done=' + complete, async () => {
-    const commit = vi.fn(),
-      end = vi.fn();
+    const commit = vi.fn();
+    state.mockResolvedValueOnce({short_outline:[{id:'x',tag:'行动转折',text:'接上章'}]});
     vi.stubGlobal(
       'fetch',
       async () =>
@@ -32,33 +34,38 @@ for (const complete of [true, false]) {
           { headers: { 'Content-Type': 'text/event-stream' } },
         ),
     );
-    render(
-      <ChapterV2Panel mode="outline" storyId={1} chapterNumber={3} onCommitDraft={commit} onWriteEnd={end} />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: '一键直出' }));
-    fireEvent.click(screen.getByRole('button', { name: /一键直出第 3 章正文/ }));
-    await waitFor(() => expect(end).toHaveBeenCalled());
-    if (complete) expect(commit).toHaveBeenCalledWith(3, '完整一章');
-    else expect(commit).not.toHaveBeenCalled();
+    render(<PlanDraft target={{storyId:1,chapterNumber:3,id:7,version:1,html:'<p>原文</p>',original:'原文'}}
+      onAdopt={commit} onClose={vi.fn()} />);
+    if (complete) {
+      await screen.findByText('完整一章');
+      expect(commit).not.toHaveBeenCalled();
+      expect(screen.getByText('原文')).toBeVisible();
+      fireEvent.click(screen.getByRole('button',{name:'采纳并替换正文'}));
+      expect(commit).toHaveBeenCalledWith('完整一章');
+    } else {
+      await screen.findByRole('alert');
+      expect(screen.getByRole('button',{name:'采纳并替换正文'})).toBeDisabled();
+      expect(commit).not.toHaveBeenCalled();
+    }
   });
 }
 it('空白章不继承补充要求', async () => {
   state.mockResolvedValueOnce({ chapter: 2, short_outline: [], guidance: '只在第二章出现' });
   generate.mockResolvedValue({ items: [] });
-  const view = render(<ChapterV2Panel mode="outline" storyId={1} chapterNumber={2} />);
+  const view = render(<ChapterPlanCard storyId={1} chapterNumber={2} />);
   await screen.findByDisplayValue('只在第二章出现');
-  await act(async () => view.rerender(<ChapterV2Panel mode="outline" storyId={1} chapterNumber={3} />));
+  await act(async () => view.rerender(<ChapterPlanCard storyId={1} chapterNumber={3} />));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /生成细纲/ })));
   expect(generate).toHaveBeenCalledWith(1, 3, '');
 });
 it('丢弃其他章节迟到的细纲', async () => {
   let resolve!: (value: unknown) => void;
   generate.mockReturnValueOnce(new Promise((r) => (resolve = r)));
-  const view = render(<ChapterV2Panel mode="outline" storyId={1} chapterNumber={2} />);
-  fireEvent.click(screen.getByRole('button', { name: /生成细纲/ }));
-  await act(async () => view.rerender(<ChapterV2Panel mode="outline" storyId={1} chapterNumber={3} />));
+  const view = render(<ChapterPlanCard storyId={1} chapterNumber={2} />);
+  fireEvent.click(await screen.findByRole('button', { name: /生成细纲/ }));
+  await act(async () => view.rerender(<ChapterPlanCard storyId={1} chapterNumber={3} />));
   await act(async () => resolve({ items: [{ id: 'x', tag: '原目标', text: '上章的细纲' }] }));
-  expect(screen.queryByDisplayValue('上章的细纲')).toBeNull();
+  expect(screen.queryByText('上章的细纲')).toBeNull();
 });
 
 it('显示已保存的三章报告，切章后收起', async () => {

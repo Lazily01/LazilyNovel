@@ -26,8 +26,10 @@ describe('本章记忆卡片', () => {
   it('显示真实人物摘要，点击后仍打开角色现状弹窗', async () => {
     vi.mocked(getWritingContext).mockResolvedValue(context(10, '林澈'));
     render(<MemoryDashboard storyId={134} chapterId={10} chapterNumber={3} />);
-    expect(await screen.findByText('1 条人物记录')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /林澈.*已有角色摘要/ }));
+    expect(await screen.findByRole('heading', { name: /出场人物.*1/ })).toBeVisible();
+    expect(screen.getByText('已有角色摘要')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '林澈' }));
+    fireEvent.click(screen.getByRole('button', { name: '查看人物档案' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('林澈现状');
   });
 
@@ -50,7 +52,7 @@ describe('本章记忆卡片', () => {
     vi.mocked(getWritingContext).mockResolvedValue({ ...context(10, ''), current_characters: [], current_characters_known: false });
     render(<MemoryDashboard storyId={134} chapterId={10} chapterNumber={3} />);
     expect(await screen.findByText('本章人物出场记录尚未同步。')).toBeInTheDocument();
-    expect(screen.queryByText('0 条人物记录')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /出场人物.*待同步/ })).toBeVisible();
   });
 
   it('章节刷新后升级与勘误入口各保留一组', async () => {
@@ -58,9 +60,11 @@ describe('本章记忆卡片', () => {
     const view = render(<MemoryDashboard storyId={148} chapterId={10} chapterNumber={1} />);
     await screen.findByText('宁安');
     view.rerender(<MemoryDashboard storyId={148} chapterId={10} chapterNumber={1} refreshKey={1} />);
+    expect(screen.queryByRole('button', { name: '历史与恢复' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /记忆管理，/ }));
     await waitFor(() => expect(screen.getAllByRole('button', { name: '记忆版本与升级' })).toHaveLength(1));
     expect(screen.getAllByRole('button', { name: '历史与恢复' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: /记忆勘误/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: '记忆勘误' })).toHaveLength(1);
   });
 
   it('三张卡使用真实身份标签和环境数据，不显示角色消失预警', async () => {
@@ -72,10 +76,12 @@ describe('本章记忆卡片', () => {
     });
     render(<MemoryDashboard storyId={134} chapterId={10} chapterNumber={3} />);
     expect(await screen.findByText('主角')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '本章出场人物' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '当前有效伏笔' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '时空与环境设定' })).toBeInTheDocument();
-    expect(screen.getByText('伏笔 #1')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /出场人物/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /待回收伏笔/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /场景记录/ })).toBeInTheDocument();
+    expect(screen.queryByText('信中的线索未解答')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /旧信.*第 2 章/ }));
+    expect(screen.getByText('信中的线索未解答')).toBeVisible();
     expect(screen.getByText('晨光铺在出口坡道上。')).toBeInTheDocument();
     expect(screen.queryByText('完整档案')).not.toBeInTheDocument();
     expect(screen.queryByText('角色消失预警')).not.toBeInTheDocument();
@@ -84,7 +90,8 @@ describe('本章记忆卡片', () => {
   it('旧数据没有身份和环境时显示缺省状态，不填示例', async () => {
     vi.mocked(getWritingContext).mockResolvedValue(context(10, '未设身份的人物'));
     render(<MemoryDashboard storyId={134} chapterId={10} chapterNumber={3} />);
-    expect(await screen.findByText('角色', { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText('未设身份的人物')).toBeVisible();
+    expect(screen.queryByText('角色', { exact: true })).toBeNull();
     expect(screen.getByText('本章暂无环境记录。')).toBeInTheDocument();
     expect(screen.queryByText('主角', { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText('故人', { exact: true })).not.toBeInTheDocument();
@@ -120,9 +127,48 @@ describe('本章记忆卡片', () => {
     render(<MemoryDashboard storyId={134} chapterId={10} chapterNumber={3} />);
     expect(await screen.findByText('司机')).toBeInTheDocument();
     expect(screen.getByText('未实名')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /未实名.*司机/ })).toBeDisabled();
-    fireEvent.click(screen.getByText('查看本章原句'));
+    fireEvent.click(screen.getByRole('button', { name: /司机.*未实名/ }));
+    expect(screen.queryByRole('button', { name: '查看人物档案' })).toBeNull();
     expect(screen.getByText('司机走到桥头。')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('人物和伏笔用真实章节定位，作者说明不作为原句', async () => {
+    const locate = vi.fn(), go = vi.fn();
+    vi.mocked(getWritingContext).mockResolvedValue({
+      ...context(10, '林澈'), chapter_title: '旧信', memory_status: 'light',
+      current_characters: [{ name: '林澈', summary: '手里拿着信',
+        emotions: [{ label: '紧张', basis: 'behavior', evidence: '他手心湿透了。' }],
+        attitudes: [{ target: '远山', label: '友好', basis: 'author', evidence: '', author_note: '只在本章友好' }],
+      }],
+      pending_foreshadowing: [{ name: '旧邮票', uuid: 'abc', appeared_chapter: 1, age_chapters: 2, summary: '第1章埋下：邮票上没有邮戳。' }],
+    });
+    render(<MemoryDashboard storyId={134} chapterId={10} chapterNumber={3} onLocateQuote={locate} onGoChapter={go} />);
+    expect(await screen.findByText('旧信')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /紧张，查看原句/ }));
+    fireEvent.click(screen.getByRole('button', { name: '定位原文' }));
+    expect(locate).toHaveBeenCalledWith('他手心湿透了。');
+    fireEvent.click(screen.getByRole('button', { name: /友好，查看作者说明/ }));
+    expect(screen.getByText('只在本章友好')).toBeVisible();
+    expect(screen.queryByText('定位原文')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /旧邮票/ }));
+    expect(screen.getByText('邮票上没有邮戳。')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '回看第 1 章' }));
+    expect(go).toHaveBeenCalledWith(1);
+    fireEvent.click(screen.getByRole('button', { name: '纠正伏笔' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('这条纠正对全书生效');
+  });
+
+  it('收起管理时保留正文变更提醒，折叠分组后可再次查看', async () => {
+    vi.mocked(getWritingContext).mockResolvedValue({ ...context(10, '林澈'), memory_status: 'source_changed' });
+    render(<MemoryDashboard storyId={134} chapterId={10} chapterNumber={3} />);
+    expect(await screen.findByText('正文已变化，记忆需要更新')).toBeVisible();
+    const fold = screen.getByRole('button', { name: /出场人物/ });
+    fireEvent.click(fold);
+    expect(screen.getByText('林澈')).not.toBeVisible();
+    fireEvent.click(fold);
+    expect(screen.getByText('林澈')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '纠正林澈的本章记忆' }));
+    expect(screen.getByRole('textbox', { name: '作者永久设定' })).toHaveValue('已有角色摘要');
   });
 });

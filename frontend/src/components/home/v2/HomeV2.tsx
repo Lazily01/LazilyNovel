@@ -2,7 +2,7 @@
  * 首页 v2 · 懒人写作连载工作台 (Panda Workbench v5 规范)
  * 双栏架构：
  * 左主栏：问候横幅 -> 连载正文断点卡片 (带严格 3 行摘录/上次写到这里/继续写) -> 灵感打字机开书 Dock (4帧眨眼小熊猫) -> 最近书架
- * 右副栏：副笔头像卡 -> 副笔便签随时记 (实时暂存/字数/交由副笔) -> 创作动态与任务卡 (正在跑的排最前 + 最近搞的 + 全部弹窗) -> 写之前瞄一眼 (最多3个 + 全部弹窗)
+ * 右副栏：副笔头像卡 -> 副笔便签随时记 (实时暂存/字数/交由副笔) -> 创作动态与任务卡 (正在跑的排最前 + 最近搞的 + 全部弹窗)
  * 适配有新书连载与新作者空白态两种模式，数据真实联通。
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -19,7 +19,7 @@ import {
 import { toast } from 'sonner';
 import { fetchDashboardStats, type Story, type DashboardStats } from '../../../lib/api';
 import { listChapters, type Chapter } from '../../../lib/api/chapters';
-import { getGraphStatus, listForeshadowing, listTasks, type GraphStatus, type ForeshadowingItem } from '../../../lib/api/stories';
+import { getGraphStatus, listTasks, type GraphStatus } from '../../../lib/api/stories';
 import { listGenerationJobs } from '../../../lib/api/generationJobs';
 import { listStoryDrafts } from '../../../lib/api/storyDrafts';
 import { getScriptOutline } from '../../../lib/api/scriptWriting';
@@ -155,10 +155,8 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
 
   // 连载主卡数据：章节列表与最新一章断点
   const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [factsState, setFactsState] = useState<'loading' | 'ready' | 'error'>('loading');
-  // 记忆状态与伏笔数据
+  // 记忆状态
   const [memoryStatus, setMemoryStatus] = useState<GraphStatus | null>(null);
-  const [foreshadowings, setForeshadowings] = useState<ForeshadowingItem[]>([]);
 
   // 灵感打字机状态
   const [ideaText, setIdeaText] = useState('');
@@ -188,9 +186,8 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   // 创作动态与任务（正在跑的在最前 + 最近搞的在后）
   const [activities, setActivities] = useState<ActivityItem[]>([]);
 
-  // 弹窗状态：全部任务弹窗 / 全部伏笔弹窗
+  // 弹窗状态：全部任务弹窗
   const [showAllTasksModal, setShowAllTasksModal] = useState(false);
-  const [showAllForeshadowingModal, setShowAllForeshadowingModal] = useState(false);
   const [activityFilter, setActivityFilter] = useState<ActivityCategory | 'all'>('all');
 
   // 1. 加载统计
@@ -207,8 +204,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
     let active = true;
     setChapters([]);
     setMemoryStatus(null);
-    setForeshadowings([]);
-    setFactsState('loading');
     if (!latest) return () => { active = false; };
     listChapters(latest.id, { withContent: true })
       .then((items) => { if (active) setChapters(items); })
@@ -216,13 +211,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
     getGraphStatus(latest.id)
       .then((value) => { if (active) setMemoryStatus(value); })
       .catch(() => { /* 未检查不能显示已就绪 */ });
-    listForeshadowing(latest.id)
-      .then((result) => {
-        if (!active) return;
-        setForeshadowings(result.foreshadowing ?? []);
-        setFactsState('ready');
-      })
-      .catch(() => { if (active) setFactsState('error'); });
     return () => { active = false; };
   }, [latest?.id]);
 
@@ -521,8 +509,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
   const filteredTaskCount = activityFilter === 'all'
     ? activities.length
     : taskSections.find((section) => section.key === activityFilter)?.items.length ?? 0;
-  // 伏笔区仅展示前 3 项，超过在右上角点击「全部」查看
-  const visibleForeshadowings = foreshadowings.slice(0, 3);
 
   // 若无本地缓存且初次加载中，展示书卷感微加载，避免闪现新作者空白态
   if (shelf.loading && stories.length === 0) {
@@ -989,60 +975,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
               )}
             </article>
 
-            {/* 3. 写之前，瞄一眼 (最多展示 3 项，超过显示「全部」入口) */}
-            <article className="wb-pre-write-notes">
-              <div className="wb-notes-header">
-                <h2>写之前，瞄一眼</h2>
-                {foreshadowings.length > 3 ? (
-                  <button
-                    type="button"
-                    className="wb-view-all-btn"
-                    onClick={() => setShowAllForeshadowingModal(true)}
-                  >
-                    全部 ({foreshadowings.length}) →
-                  </button>
-                ) : (
-                  <span className="wb-notes-count-tag">
-                    {latest ? `${foreshadowings.length} 项` : '待开启'}
-                  </span>
-                )}
-              </div>
-
-              {latest ? (
-                <div>
-                  {visibleForeshadowings.length > 0 ? (
-                    visibleForeshadowings.map((f) => (
-                      <div key={f.uuid} className="wb-note-card">
-                        <span className="wb-note-tag">
-                          伏笔提醒 · {({ pending: '待回收', paid_off: '已回收', resolved: '已回收', dropped: '已放弃', planted: '已埋设', hinted: '待回收' }[f.latest_status] ?? '待确认')}
-                        </span>
-                        <h3>{f.name}</h3>
-                        <p>{f.summary}</p>
-                        <button
-                          type="button"
-                          className="wb-note-link-btn"
-                          onClick={() => openBookWorld(latest.id, 'foreshadowing')}
-                        >
-                          查看世界观
-                          <ArrowRight size={12} />
-                        </button>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="wb-empty-notes-notice">
-                      {factsState === 'loading' ? '正在读取伏笔记录…' : factsState === 'error' ? '伏笔加载失败，请进入世界观重试。' : '暂无伏笔记录，分析章节后会显示在这里。'}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="wb-empty-notes-notice">
-                  <p>
-                    第一部作品开始创作后，全书伏笔跟踪、剧情节拍提醒与角色状态断言都会收录在这里，随时提醒你不崩人设、不漏伏笔。
-                  </p>
-                </div>
-              )}
-            </article>
-
             <div className="wb-quiet-footer-note">
               {latest ? '不急，写好眼前这一段。' : '不急，故事总有开头。'}
             </div>
@@ -1162,51 +1094,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
             <div className="wb-task-modal-foot">
               <span>{activityFilter === 'all' ? `显示全部 ${filteredTaskCount} 项` : `显示${taskSections.find((section) => section.key === activityFilter)?.title} ${filteredTaskCount} 项`}</span>
               <span>点击上方分类筛选</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 弹窗：写之前瞄一眼 · 全部伏笔与提醒 */}
-      {showAllForeshadowingModal && (
-        <div
-          className="wb-modal-backdrop"
-          onClick={() => setShowAllForeshadowingModal(false)}
-        >
-          <div className="wb-modal-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="wb-modal-head">
-              <div className="wb-modal-title">
-                <span>写之前，瞄一眼 · 全部伏笔</span>
-                <span className="wb-modal-badge">{foreshadowings.length} 项</span>
-              </div>
-              <button
-                className="wb-modal-close"
-                onClick={() => setShowAllForeshadowingModal(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="wb-modal-body">
-              {foreshadowings.map((f) => (
-                <div key={f.uuid} className="wb-note-card">
-                  <span className="wb-note-tag">
-                    伏笔提醒 · {({ pending: '待回收', paid_off: '已回收', resolved: '已回收', dropped: '已放弃', planted: '已埋设', hinted: '待回收' }[f.latest_status] ?? '待确认')}
-                  </span>
-                  <h3>{f.name}</h3>
-                  <p style={{ WebkitLineClamp: 'unset' }}>{f.summary}</p>
-                  <button
-                    type="button"
-                    className="wb-note-link-btn"
-                    onClick={() => {
-                      setShowAllForeshadowingModal(false);
-                      openBookWorld(latest?.id, 'foreshadowing');
-                    }}
-                  >
-                    前往世界观查看完整证据链
-                    <ArrowRight size={12} />
-                  </button>
-                </div>
-              ))}
             </div>
           </div>
         </div>

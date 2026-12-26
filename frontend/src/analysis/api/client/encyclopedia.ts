@@ -14,7 +14,7 @@ export function fetchEncyclopediaEntries(
   sort?: string,
   chapterStart?: number,
   chapterEnd?: number,
-): Promise<{ entries: { name: string; type: string; category: string; definition: string; first_chapter: number; parent?: string | null; depth?: number; chapter_count?: number }[] }> {
+): Promise<{ entries: { name: string; type: string; category: string; definition: string; first_chapter: number; last_chapter?: number; tier?: string; parent?: string | null; depth?: number; chapter_count?: number }[] }> {
   const params: string[] = []
   // 分类名来自后端对 LLM 抽取结果的归类（自由中文文本），可能含 & / # / +。
   // 不编码时 & 会裂成两个查询参数、# 会截断 URL —— 两者都是静默返回错误结果。

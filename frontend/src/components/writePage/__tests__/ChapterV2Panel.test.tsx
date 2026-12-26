@@ -1,3 +1,4 @@
+import { ChapterPlanCard, ChapterPlanButton } from '../ChapterPlan';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -62,7 +63,7 @@ describe('ChapterV2Panel', () => {
     mockListLLMEndpoints.mockResolvedValue([]);
   });
 
-  it('生成短细纲、允许编辑并切换一键直出模式', async () => {
+  it('生成短细纲，编辑确认后同步到助手入口', async () => {
     mockGenerateShortOutline.mockResolvedValue({
       chapter: 2,
       title: '碎表',
@@ -74,16 +75,24 @@ describe('ChapterV2Panel', () => {
       ],
     });
 
-    render(<ChapterV2Panel mode="outline" storyId={7} chapterNumber={2} />);
-    fireEvent.click(screen.getByRole('button', { name: /生成细纲/ }));
+    render(<><ChapterPlanCard storyId={7} chapterNumber={2} /><ChapterPlanButton storyId={7} chapterNumber={2} /></>);
+    fireEvent.click(await screen.findByRole('button', { name: '生成细纲' }));
+    fireEvent.click(await screen.findByRole('button',{name:'编辑'}));
 
     await waitFor(() => {
       expect(screen.getByDisplayValue('拆开怀表发现刻字')).toBeInTheDocument();
     });
     expect(screen.getByText(/防剧透参考/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '一键直出' }));
-    expect(screen.getByRole('button', { name: /一键直出第 2 章正文/ })).toBeInTheDocument();
+    mockSaveShortOutline.mockImplementationOnce(async (_id, _n, data) => ({ok:true, ...data}));
+    fireEvent.click(screen.getByRole('button', {name:'添加一条 (2/6)'}));
+    fireEvent.change(screen.getByLabelText('第 3 条细纲'),{target:{value:'收好怀表'}});
+    fireEvent.click(screen.getByRole('button', {name:'完成编辑'}));
+    fireEvent.click(await screen.findByRole('button',{name:'本章细纲，3 条'}));
+    expect(screen.getAllByText('收好怀表')).toHaveLength(2);
+    expect(mockSaveShortOutline).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document,{key:'Escape'});
+    expect(screen.getAllByText('收好怀表')).toHaveLength(1);
   });
 
   it('举证审稿支持定位原文以及生成/采纳/撤回单段 Diff', async () => {
@@ -168,8 +177,8 @@ describe('ChapterV2Panel', () => {
       ],
     });
 
-    render(<ChapterV2Panel mode="outline" storyId={7} chapterNumber={2} />);
-    fireEvent.click(screen.getByRole('button', { name: /推演走向/ }));
+    render(<ChapterPlanCard storyId={7} chapterNumber={2} />);
+    fireEvent.click(await screen.findByRole('button', { name: /推演走向/ }));
     await waitFor(() => {
       expect(screen.getByText('直接追问')).toBeInTheDocument();
     });
@@ -388,7 +397,8 @@ describe('ChapterV2Panel', () => {
       exemptions: [],
     });
 
-    const { unmount } = render(<ChapterV2Panel mode="outline" storyId={7} chapterNumber={2} />);
+    const { unmount } = render(<ChapterPlanCard storyId={7} chapterNumber={2} />);
+    fireEvent.click(await screen.findByText('本章要求与写作设置'));
     fireEvent.click(screen.getByRole('button', { name: /角色声线/ }));
     expect(onOpenCharacters).toHaveBeenCalledTimes(1);
     unmount();

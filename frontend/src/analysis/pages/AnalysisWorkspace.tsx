@@ -7,7 +7,7 @@
  *   /encyclopedia/:novelId  百科（地点/物品/组织/概念）
  *   /foreshadowing/:novelId 伏笔（时间轴）
  *   /conflicts/:novelId     冲突（一致性检查）
- *   /timeline/:novelId      时间线（事件流/泳道）
+ *   /timeline/:novelId      旧时间线链接转入人物经历或章节事件
  *   /graph/:novelId         关系图
  *   /map/:novelId           地图
  *   /factions/:novelId      势力
@@ -95,12 +95,12 @@ export default function AnalysisWorkspace({
           <Route path="/persons/:novelId" element={<SuspenseWrapper><PersonHubPage /></SuspenseWrapper>} />
           <Route path="/graph/:novelId" element={<SuspenseWrapper><RelationsHubPage /></SuspenseWrapper>} />
           <Route path="/encyclopedia/:novelId" element={<SuspenseWrapper><EncyclopediaPage /></SuspenseWrapper>} />
-          {/* 世界工作台：百科/地图/图谱三栏合一（v1 壳） */}
+          {/* 旧地图链接指向百科的地点目录 */}
           <Route path="/hub/:novelId" element={<SuspenseWrapper><WorldHubPage /></SuspenseWrapper>} />
-          {/* 剧情工作台：伏笔/冲突/时间线三合一 */}
+          {/* 剧情与伏笔共用档案，兼容旧链接 */}
           <Route path="/foreshadowing/:novelId" element={<SuspenseWrapper><PlotHubPage /></SuspenseWrapper>} />
           <Route path="/conflicts/:novelId" element={<SuspenseWrapper><PlotHubPage /></SuspenseWrapper>} />
-          <Route path="/timeline/:novelId" element={<SuspenseWrapper><PlotHubPage /></SuspenseWrapper>} />
+          <Route path="/timeline/:novelId" element={<LegacyTimeline />} />
           <Route path="/factions/:novelId" element={<SuspenseWrapper><FactionsPage /></SuspenseWrapper>} />
           {/* 创作档案：保留实验室 query 直达，同时纳入世界观全目录。 */}
           <Route path="/chapmap/:novelId" element={<SuspenseWrapper><ChapterMapPage /></SuspenseWrapper>} />
@@ -136,4 +136,14 @@ function WorldTabRedirect() {
   const tab = searchParams.get('tab') ?? '';
   const target = (TAB_PATHS[tab] ?? ((id: string) => `/overview/${id}`))(novelId);
   return <Navigate to={target} replace />;
+}
+
+function LegacyTimeline() {
+  const { novelId } = useParams();
+  const [params] = useSearchParams();
+  const person = params.get('focus');
+  const to = person
+    ? `/persons/${novelId}?person=${encodeURIComponent(person)}&section=history`
+    : `/foreshadowing/${novelId}?events=open`;
+  return <Navigate to={to} replace />;
 }

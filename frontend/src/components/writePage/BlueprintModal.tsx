@@ -1,3 +1,5 @@
+import { ChapterPlanCard } from './ChapterPlan';
+import type { PlanRequest } from './assistantStore';
 /**
  * 创作大纲弹窗（顶栏「大纲」入口）。
  * 结构照抄设计预览 v5：顶部条（modal-bar）+ 左右分栏（side 索引 / content 卡片）。
@@ -13,8 +15,8 @@ import AppModal from '../shared/AppModal';
 import { useAssistantStore } from './assistantStore';
 import {
   absorbBlueprint, completeChapters, generateChapterCard, generateChapterStory, getBlueprint, generateBlueprint, parseBlueprintMaterials,
-  previewAnchors, rollBlueprint, saveBlueprint, saveChapterCard, saveChapterStory, upgradeLength,
-  type Blueprint, type BlueprintChapter, type ChapterCard,
+  previewAnchors, saveBlueprint, saveChapterCard, saveChapterStory, upgradeLength,
+  type Blueprint, type BlueprintChapter, type ChapterCard, type ChapterState,
 } from '../../lib/api/blueprint';
 import {
   getChapterWordCount, getStoryBible, updateChapterWordCount,
@@ -22,6 +24,7 @@ import {
 } from '../../lib/api/stories';
 import { ApiError } from '../../lib/api/client';
 import './blueprint-modal.css';
+import OutlineWorkspace from './OutlineWorkspace';
 
 const WORD_COUNT_PRESETS = [1500, 2000, 2500, 3000, 4000];
 const SHORT_MAX_CHARS = 100_000;
@@ -29,7 +32,9 @@ const SHORT_MAX_CHARS = 100_000;
 interface Props {
   open: boolean;
   storyId: number;
+  storyTitle?: string;
   chapterNumber: number | null;
+  planStart?: PlanRequest;
   onClose: () => void;
   onOpenWorld: () => void;
   /** 跳转到指定章号（章级时间线点击） */
@@ -84,19 +89,21 @@ const IMPORT_FIELDS: [string, string][] = [
   ['进度汇总', '已写章节/当前卷/人物当前状态/伏笔状态'],
 ];
 
-export default function BlueprintModal({ open, storyId, chapterNumber, onClose, onOpenWorld, onGoChapter }: Props) {
+export default function BlueprintModal({ planStart, open, storyId, storyTitle, chapterNumber, onClose, onOpenWorld, onGoChapter }: Props) {
   const openPostInterview = useAssistantStore((s) => s.actions.onOpenPostInterview);
   const [bp, setBp] = useState<Blueprint | null>(null);
   const [bible, setBible] = useState<StoryBible | null>(null);
   const [totalWords, setTotalWords] = useState(0);
   const [lengthType, setLengthType] = useState<'long' | 'medium' | 'short' | 'script'>('long');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [absorbing, setAbsorbing] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('progress');
   const [showSettings, setShowSettings] = useState(false);
-  const storyAutoSelected = useRef(false);
+  const [classic, setClassic] = useState(false);
+  const [states, setStates] = useState<ChapterState[]>();
+  const loadId = useRef(0);
 
   const [wordCount, setWordCount] = useState<number | null>(null);
   const [customWord, setCustomWord] = useState('');
@@ -115,38 +122,36 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   const [previewData, setPreviewData] = useState<{ chapter: number; summary: string; anchors: string } | null>(null);
 
   const load = async () => {
+    const id = ++loadId.current;
     setLoading(true);
     try {
-      await rollBlueprint(storyId).catch(() => undefined);
-      const [bpRes, wcRes, bibleRes] = await Promise.all([
-        getBlueprint(storyId),
+      const [bpRes, wcRes] = await Promise.all([
+        getBlueprint(storyId, true),
         getChapterWordCount(storyId),
-        getStoryBible(storyId),
       ]);
+      const book = bpRes.bible ?? (await getStoryBible(storyId)).bible;
+      if (id !== loadId.current) return;
+      setStates(bpRes.chapter_states);
       setBp(bpRes.blueprint);
-      setBible(bibleRes.bible);
-      if (!storyAutoSelected.current && (bpRes.blueprint.full_story || bibleRes.bible?.full_story)) {
-        storyAutoSelected.current = true;
-        setActiveTab('story');
-      }
+      setBible(book);
       setTotalWords(bpRes.total_words);
       setLengthType(bpRes.length_type);
       setWordCount(wcRes.word_count);
       // 不做自动补全：加载完成后内容保持稳定（AI 补全会触发内容变化）。
       // 缺章纲/卷纲时由用户点击「懒懒补全章纲」手动触发。
     } catch {
-      setBp(null);
+      if (id === loadId.current) setBp(null);
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (open) {
-      storyAutoSelected.current = false;
+      setClassic(false);
       void load();
     }
-     
+    return () => { loadId.current++; };
   }, [open, storyId]);
 
   const handleGenerate = async () => {
@@ -325,12 +330,22 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
   }, []);
 
   const hasContent = bp && (
-    bp.full_story || bp.premise || (bp.acts?.length ?? 0) > 0 || (bp.discipline?.length ?? 0) > 0
+    bp.full_story || bp.premise || bp.acts?.length || bp.discipline?.length || bp.characters_state?.length || bp.foreshadowing?.length || bp.rules?.length
   );
   const sealText = `${LENGTH_LABEL[lengthType] ?? '长篇'}${totalWords > 0 ? ` · ${(totalWords / 10000).toFixed(1)}万字` : ''}`;
 
+  if (open && !classic && !loading && hasContent && bp) {
+    return <OutlineWorkspace
+      key={storyId} startChapter={planStart?.chapterNumber} storyId={storyId} title={storyTitle || '本书'} bp={bp} states={states}
+      bible={bible} totalWords={totalWords} onChange={setBp}
+      onClose={onClose} onGoChapter={onGoChapter} onOpenWorld={onOpenWorld}
+      onClassic={(key) => { setActiveTab(key); setClassic(true); setShowSettings(false); }}
+    />;
+  }
+
   return (
     <AppModal title="创作大纲" description="把接下来的故事、角色与伏笔理清楚。" mascot onClose={onClose} size="3xl" className="bp-modal-card"
+      actions={classic && <button className="popup-secondary" onClick={() => setClassic(false)}>返回大纲工作台</button>}
       footer={<>
       {/* 卷末回填草案确认条（AI 起草 → 作者过目 → 才落库） */}
       {absorbDraft && (
@@ -477,6 +492,8 @@ export default function BlueprintModal({ open, storyId, chapterNumber, onClose, 
           )}
           {loading ? (
             <div className="bp5-loading"><Loader2 size={20} className="animate-spin" /></div>
+          ) : !hasContent && planStart ? (
+            <ChapterPlanCard storyId={storyId} chapterNumber={planStart.chapterNumber} onClose={onClose} />
           ) : !hasContent ? (
             <div className="bp5-empty">
               <Map size={26} />
@@ -996,9 +1013,8 @@ function ChapterTimeline({ bp, ch, storyId, onGoChapter, onStorySaved, onCardSav
 
   const handleBringToOutline = () => {
     if (!preview?.number) return;
-    onGoChapter?.(preview.number);
-    requestShortOutline(preview.number);
     onClose?.();
+    requestShortOutline(storyId, preview.number, 'generate');
   };
 
   const handleRegenerate = async () => {

@@ -224,7 +224,7 @@ describe('service-owned models', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '保存任务分配' }));
-    await waitFor(() => expect(setTaskModel).toHaveBeenCalledWith('agent', 19));
+    await waitFor(() => expect(setTaskModel).toHaveBeenCalledWith('agent', 19, null));
   });
 
   it('closes an open dropdown on first Escape without closing the modal', async () => {

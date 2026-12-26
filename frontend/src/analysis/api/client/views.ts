@@ -2,7 +2,21 @@
 
 import { apiFetch } from "./_base"
 
+export interface TrailPoint {
+  chapter: number
+  kind: "planted" | "advanced" | "paid_off" | "review"
+  summary: string
+  quote: string
+}
+
 export interface ForeshadowingItem {
+  canonical_id?: string
+  resolution?: string
+  payoff_evidence?: string
+  last_payoff_chapter?: number | null
+  review_reasons?: string[]
+  status_source?: string
+  trail?: TrailPoint[]
   name: string
   content: string
   status: string // pending(待回收) / paid_off(已回收) / dropped(已废弃)
@@ -17,7 +31,7 @@ export function fetchForeshadowing(
   chapterStart?: number,
   chapterEnd?: number,
 ): Promise<{ foreshadowing: ForeshadowingItem[]; total: number }> {
-  const params: string[] = []
+  const params: string[] = ["include_trail=true"]
   if (chapterStart) params.push(`chapter_start=${chapterStart}`)
   if (chapterEnd) params.push(`chapter_end=${chapterEnd}`)
   const qs = params.length > 0 ? `?${params.join("&")}` : ""

@@ -26,7 +26,28 @@ describe('PlanResultView', () => {
     expect(screen.queryByText('短版开篇概要')).toBeNull();
   });
 
-  it('keeps every planning material available after expanding the full plan', () => {
+  it('splits a long single-paragraph story into readable short paragraphs', () => {
+    const longSingle =
+      '停电第七天城市死寂老徐靠修收音机换粮维持信心。他循信号摸进地下防空洞发现一台会用亡妻阿玲声音播报真实未来天气的旧机器。' +
+      '机器每次播报都会加速自毁但第二天真的下了大雨让粮仓面临哄抢危机。粮仓看守人老陈认定机器是祸患反复催促老徐立刻关停。' +
+      '第四章机器因播报过度进入二十四小时倒计时同时抢粮团伙通过无线电信号锁定了防空洞的具体位置。' +
+      '小周带着军方封条与密钥赶到揭示机器是被弃用的军方气象项目，最终老徐手动播报引导整片街区安全撤离并在废墟上立起手摇发电机。';
+    const { container } = render(
+      <PlanResultView
+        outline={{
+          title: '电台回音',
+          style_note: '冷峻克制',
+          premise: '一句话承诺',
+          bible: { full_story: longSingle },
+          outline: [],
+        }}
+      />,
+    );
+
+    expect(container.querySelectorAll('.pr-prose p').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('exposes every planning tab directly without a hidden expand layer', () => {
     render(
       <PlanResultView
         outline={{
@@ -66,28 +87,24 @@ describe('PlanResultView', () => {
       />,
     );
 
-    const expand = screen.getByRole('button', { name: /展开完整规划/ });
-    fireEvent.click(expand);
+    expect(screen.getByRole('tab', { name: /故事与主线/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /章节大纲/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /核心人物/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /伏笔账本/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /故事圣经/ })).toBeTruthy();
 
-    expect(expand.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('tab', { name: '完整故事' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: '故事圣经' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: '人物卡' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: '章节大纲' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: '伏笔账本' })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('tab', { name: '人物卡' }));
+    fireEvent.click(screen.getByRole('tab', { name: /核心人物/ }));
     expect(screen.getAllByText('苏禾').length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole('tab', { name: '章节大纲' }));
+    fireEvent.click(screen.getByRole('tab', { name: /章节大纲/ }));
     expect(screen.getByText('潮汐时刻')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('tab', { name: '伏笔账本' }));
+    fireEvent.click(screen.getByRole('tab', { name: /伏笔账本/ }));
     expect(screen.getByText('失真的录音带')).toBeTruthy();
   });
 
-  it('shows generated craft materials as tabs in the full plan', () => {
-    render(
+  it('shows generated craft materials as direct tabs when available and hides them when empty', () => {
+    const { rerender } = render(
       <PlanResultView
         outline={{
           title: '失声之城',
@@ -103,7 +120,6 @@ describe('PlanResultView', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /展开完整规划/ }));
     expect(screen.getByRole('tab', { name: '角色DNA' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: '情绪节拍' })).toBeTruthy();
 
@@ -112,17 +128,13 @@ describe('PlanResultView', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '情绪节拍' }));
     expect(screen.getByText('卷目标：找回妹妹')).toBeTruthy();
-  });
 
-  it('hides material tabs when the materials are still empty', () => {
-    render(
+    rerender(
       <PlanResultView
         outline={{ title: '失声之城', style_note: '', premise: '一句话承诺', outline: [] }}
         materials={{ dna: '', beats: '' }}
       />,
     );
-
-    fireEvent.click(screen.getByRole('button', { name: /展开完整规划/ }));
     expect(screen.queryByRole('tab', { name: '角色DNA' })).toBeNull();
     expect(screen.queryByRole('tab', { name: '情绪节拍' })).toBeNull();
   });

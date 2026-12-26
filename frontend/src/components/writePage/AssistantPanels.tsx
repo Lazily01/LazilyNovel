@@ -1,3 +1,4 @@
+import { ChapterPlanButton } from './ChapterPlan';
 /**
  * 写作页右侧 AI 助手面板。
  * - TopBar：编辑器顶部 AI 操作工具条
@@ -38,6 +39,11 @@ interface TopBarProps {
   onToggleInlineComplete: () => void;
   wordCount: number;
   saveState: SaveState;
+  batchStatus?: {
+    label: string;
+    cancelling?: boolean;
+    onStop?: () => void;
+  } | null;
 }
 
 export function TopBar({
@@ -50,6 +56,7 @@ export function TopBar({
   onToggleInlineComplete,
   wordCount,
   saveState,
+  batchStatus,
 }: TopBarProps) {
   const saveMeta: Record<SaveState, { label: string; className: string }> = {
     idle: { label: '未保存', className: 'text-[var(--c-text-mute)]' },
@@ -98,6 +105,21 @@ export function TopBar({
         )}
       </div>
       <div className="wp2-mid-meta">
+        {batchStatus && (
+          <span className="wp-topbar-batch" role="status">
+            <Loader2 size={11} className="animate-spin text-[var(--c-brand)]" />
+            <span>{batchStatus.label}</span>
+            {batchStatus.onStop && (
+              <button
+                type="button"
+                disabled={batchStatus.cancelling}
+                onClick={batchStatus.onStop}
+              >
+                {batchStatus.cancelling ? '停止中…' : '停止'}
+              </button>
+            )}
+          </span>
+        )}
         <span title="正文字数">{wordCount} 字</span>
         <span className={`inline-flex items-center gap-1 whitespace-nowrap ${saveLabel.className}`} aria-live="polite">
           {saveState === 'saving' ? <Loader2 size={11} className="animate-spin" /> : <CheckCircle2 size={11} />}
@@ -178,6 +200,10 @@ export function RightAssistant({
           <span className="wp2-ai-sub block truncate">你的写作伙伴</span>
         </span>
         <div className="sp">
+          {!session.isScript && session.currentChapterNumber != null && (
+            <ChapterPlanButton key={session.storyId + ':' + session.currentChapterId + ':' + session.currentChapterNumber}
+              storyId={session.storyId} chapterNumber={session.currentChapterNumber} />
+          )}
           <button onClick={onToggle} title="收起懒懒" className="wp2-icon-btn">
             <PanelRightClose size={16} strokeWidth={1.8} />
           </button>
@@ -207,6 +233,9 @@ export function RightAssistant({
           aria-hidden={activeTab !== 'analysis' || Boolean(activePanel)}
         >
           <MemoryDashboard
+            key={session.storyId + ':' + session.currentChapterId}
+            onLocateQuote={actions.onLocateQuote}
+            onGoChapter={actions.onViewMemoryChapter}
             storyId={session.storyId}
             chapterId={session.currentChapterId ?? null}
             chapterNumber={session.currentChapterNumber ?? null}
@@ -239,7 +268,6 @@ export function RightAssistant({
             onWriteStart={actions.onWriteStart}
             onWriteDelta={actions.onWriteDelta}
             onWriteEnd={actions.onWriteEnd}
-            onV2DraftCommit={actions.onV2DraftCommit}
             onLocateQuote={actions.onLocateQuote}
             onApplyParagraphDiff={actions.onApplyParagraphDiff}
             currentStyleTemplateId={session.currentStyleTemplateId}

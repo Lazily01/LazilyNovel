@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Loader2, MessageCircle } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 import FactExtractionBanner from './shared/FactExtractionBanner';
 import { type EditorInstance } from 'novel';
 import { Panel, PanelGroup } from 'react-resizable-panels';
@@ -25,6 +25,9 @@ import {
 } from '../lib/api';
 import ResizeBar from '../components/ResizeBar';
 import ConfirmDialog from '../components/ConfirmDialog';
+import PlanDraft, { type DraftTarget } from './writePage/PlanDraft';
+import { getVersion } from './writePage/contentVersions';
+import { clearPlans, draftPlan } from './writePage/chapterPlanStore';
 import { RightAssistant } from './writePage/AssistantPanels';
 import { useAssistantStore } from './writePage/assistantStore';
 import { textToHtml } from './writePage/AssistantChatPanel';
@@ -327,7 +330,11 @@ export default function WritePage({
 
   // ── Ask quote（写时询问引用）：WritePage 写入 store，面板订阅 ──
   const setPendingAskQuote = useAssistantStore((s) => s.setPendingAskQuote);
-  const outlineTriggerNonce = useAssistantStore((s) => s.outlineTriggerNonce);
+  const [preview, setPreview] = useState<DraftTarget | null>(null);
+  useEffect(() => () => {
+    clearPlans();
+    useAssistantStore.getState().clearPlanRequest();
+  }, [story.id]);
   const [highlightQuote, setHighlightQuote] = useState<{ text: string; nonce: number } | null>(null);
   const highlightNonceRef = useRef(0);
 
@@ -336,6 +343,7 @@ export default function WritePage({
 
   // ── 建书后台规划进度：等待自动开写期间把后端 message/progress 显示出来 ──
   const [planningProgress, setPlanningProgress] = useState<{ message: string; progress: number } | null>(null);
+  const setSession = useAssistantStore((s) => s.setSession);
   const [vibeConfirmed, setVibeConfirmed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(`lazilynovel.vibe_confirmed.${story.id}`) === '1';
@@ -353,12 +361,17 @@ export default function WritePage({
     };
     const localConfirmed = readLocalConfirmed();
     setVibeConfirmed(localConfirmed);
-    if (localConfirmed) return;
+    setSession({ bookStyleName: undefined });
     let cancelled = false;
     void getStoryStyle(story.id)
       .then((res) => {
         if (cancelled) return;
-        if (res?.constraint && res.constraint.vibe_confirmed === true) {
+        const style = res?.constraint;
+        // 预设的 tone 是建书时保存的包名；普通描述可能很长，不能直接当作按钮名。
+        const bookStyleName = style?.style_pack_id ? style.tone?.trim() || undefined
+          : style?.sample_excerpt || style?.style_profile?.recipe ? '样章文风' : undefined;
+        setSession({ bookStyleName });
+        if (!localConfirmed && style?.vibe_confirmed === true) {
           setVibeConfirmed(true);
           try {
             localStorage.setItem(`lazilynovel.vibe_confirmed.${story.id}`, '1');
@@ -371,7 +384,7 @@ export default function WritePage({
         /* ignore fetch error */
       });
     return () => { cancelled = true; };
-  }, [story.id]);
+  }, [story.id, setSession]);
   const handleVibeConfirmed = useCallback(() => {
     setVibeConfirmed(true);
     try {
@@ -391,6 +404,7 @@ export default function WritePage({
     progress: number;
     writtenCount: number;
     targetCount: number;
+    waitingPlanning?: boolean;
     cancelling?: boolean;
   } | null>(null);
 
@@ -419,7 +433,7 @@ export default function WritePage({
     resetRecall();
   }, [inlineCleanup, aiCard.resetAIState, resetRecall]);
 
-  const { debouncedSave, restoreDraft, switchChapter, saveNow } = useChapterSwitch({
+  const { debouncedSave, restoreDraft, switchChapter, saveNow, adoptPreview } = useChapterSwitch({
     editorRef, currentIdRef, editorContentChapterIdRef, editorScrollRef,
     setCurrentId, setChapters,
     chapters,
@@ -473,11 +487,11 @@ export default function WritePage({
     const onSaveShortcut = (event: KeyboardEvent) => {
       if (!isSaveShortcut(event)) return;
       event.preventDefault();
-      void saveNow();
+      if (!preview) void saveNow();
     };
     window.addEventListener('keydown', onSaveShortcut, true);
     return () => window.removeEventListener('keydown', onSaveShortcut, true);
-  }, [saveNow]);
+  }, [saveNow, preview]);
   const firstReloadSignal = useRef(true);
   useEffect(() => {
     if (firstReloadSignal.current) {
@@ -578,6 +592,7 @@ export default function WritePage({
           const detail = (state.progress_detail ?? {}) as {
             written_chapters?: unknown[];
             target_count?: number;
+            waiting_planning?: boolean;
           };
           const rawWritten = Array.isArray(detail.written_chapters)
             ? detail.written_chapters
@@ -628,6 +643,7 @@ export default function WritePage({
             progress: Math.min(99, Math.max(0, state.progress ?? 0)),
             writtenCount: writtenNums.length,
             targetCount,
+            waitingPlanning: Boolean(detail.waiting_planning),
           });
         } catch {
           if (cancelled) return;
@@ -869,14 +885,17 @@ export default function WritePage({
   const [styleTemplateId, setStyleTemplateId] = useState<number | null>(
     story.style_template_id ?? null,
   );
+  useEffect(() => {
+    setStyleTemplateId(story.style_template_id ?? null);
+  }, [story.id, story.style_template_id]);
   // 右面板信号统一走 assistantStore（session 下行 / actions 上行），
   // 不再向 RightAssistant 拼装 20+ props
-  const setSession = useAssistantStore((s) => s.setSession);
   const bindActions = useAssistantStore((s) => s.bindActions);
+  const hasText = wordCount > 0;
   const bumpBlueprintRevision = useAssistantStore((s) => s.bumpBlueprintRevision);
   useEffect(() => {
-    setSession({ storyId: story.id, getChapterContent });
-  }, [story.id, getChapterContent, setSession]);
+    setSession({ storyId: story.id, getChapterContent, isScript: unit !== '章', hasText });
+  }, [story.id, getChapterContent, setSession, unit, hasText]);
   useEffect(() => {
     setSession({
       currentChapterId: currentChapter?.id ?? null,
@@ -895,28 +914,28 @@ export default function WritePage({
   useEffect(() => {
     setSession({ postWriteNudge: postWriteNudge.nudge });
   }, [postWriteNudge.nudge, setSession]);
-  const handleV2DraftCommit = useCallback((chapterNumber: number, plainText: string) => {
-    const targetId = resolveChapterId(chaptersRef.current, chapterNumber);
+  const blocked = !!(aiCard.aiBusy || batchWriteTask || draftRecovery.draft || saveState === 'saving'
+    || saveState === 'error' || saveState === 'conflict');
+  const handlePreviewDraft = useCallback((storyId: number, chapterNumber: number) => {
+    const id = currentIdRef.current;
     const ed = editorRef.current;
-    const html = textToHtml(plainText);
-    releaseAIEditorLock();
-    if (targetId != null && targetId === currentIdRef.current && ed && !ed.isDestroyed) {
-      ed.commands.setContent(html, false);
-      editorContentChapterIdRef.current = targetId;
-      const t = ed.getText();
-      const wc = t.replace(/\s+/g, '').length;
-      setWordCount(wc);
-      setChapters((prev) => prev.map((c) => (c.id === targetId ? { ...c, novel_content: html, word_count: wc } : c)));
-      onDraftChange?.(targetId, html);
-      setSaveState('saving');
-      debouncedSave(targetId, html);
-      const flushRes = debouncedSave.flush();
-      void Promise.resolve(flushRes).finally(() => {
-        setGraphRefreshKey((k) => k + 1);
-        bumpBlueprintRevision();
-      });
+    const version = getVersion(id);
+    if (storyId !== story.id || resolveChapterId(chaptersRef.current, chapterNumber) !== id
+      || !ed || ed.isDestroyed || editorContentChapterIdRef.current !== id || version == null
+      || blocked || hasAIEditorPreview() || debouncedSave.isPending()) {
+      toast.info('请先确认本章已加载、已保存，且没有正在执行的写作任务');
+      return false;
     }
-  }, [debouncedSave, releaseAIEditorLock, onDraftChange, bumpBlueprintRevision]);
+    try {
+      draftPlan(storyId, chapterNumber);
+    } catch (err) {
+      toast.info((err as Error).message);
+      return false;
+    }
+    setPreview({ storyId, chapterNumber, id, version, original: ed.getText(), html: ed.getHTML() });
+    return true;
+  }, [story.id, blocked, hasAIEditorPreview, debouncedSave]);
+  useEffect(() => { setPreview(null); }, [story.id, currentId, currentChapter.chapter_number]);
 
   const handleLocateQuote = useCallback((quote: string) => {
     highlightNonceRef.current += 1;
@@ -977,10 +996,6 @@ export default function WritePage({
   }, [debouncedSave]);
 
   useEffect(() => {
-    if (outlineTriggerNonce > 0) setAiAssistantOpen(true);
-  }, [outlineTriggerNonce, setAiAssistantOpen]);
-
-  useEffect(() => {
     bindActions({
       onGoToSettings: onGoToSettingsPage,
       onOpenWorld,
@@ -990,7 +1005,15 @@ export default function WritePage({
       onWriteStart: handleWriteStart,
       onWriteDelta: handleWriteDelta,
       onWriteEnd: handleWriteEnd,
-      onV2DraftCommit: handleV2DraftCommit,
+      onPreviewDraft: handlePreviewDraft,
+      onViewMemoryChapter: (number) => {
+        const id = resolveChapterId(chaptersRef.current, number);
+        if (id == null) {
+          toast.info('未找到伏笔所在章节，请核对章节目录');
+          return;
+        }
+        switchChapter(id);
+      },
       onLocateQuote: handleLocateQuote,
       onApplyParagraphDiff: handleApplyParagraphDiff,
       onOpenCharacters: characterCRUD.handleOpenCharacterList,
@@ -1008,7 +1031,8 @@ export default function WritePage({
     handleWriteStart,
     handleWriteDelta,
     handleWriteEnd,
-    handleV2DraftCommit,
+    handlePreviewDraft,
+    switchChapter,
     handleLocateQuote,
     handleApplyParagraphDiff,
     characterCRUD.handleOpenCharacterList,
@@ -1018,53 +1042,45 @@ export default function WritePage({
     postWriteNudge.dismissNudge,
   ]);
 
+  const batchStatus = batchWriteTask
+    ? {
+        label: batchWriteTask.waitingPlanning
+          ? (batchWriteTask.targetCount === 1 ? '待开写 · 第 1 章' : `待开写 · 前 ${batchWriteTask.targetCount} 章`)
+          : `连写 ${Math.min(batchWriteTask.targetCount, batchWriteTask.writtenCount + 1)}/${batchWriteTask.targetCount}`,
+        cancelling: batchWriteTask.cancelling,
+        onStop: () => {
+          const id = batchWriteTask.taskId;
+          setBatchWriteTask((prev) => (prev ? { ...prev, cancelling: true, message: '正在停止后台连写…' } : null));
+          if (typeof cancelTask === 'function') {
+            void cancelTask(id).catch(() => { /* ignored */ });
+          }
+        },
+      }
+    : planningProgress
+      ? { label: '准备档案中' }
+      : null;
+
+  const inlineWaitText = batchWriteTask
+    ? (batchWriteTask.waitingPlanning
+        ? batchWriteTask.message
+        : `正在准备第 ${currentChapter.chapter_number} ${unit}开场，马上落笔…`)
+    : planningProgress
+      ? '角色档案后台收尾中，完成后即可开始写作…'
+      : null;
+
   return (
     <div className="h-full text-stone-800 pr-3 pb-3 pl-3 pt-3">
+      {preview && preview.id === currentId && preview.storyId === story.id && preview.chapterNumber === currentChapter.chapter_number && (
+        <PlanDraft target={preview} onClose={() => setPreview(null)} onAdopt={async text => {
+          if (blocked || !text.trim()) throw new Error('暂时不能采纳，请确认本章保存及写作状态');
+          const words = await adoptPreview(preview.id, preview.html, preview.version, textToHtml(text));
+          setWordCount(words);
+          setGraphRefreshKey(k => k + 1);
+          bumpBlueprintRevision();
+          toast.success('已采纳并保存本章正文');
+        }} />
+      )}
       <FactExtractionBanner storyId={story.id} />
-      {batchWriteTask ? (
-        <div className="fe-banner" role="status">
-          <span className="fe-ic"><Loader2 size={13} className="animate-spin" /></span>
-          <span className="fe-text">
-            {batchWriteTask.message}
-            {` · ${batchWriteTask.writtenCount}/${batchWriteTask.targetCount} 章`}
-            {batchWriteTask.progress > 0 ? ` · ${batchWriteTask.progress}%` : ''}
-          </span>
-          <span className="fe-track">
-            <span
-              className="fe-fill"
-              style={{ width: `${Math.min(100, Math.max(0, batchWriteTask.progress))}%` }}
-            />
-          </span>
-          <button
-            type="button"
-            disabled={batchWriteTask.cancelling}
-            onClick={() => {
-              const id = batchWriteTask.taskId;
-              setBatchWriteTask((prev) => (prev ? { ...prev, cancelling: true, message: '正在停止后台连写…' } : null));
-              if (typeof cancelTask === 'function') {
-                void cancelTask(id).catch(() => { /* ignored */ });
-              }
-            }}
-            className="ml-1 shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--c-text)] hover:bg-[var(--c-surface)] disabled:opacity-50"
-          >
-            {batchWriteTask.cancelling ? '停止中…' : '停止连写'}
-          </button>
-        </div>
-      ) : planningProgress ? (
-        <div className="fe-banner" role="status">
-          <span className="fe-ic"><Loader2 size={13} className="animate-spin" /></span>
-          <span className="fe-text">
-            {planningProgress.message}
-            {planningProgress.progress > 0 ? ` · ${planningProgress.progress}%` : ''}
-          </span>
-          <span className="fe-track">
-            <span
-              className="fe-fill"
-              style={{ width: `${Math.min(100, Math.max(0, planningProgress.progress))}%` }}
-            />
-          </span>
-        </div>
-      ) : null}
       <DraftRecoveryBanner
         draft={draftRecovery.draft}
         onRestore={draftRecovery.restore}
@@ -1115,21 +1131,18 @@ export default function WritePage({
               wordCount={wordCount}
               saveState={saveState}
               onAI={aiCard.handleAI}
-              onStartFirstChapter={() => {
-                setAiAssistantOpen(true);
-                if (unit === '章') useAssistantStore.getState().requestShortOutline(1);
-                else setAutoSendChat(`请写第1${unit}正文`);
-              }}
+              showChapterPlan={unit === '章'}
               onStartChapter={(chNum) => {
                 setAiAssistantOpen(true);
-                if (unit === '章') useAssistantStore.getState().requestShortOutline(chNum);
-                else setAutoSendChat(`请写第${chNum}${unit}正文`);
+                setAutoSendChat(`请写第${chNum}${unit}正文`);
               }}
               onBatchWriteFirstThree={() => {
                 setAiAssistantOpen(true);
                 setAutoSendChat(`请写到第3${unit}`);
               }}
               startBusy={Boolean(batchWriteTask)}
+              inlineWaitText={inlineWaitText}
+              batchStatus={batchStatus}
               vibeVisible={
                 !vibeConfirmed
                 && !aiCard.aiBusy

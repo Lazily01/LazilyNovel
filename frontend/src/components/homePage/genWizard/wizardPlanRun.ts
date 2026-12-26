@@ -16,8 +16,39 @@ import type { WizardOutline } from './types';
 export type WizardRunPhase = 'idle' | 'running' | 'done' | 'error';
 export type MaterialsStatus = 'idle' | 'running' | 'done' | 'failed';
 
+export interface PlanPreview {
+  title?: string;
+  premise?: string;
+  core_conflict?: string;
+  people?: Array<{ name: string; role: string; goal: string }>;
+  ruleCount?: number;
+  chapters?: Array<{ name: string; summary: string }>;
+}
+
+// SSE 和恢复草稿走同一个校验入口，旧草稿没有预览字段时照常工作。
+export function readPreview(value: unknown): PlanPreview {
+  if (!value || typeof value !== 'object') return {};
+  const data = value as PlanPreview;
+  const result: PlanPreview = {};
+  for (const key of ['title', 'premise', 'core_conflict'] as const) {
+    if (typeof data[key] === 'string') result[key] = data[key];
+  }
+  if (typeof data.ruleCount === 'number') result.ruleCount = data.ruleCount;
+  if (Array.isArray(data.people)) {
+    result.people = data.people.filter(p => typeof p?.name === 'string'
+      && typeof p.role === 'string' && typeof p.goal === 'string').slice(0, 3);
+  }
+  if (Array.isArray(data.chapters)) {
+    result.chapters = data.chapters.filter(c => typeof c?.name === 'string'
+      && typeof c.summary === 'string').slice(0, 3);
+  }
+  return result;
+}
+
 export interface WizardPlanSnapshot {
   phase: WizardRunPhase;
+  startedAt: number;
+  preview: PlanPreview;
   chars: number;
   progress: number;
   stage: string;
@@ -36,10 +67,13 @@ const STAGE_META: Record<string, { pct: number; label: string }> = {
   characters: { pct: 38, label: '正在设计核心人物卡（2/4）' },
   rules_audit: { pct: 62, label: '正在自检硬规则与矛盾（3/4）' },
   outline: { pct: 82, label: '正在生成首批章纲（4/4）' },
+  saving: { pct: 95, label: '正在整理并保存方案' },
 };
 
 const IDLE: WizardPlanSnapshot = {
   phase: 'idle',
+  startedAt: 0,
+  preview: {},
   chars: 0,
   progress: 0,
   stage: '',
@@ -209,6 +243,8 @@ export async function startWizardPlanRun({
 
   patch({
     phase: 'running',
+    startedAt: Date.now(),
+    preview: {},
     chars: 0,
     progress: 0,
     stage: '',
@@ -222,12 +258,14 @@ export async function startWizardPlanRun({
 
   const persistDraft = (extra: Record<string, unknown>) => {
     try {
-      localStorage.setItem(LS_KEYS.genWizardDraft, JSON.stringify({ ...draftMeta, ...extra }));
+      const live = extra.generating ? { startedAt: snapshot.startedAt, stage: snapshot.stage, preview: snapshot.preview } : {};
+      localStorage.setItem(LS_KEYS.genWizardDraft, JSON.stringify({ ...draftMeta, ...live, ...extra }));
     } catch {
       /* 本地存储空间受限不阻塞主流程 */
     }
   };
 
+  persistDraft({ generating: true, chars: 0, jobId: null });
   try {
     let acc = '';
     for await (const ev of genOutlineStream({ ...payload, signal: ctrl.signal })) {
@@ -248,7 +286,15 @@ export async function startWizardPlanRun({
             stage: stageKey,
             stageLabel: meta.label,
           });
+          persistDraft({ generating: true, chars: acc.length, jobId: currentJobId });
         }
+      } else if (ev.event === 'plan_preview' && ev.data) {
+        // 只用于阅读，不能拼入最终 JSON，也不能因预览格式异常中断生成。
+        try {
+          const part = readPreview(JSON.parse(ev.data));
+          patch({ preview: { ...snapshot.preview, ...part } });
+          persistDraft({ generating: true, chars: acc.length, jobId: currentJobId });
+        } catch { /* 继续等下一阶段和最终结果 */ }
       } else if (ev.event === 'audit') {
         // 服务端自检摘要事件，不计入正文 JSON
       } else if (ev.event === 'delta' && ev.data) {
@@ -270,6 +316,8 @@ export async function startWizardPlanRun({
       extractJsonLoose(acc) as WizardOutline,
       interview,
     );
+    // 旧版模型可能自行猜一个平台，按作者选择覆盖，空值表示不指定。
+    if (data.bible) data.bible.platform = payload.platform?.trim() || '';
     patch({ progress: 95 });
     persistDraft({ outline: data, generating: false });
     patch({ outline: data, progress: 100, phase: 'done' });
@@ -286,6 +334,7 @@ export async function startWizardPlanRun({
       /* 云存档失败不阻塞建书 */
     }
 
+    if (ctrl.signal.aborted) return;
     if (!isModalMounted()) {
       onSuccessToast?.(data);
     } else {

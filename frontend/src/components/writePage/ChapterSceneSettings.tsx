@@ -1,30 +1,75 @@
 import { useState } from 'react';
+import { ChevronDown, Clock3 } from 'lucide-react';
 import type { WritingContext } from '../../lib/api/writingContext';
+import MemoryProof from './MemoryProof';
 
-export default function ChapterSceneSettings({ setting }: { setting: WritingContext['chapter_setting'] }) {
+export default function ChapterSceneSettings({
+  setting,
+  onLocate,
+}: {
+  setting: WritingContext['chapter_setting'];
+  onLocate?: (text: string) => void;
+}) {
   const [selected, setSelected] = useState<number | null>(null);
+  const [showProof, setShowProof] = useState(false);
   const scenes = setting?.scenes || [];
-  const index = selected === null ? Math.max(0, scenes.length - 1) : Math.min(selected, scenes.length - 1);
+  const index = Math.min(selected ?? scenes.length - 1, scenes.length - 1);
   const scene = scenes[index];
   const values = scene || setting;
-
+  const evidence = new Map<string, string[]>();
+  if (scene) {
+    for (const [label, text] of [
+      ['时间', scene.time_evidence],
+      ['地点', scene.location_evidence],
+      ['环境', scene.environment_evidence],
+    ]) {
+      if (text) evidence.set(text, [...(evidence.get(text) || []), label]);
+    }
+  }
+  if (setting?.source === 'unsynced') return <p>本章时间与环境记录待同步。</p>;
+  if (!values?.time && !values?.location && !values?.environment && !scenes.length)
+    return <p>本章暂无环境记录。</p>;
   return (
-    <>
-      {scenes.length > 1 && <label className="wp2-memory-source wp2-scene-choice">
-        场景记录
-        <select aria-label="选择场景记录" value={index} onChange={(event) => setSelected(Number(event.target.value))}>
-          {scenes.map((entry, i) => <option key={i} value={i}>片段 {i + 1} · {entry.location || '地点待核对'}</option>)}
-        </select>
-      </label>}
-      <div className="wp2-memory-row"><span className="wp2-memory-tag setting">时间</span><span className="wp2-memory-copy">{values?.time || (setting?.source === 'unsynced' ? '本章时间与环境记录待同步。' : '本片段暂无明确时间。')}</span></div>
-      {values?.location && <div className="wp2-memory-row"><span className="wp2-memory-tag setting">地点</span><span className="wp2-memory-copy">{values.location}</span></div>}
-      <div className="wp2-memory-row"><span className="wp2-memory-tag setting">环境</span><span className="wp2-memory-copy">{values?.environment || (scene ? '本片段暂无环境记录。' : '本章暂无环境记录。')}</span></div>
-      {scene && <details className="wp2-memory-source wp2-scene-proof">
-        <summary>查看本片段原句</summary>
-        {(['time', 'location', 'environment'] as const).map((field) => scene[`${field}_evidence`] ?
-          <p key={field}>{field === 'time' ? '时间' : field === 'location' ? '地点' : '环境'}：{scene[`${field}_evidence`]}</p> : null)}
-      </details>}
-      {(values?.time || values?.environment) && <p className="wp2-memory-source">本章正文线索 · 识别结果待核对</p>}
-    </>
+    <div className="mem-scene">
+      {scenes.length > 1 && (
+        <div className="mem-flex mem-select" role="group" aria-label="场景片段">
+          {scenes.map((entry, i) => (
+            <button
+              type="button"
+              key={i}
+              aria-pressed={index === i}
+              title={entry.location || '地点待核对'}
+              onClick={() => {
+                setSelected(i);
+                setShowProof(false);
+              }}
+            >
+              片段 {i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mem-flex mem-where">
+        <b>{values?.location || '地点未明'}</b>
+        <Clock3 size={13} />
+        <span>{values?.time || '时间未明'}</span>
+        {evidence.size > 0 && (
+          <button
+            type="button"
+            className="mem-push mem-flex"
+            aria-expanded={showProof}
+            onClick={() => setShowProof(!showProof)}
+          >
+            原句
+            <ChevronDown size={12} />
+          </button>
+        )}
+      </div>
+      {values?.environment && <p>{values.environment}</p>}
+      {showProof &&
+        Array.from(evidence, ([text, labels]) => (
+          <MemoryProof label={labels.join('、') + '依据'} key={text} text={text} onLocate={onLocate} />
+        ))}
+    </div>
   );
 }

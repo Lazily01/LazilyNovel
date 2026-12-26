@@ -1,0 +1,342 @@
+.wp2-memory {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-border) transparent;
+  font: 13px/1.65 var(--font-sans);
+  color: var(--c-text);
+  padding: 0 18px 12px;
+  background: var(--c-surface);
+  overflow-wrap: anywhere;
+}
+.mem-flex {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wp2-memory :where(.mem-group, .mem-toolbar, .mem-tools, .mem-bottom) button,
+.wp2-memory button.mem-bottom {
+  min-height: 28px;
+  text-align: left;
+  border-radius: 6px;
+}
+.wp2-memory button:enabled:hover {
+  color: var(--c-brand-brown);
+  background: var(--c-brand-faint);
+}
+.wp2-memory button:focus-visible {
+  outline: 2px solid var(--c-brand-brown);
+  outline-offset: 1px;
+}
+.wp2-memory svg {
+  flex-shrink: 0;
+}
+.wp2-memory .mem-push {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.wp2-memory b {
+  font-weight: 600;
+}
+.wp2-memory small {
+  font-size: 12px;
+  color: var(--c-text-soft);
+}
+.wp2-memory :where(.mem-group) p {
+  font: 13px/1.7 var(--font-sans);
+  margin: 3px 0;
+  color: var(--c-text-soft);
+  white-space: pre-wrap;
+}
+.mem-toolbar {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--c-border);
+  color: var(--c-text-soft);
+  font-size: 12px;
+}
+.mem-toolbar > b {
+  color: var(--c-text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mem-toolbar > span {
+  white-space: nowrap;
+}
+.mem-toolbar button {
+  gap: 9px;
+  font-size: 12px;
+}
+.mem-toolbar button span {
+  border-right: 1px solid var(--c-border);
+  padding-right: 8px;
+  line-height: 1.2;
+}
+.mem-toolbar button[aria-expanded='true'] {
+  color: var(--c-brand-brown);
+}
+.mem-group {
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--c-border);
+}
+.mem-group h3 {
+  margin: 0;
+  font: inherit;
+}
+.mem-head {
+  width: 100%;
+  line-height: 1.5;
+}
+.mem-head strong {
+  font: 600 17px/1.4 var(--font-display);
+}
+.mem-head > svg:first-child {
+  color: var(--c-brand-brown);
+}
+.mem-head > svg:last-child,
+.mem-clue-head svg,
+.mem-name svg,
+.mem-tags svg {
+  color: var(--c-text-soft);
+}
+.mem-head[aria-expanded='false'] > svg:last-child {
+  transform: rotate(-90deg);
+}
+.mem-head small {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.mem-person {
+  padding: 6px 0 0 24px;
+}
+.mem-person + .mem-person {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--c-border);
+  margin-left: 24px;
+  padding-left: 0;
+}
+.wp2-memory .mem-person > p {
+  margin: 1px 0;
+  color: color-mix(in srgb, var(--c-text) 80%, var(--c-text-soft));
+}
+.mem-name {
+  gap: 6px;
+}
+.mem-name b {
+  font-size: 14px;
+}
+.mem-name span {
+  font: 550 11px/18px var(--font-sans);
+  padding: 0 5px;
+  color: var(--c-brand-brown);
+  background: var(--c-brand-brown-soft);
+  border-radius: 4px;
+}
+.mem-name[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.mem-icon {
+  width: 28px;
+  display: grid;
+  place-items: center;
+  color: var(--c-text-soft);
+}
+.mem-tags {
+  margin: 7px 0 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mem-tags button {
+  min-height: 26px;
+  padding: 2px 7px;
+  gap: 5px;
+  color: var(--c-text);
+  background: var(--c-surface-soft);
+  border: 1px solid var(--c-border);
+  font-size: 12px;
+}
+.mem-tags button small {
+  padding-left: 5px;
+  line-height: 1;
+  border-left: 1px solid var(--c-border-strong);
+  font-size: 11px;
+}
+.mem-tags button[aria-expanded='true'] {
+  border-color: var(--c-brand-brown);
+  color: var(--c-brand-brown);
+}
+.mem-clue {
+  margin: 1px 0 0 23px;
+}
+.wp2-memory .mem-clue-head {
+  width: 100%;
+  gap: 7px;
+  min-height: 36px;
+}
+.mem-clue-head b {
+  font-weight: 500;
+  line-height: 1.6;
+}
+.mem-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 100%;
+  background: var(--c-brand-brown);
+  opacity: 0.78;
+  flex: none;
+}
+.mem-clue-head[aria-expanded='true'],
+.mem-clue-detail button,
+.mem-where button,
+.mem-bio button,
+.mem-proof button {
+  color: var(--c-brand-brown);
+}
+.mem-clue-head[aria-expanded='true'] svg,
+.mem-tags button[aria-expanded='true'] svg,
+.mem-where button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.mem-clue-detail {
+  margin: 0 6px 6px 13px;
+}
+.mem-clue-detail p {
+  margin-top: 0;
+}
+.mem-clue-detail .mem-flex,
+.mem-proof .mem-flex,
+.mem-bio .mem-flex {
+  font-size: 12px;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.mem-proof,
+.mem-bio,
+.mem-tools {
+  margin-top: 8px;
+  border-radius: 8px;
+  background: var(--c-surface-soft);
+  padding: 8px 11px;
+  font-size: 12px;
+  color: var(--c-text-soft);
+}
+.wp2-memory .mem-proof p {
+  font-family: var(--font-display);
+  font-size: 14px;
+  color: var(--c-text);
+}
+.mem-tools .mem-tool,
+.mem-tools .wp2-memory-history-entry button {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 4px;
+}
+.mem-tools p {
+  padding: 0 4px 6px 24px;
+  font-size: 12px;
+}
+.mem-scene {
+  padding: 7px 0 0 24px;
+}
+.mem-select {
+  gap: 4px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.mem-select button {
+  color: var(--c-text-soft);
+  font-size: 12px;
+  padding: 0 10px;
+  border: 1px solid var(--c-border);
+}
+.mem-select button[aria-pressed='true'] {
+  color: var(--c-brand-brown);
+  font-weight: 550;
+  background: var(--c-brand-brown-soft);
+  border-color: var(--c-border-strong);
+}
+.mem-where {
+  font-size: 12px;
+  color: var(--c-text-soft);
+  gap: 5px;
+}
+.mem-where b {
+  font-size: 14px;
+  color: var(--c-text);
+  margin-right: 6px;
+}
+.mem-bottom {
+  width: 100%;
+  font-size: 12px;
+  color: var(--c-text-soft);
+  margin: 10px auto;
+}
+
+.mem-toolbar b {
+  min-width: 0;
+  white-space: nowrap;
+}
+.mem-tool[aria-expanded='true'] svg:last-child {
+  transform: rotate(90deg);
+}
+.mem-clue-detail > .mem-flex,
+.mem-bio > .mem-flex {
+  gap: 14px;
+}
+.mem-person .mem-name {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.mem-where,
+.mem-bio .mem-flex {
+  flex-wrap: wrap;
+}
+.mem-where button {
+  font-size: 12px;
+}
+.mem-world {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+}
+.mem-world button {
+  padding: 5px 8px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+}
+.mem-tools .mem-tool,
+.mem-tools .wp2-memory-history-entry button {
+  color: var(--c-text);
+}
+.mem-tools .mem-tool + .mem-tool {
+  margin-top: 4px;
+}
+.mem-tools .mem-push {
+  margin-left: auto;
+}
+.wp2-memory-empty {
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--c-text-soft);
+  padding: 8px 0;
+}
+.wp2-memory-upgrade-note {
+  padding: 10px 12px;
+  margin: 8px 0;
+  border: 1px solid var(--c-border);
+  border-radius: 9px;
+  background: var(--c-surface-soft);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--c-text-soft);
+}
+.wp2-memory .mem-bottom + .mem-bottom {
+  margin-top: 0;
+}
+.mem-tools button:focus-visible {
+  opacity: 1;
+}

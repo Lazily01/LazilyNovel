@@ -420,5 +420,32 @@ export function useChapterSwitch({
 
   const switchChapter = useCallback((chapterId: number) => performSwitchRef.current(chapterId), []);
 
-  return { debouncedSave, restoreDraft, switchChapter, saveNow };
+  // 试读稿只在作者点击采纳后落库。沿用保存队列，禁止拿后来观测到的版本覆盖新稿。
+  const adoptPreview = useCallback(async (id: number, original: string, version: number, html: string) => {
+    const unchanged = () => currentIdRef.current === id && editorContentChapterIdRef.current === id
+      && editorRef.current?.getHTML() === original && !hasAIEditorPreview?.() && !debouncedSave.isPending();
+    const send = async () => {
+      if (!unchanged() || getVersion(id) !== version || draftBaseVersionsRef.current.has(id) || readDraft(id)) {
+        throw new Error('原稿已变化或存在未保存的修改，请核对后重新试读');
+      }
+      const result = await updateChapterContent(id, html, { baseVersion: version });
+      observeVersion(id, result.content_version);
+      if (!unchanged()) throw new Error('已保存到原章节，编辑器内容有变化，请重新打开核对');
+      const editor = editorRef.current!;
+      editor.commands.setContent(html, false);
+      const saved = editor.getHTML();
+      const words = editor.getText().replace(/\s+/g, '').length;
+      lastPersistedRef.current = { chapterId: id, html: saved, status: 'saved' };
+      setChapters(prev => prev.map(c => c.id === id
+        ? { ...c, novel_content: saved, word_count: words, content_version: result.content_version } : c));
+      onDraftChange?.(id, saved);
+      onSaveStateChange?.('saved');
+      return words;
+    };
+    const pending = (saveChainsRef.current.get(id) ?? Promise.resolve()).then(send);
+    saveChainsRef.current.set(id, pending.catch(() => undefined));
+    return pending;
+  }, [currentIdRef, editorContentChapterIdRef, editorRef, hasAIEditorPreview, debouncedSave, setChapters, onDraftChange, onSaveStateChange]);
+
+  return { debouncedSave, restoreDraft, switchChapter, saveNow, adoptPreview };
 }
