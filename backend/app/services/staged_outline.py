@@ -36,7 +36,6 @@ _STAGE1_PREMISE = """你是资深网文与类型小说总策划。这一步只�
 只输出严格 JSON（无 markdown 代码块或额外解释）：
 {
   "title": "书名（4-10字；用户给了书名必须原样沿用）",
-  "platform": "目标平台与赛道（用户未指定纯文学/征文时，绝不要选纯文学/征文）",
   "style_note": "一句话文风（明确：口语对话推进、短段干脆、直白好读、少用装饰比喻）",
   "premise": "100-160字故事前提：主角是谁、具体困境和量化赌注、开篇事件、核心悬念",
   "core_experience": "一句话核心追读期待",
@@ -65,6 +64,7 @@ _STAGE2_CHARACTERS = """你是小说人物架构师。基于已锁定的【定�
 {
   "protagonist": {
     "name": "主角名",
+    "gender": "男或女（全书统一人称代词，严禁混用他/她或冲突称呼）",
     "personality": "性格与致命弱点（20-40字）",
     "motivation": "具体动机（20-40字）",
     "starting_state": "开篇处境（20-40字）",
@@ -81,6 +81,7 @@ _STAGE2_CHARACTERS = """你是小说人物架构师。基于已锁定的【定�
   "supporting_cast": [
     {
       "name": "唯一姓名（全书固定，不得改姓或混称）",
+      "gender": "男或女（全书统一代词，严禁混用他/她）",
       "role": "身份及与主角的明确关系（只给一种主身份，别既写房东又写保洁）",
       "intro_chapter": 1,
       "function": "在主线中的具体作用",
@@ -102,7 +103,8 @@ _STAGE2_CHARACTERS = """你是小说人物架构师。基于已锁定的【定�
 - 中/长篇（>10章）：首批 supporting_cast 严格 3~5 人！只建首批 10~12 章真正出场的核心人物，不要提前塞进 8~10 个未来角色。
 - 前 3 章同时登场的配角（intro_chapter <= 3）最多 3~4 人，让读者迅速记住人。
 - 姓名不得撞姓（避免“老赵/老王”这种容易写混的路人称呼），每人身份单一清晰。
-- 描述角色性格、动作和习惯时用直白事实，少写“像……似的”类比喻，防止污染正文文风。"""
+- 描述角色性格、动作和习惯时用直白事实，少写“像……似的”类比喻，防止污染正文文风。
+- 每位角色必须明确填写 gender（男/女），且本卡片与后续大纲、对话称呼（如“小丫头/小子”）和代词（他/她）必须完全一致，禁止中途变性。"""
 
 _STAGE3_RULES_AUDIT = """你是挑剔的小说逻辑与连续性总编。基于【定调与前提】+【核心人物卡】，产出世界硬规则、伏笔和禁泄项，同时**主动揪出并修复上游材料里的自相矛盾与常识漏洞**。
 只输出严格 JSON（无 markdown 代码块或额外解释）：
@@ -174,7 +176,9 @@ _STAGE4_OUTLINE = """你是专精连载开篇留存的章纲编辑。基于已�
 2. **严守人物出场章**：第 N 章只能出现 intro_chapter <= N 的配角，禁止提前点名未登场角色。
 3. **禁止跨章重演**：第 N 章必须从第 N-1 章的 effect 之后开场。已经接下的委托、收下的钱、宣布的消息，下章不许再演一遍“接单/收钱/宣布”。
 4. **不要提前泄密**：forbidden 指定的禁泄真相在前置章节不得揭破。
-5. **数字锚定与去比喻**：核心金额/期限（如手术费 50 万、期限半年）在章纲里写原数，别含糊省略或乱改；所有章纲字段只写动作、状态和结果，不要写“像树枝分杈/像闪电/像刀割”等比喻。"""
+5. **数字锚定与去比喻**：核心金额/期限（如手术费 50 万、期限半年）在章纲里写原数，别含糊省略或乱改；所有章纲字段只写动作、状态和结果，不要写“像树枝分杈/像闪电/像刀割”等比喻。
+6. **道具归属唯一**：若某角色在本章“取走/拿走/带走/烧毁”某核心物件，同章后段和下一章主角绝不能再把同一件东西“留存/出售/从兜里掏出”，除非明确写清“只取走副本/交回/抢回/另有备份”。
+7. **禁止连续独角戏**：前 3 章禁止连续两章全靠主角独自关在屋里翻旧物、查纸张、自言自语；第 2、3 章至少要安排一位已登场角色当面交锋、来访、电话或外部阻力，用对话推进信息。"""
 
 
 @dataclass
@@ -269,6 +273,10 @@ def validate_staged_consistency(
     bible = plan_data.get("bible") or {}
     outline = plan_data.get("outline") or []
     flat_chapters = [ch for vol in outline for ch in (vol.get("chapters") or []) if isinstance(ch, dict)]
+
+    required = min(init_chapters, req.total_chapters or init_chapters)
+    if len(flat_chapters) < required:
+        warnings.append(f"首批计划 {required} 章，收到 {len(flat_chapters)} 章，建书后需补齐缺失章纲")
 
     if not _is_explicit_literary(req):
         tone_text = f"{bible.get('platform', '')} {plan_data.get('style_note', '')}"
@@ -390,6 +398,39 @@ def validate_staged_consistency(
             if ("两个" in payoff_txt or "一模一样" in payoff_txt) and re.search(r"两个.{0,4}(?:自己|一模一样)", ch1_txt):
                 warnings.append(f"伏笔「{seed[:12]}」记第 {payoff} 章回收，但第 1 章章纲已提前看清")
 
+    # 4. 主角卡性别与代词冲突校验（只检查主角自身卡片字段，避免配角代词误报）
+    prot_gender = str(prot.get("gender") or "").strip()
+    prot_self_blob = " ".join(
+        str(prot.get(k) or "") for k in ("personality", "motivation", "starting_state", "arc", "fear", "desire", "drive", "inner_conflict", "pain_point")
+    )
+    if prot_gender in ("男", "女"):
+        wrong = "她" if prot_gender == "男" else "他"
+        wrong_call = "小丫头|姑娘|丫头|女人" if prot_gender == "男" else "小伙子|小子|男人"
+        if re.search(rf"(?:驱使|逼得|让|迫使){wrong}|^{wrong}|[，。；]{wrong}(?:决定|只|想|怕)", prot_self_blob):
+            warnings.append(f"主角性别标注为「{prot_gender}」，但主角卡自身字段使用了「{wrong}」")
+        if re.search(wrong_call, str(bible.get("full_story") or "")) and prot_name:
+            for m in re.finditer(rf"{re.escape(prot_name)}[^。！？\n]{{0,18}}?({wrong_call})", str(bible.get("full_story") or "")):
+                warnings.append(f"主角性别标注为「{prot_gender}」，但故事总览疑似称其「{m[1]}」")
+                break
+    elif ("他" in prot_self_blob) and ("她" in prot_self_blob) and not any(
+        str(c.get("name") or "") in prot_self_blob for c in cast if c.get("name")
+    ):
+        warnings.append("主角卡未标注 gender，且自身字段同时混用「他」和「她」")
+
+    # 5. 同章道具归属冲突（如：取走底片 + 卖底片/买底片，且未写副本/归还）
+    for idx, ch in enumerate(flat_chapters, 1):
+        ch_txt = " ".join(str(ch.get(k) or "") for k in ("summary", "choice", "effect"))
+        if re.search(r"副本|复印|另一[卷张份把]|备份|留底|归还|抢回|讨回|未取走|没拿走", ch_txt):
+            continue
+        for tm in re.finditer(r"(?:取走|带走|拿走)(?:那|这)?(?:一?[卷张份把个本枚件])?([\u4e00-\u9fff]{2,8})", ch_txt):
+            obj = re.sub(r"(?:离开|出门|回家|走人|走了|后|并|又|去|来|了)$", "", tm[1])
+            for tail_len in (2, 3):
+                core = obj[-tail_len:] if len(obj) >= tail_len else ""
+                if core and core not in ("自己", "东西", "行李", "孩子", "女孩", "男孩", "老人", "尸体"):
+                    if re.search(rf"(?:出价|花钱|买下|购买|卖掉|出售|买|卖)[^，。；]{{0,4}}{re.escape(core)}", ch_txt):
+                        warnings.append(f"第 {idx} 章道具归属冲突：「{core}」前文被取走/带走，同章又出现买卖/交易")
+                        break
+
     return warnings
 
 
@@ -419,7 +460,7 @@ def merge_staged_outline(
 
     bible = {
         "full_story": full_story,
-        "platform": str(stage1.get("platform") or req.platform or "").strip(),
+        "platform": req.platform.strip(),
         "core_experience": str(stage1.get("core_experience") or "").strip(),
         "value_tracks": stage1.get("value_tracks") or [],
         "golden_finger": str(stage1.get("golden_finger") or req.golden_finger or "无").strip(),
@@ -521,11 +562,28 @@ def _dump(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
+def _cast_preview(characters: dict[str, Any]) -> list[dict[str, str]]:
+    """只展示主角和两位主要配角，不传递隐藏设定或伏笔答案。"""
+    people = []
+    for index, person in enumerate([characters.get("protagonist"), *(characters.get("supporting_cast") or [])]):
+        if not isinstance(person, dict) or not str(person.get("name") or "").strip():
+            continue
+        people.append({
+            "name": str(person["name"]).strip()[:32],
+            "role": ("主角" if index == 0 else str(person.get("role") or "配角"))[:48],
+            "goal": str(person.get("desire") or person.get("motivation") or person.get("function") or "")[:140],
+        })
+        if len(people) == 3:
+            break
+    return people
+
+
 async def generate_staged_outline(
     req: StagedBuildRequest,
     cfg: TextModelConfig,
     *,
     on_stage: Callable[[str], None] | None = None,
+    on_preview: Callable[[dict[str, Any]], None] | None = None,
     thinking_mode: str = "hybrid",
 ) -> tuple[dict[str, Any], StagedBuildReport]:
     """执行四阶段建书并做确定性校验，返回 (plan_data, report)。
@@ -556,12 +614,16 @@ async def generate_staged_outline(
     if not str(stage1.get("premise") or "").strip():
         raise UpstreamError("定调与前提阶段缺少 premise，请重试")
 
+    if on_preview:
+        on_preview({key: str(stage1.get(key) or "").strip()[:350] for key in ("title", "premise", "core_conflict")})
     _notify("characters")
     stage2_prompt = f"{brief}\n\n【已锁定：定调与故事前提】\n{_dump(stage1)}"
     stage2 = await _call_stage_json(_STAGE2_CHARACTERS, stage2_prompt, cfg, "核心人物卡", max_tokens=3200, thinking_mode=mode_for("characters"))
     if not isinstance(stage2.get("protagonist"), dict) or not stage2.get("supporting_cast"):
         raise UpstreamError("人物卡阶段缺少主角或配角，请重试")
 
+    if on_preview:
+        on_preview({"people": _cast_preview(stage2)})
     _notify("rules_audit")
     stage3_prompt = (
         f"{brief}\n\n【已锁定：定调与故事前提】\n{_dump(stage1)}\n\n【已锁定：核心人物卡】\n{_dump(stage2)}"
@@ -585,6 +647,8 @@ async def generate_staged_outline(
                 synced_cast.append({**c, "role": new_role} if new_role else c)
         audited_stage2["supporting_cast"] = synced_cast
 
+    if on_preview:
+        on_preview({"people": _cast_preview(audited_stage2), "ruleCount": len(stage3.get("world_rules") or [])})
     _notify("outline")
     audit_block = (
         "\n\n【自检已修复说明（严禁回退到旧设定）】\n" + "\n".join(f"- {n}" for n in report.audit_notes)
@@ -594,6 +658,8 @@ async def generate_staged_outline(
     stage4_prompt = (
         f"{brief}\n\n"
         f"本次首批必须严格输出恰好 {init_chapters} 章（连续编号，单卷或多卷皆可），每章都有非空 summary/cause/goal/choice/cost/effect/complication。\n\n"
+        "逐章对照主线中明确标注的章号。先安排完所有章节再填细节，不把后半程压缩进前几章。"
+        "上一章结尾的持物人、去向、伤势和位置必须延续，换手须交代，已完成的事件不要重新安排。\n"
         f"【定调与故事前提】\n{_dump(audited_stage1)}\n\n"
         f"【核心人物卡（严守 intro_chapter 出场纪律）】\n{_dump(audited_stage2)}\n\n"
         f"【世界硬规则、伏笔与禁泄项】\n{_dump({k: stage3.get(k) for k in ('world_rules', 'foreshadowing_plan', 'forbidden')})}"
@@ -605,6 +671,19 @@ async def generate_staged_outline(
         raise UpstreamError("首批章纲为空，请重试")
 
     plan_data = merge_staged_outline(stage1, stage2, stage3, stage4, req)
+    if on_preview:
+        chapters = []
+        for volume in plan_data["outline"]:
+            if not isinstance(volume, dict):
+                continue
+            for chapter in volume.get("chapters") or []:
+                if isinstance(chapter, dict) and chapter.get("summary"):
+                    chapters.append({"name": str(chapter.get("name") or "")[:60], "summary": str(chapter["summary"])[:180]})
+                if len(chapters) == 3:
+                    break
+            if len(chapters) == 3:
+                break
+        on_preview({"chapters": chapters})
     cast = plan_data["bible"]["supporting_cast"]
     report.total_cast_count = len(cast)
     report.early_cast_count = sum(1 for c in cast if int(c.get("intro_chapter") or 1) <= 3)
@@ -614,7 +693,7 @@ async def generate_staged_outline(
     # 若跨产物校验检出提前露名 / 年龄年份矛盾 / 空间限制冲突 / 伏笔章号错位，做 1 次快速全产物统一轻修。
     fixable_warns = [
         w for w in report.warnings
-        if any(tag in w for tag in ("提前提到", "年龄与往事年份矛盾", "硬规则限制在室内", "埋设，但第", "提前看清"))
+        if any(tag in w for tag in ("提前提到", "年龄与往事年份矛盾", "硬规则限制在室内", "埋设，但第", "提前看清", "道具归属冲突", "主角性别", "混用「他」和「她」"))
     ]
     if fixable_warns:
         try:

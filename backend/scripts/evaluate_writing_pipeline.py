@@ -89,7 +89,7 @@ async def main():
         "chapter_quality_pipeline.py", "chapter_repair.py", "canon_names.py",
         "chapter_tier_b.py", "final_chapter_review.py",
         "quality_metrics.py", "quality_scoring.py", "style_families.py", "style_examples.py",
-        "style_baseline.py", "writing_packs.py", "style_service.py", "style_probe.py",
+        "style_baseline.py", "writing_packs.py", "style_service.py",
         "deai_rules.py", "narrative_rules.py", "text_model.py", "memory_facts.py",
         "conversation_tools/writing/modes.py", "conversation_tools/writing/_context.py",
         "conversation_tools/writing/_beats.py", "conversation_tools/writing/_guard.py",

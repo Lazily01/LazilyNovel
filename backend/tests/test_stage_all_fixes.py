@@ -434,3 +434,195 @@ def test_scene_draft_renders_reveal_override_in_planning_and_draft():
     assert "剧情优先级修正" not in "\n".join(
         scene_draft.assemble({**ctx, "chapter_number": 1}, [], "", reveal_override=override).plan_request()
     )
+
+
+def test_staged_outline_catches_gender_flip_and_same_chapter_prop_contradiction():
+    from app.services.staged_outline import StagedBuildRequest, validate_staged_consistency
+
+    req = StagedBuildRequest(prompt="悬疑照相馆", genre="悬疑", length="短篇", total_chapters=8)
+    bad_plan = {
+        "style_note": "口语短段",
+        "bible": {
+            "full_story": "唐梨在店里修相机，陈贵上门冷笑喊：“小丫头，底片卖不卖？”",
+            "protagonist": {
+                "name": "唐梨",
+                "gender": "男",
+                "drive": "恐惧驱使她迅速行动。",
+            },
+            "supporting_cast": [
+                {"name": "林瑶", "role": "委托女孩", "intro_chapter": 1},
+                {"name": "陈贵", "role": "买家", "intro_chapter": 1},
+            ],
+            "foreshadowing_plan": [],
+            "world_rules": [],
+        },
+        "outline": [
+            {
+                "volume": "正文",
+                "chapters": [
+                    {
+                        "name": "钥匙押底",
+                        "summary": "林瑶进店取走全家福底片离开；当天陈贵出价十万买底片，唐梨拒绝。",
+                        "effect": "唐梨收下钥匙。",
+                    }
+                ],
+            }
+        ],
+    }
+    warns = validate_staged_consistency(bad_plan, req, 8)
+    assert any("主角性别" in w and "她" in w for w in warns)
+    assert any("小丫头" in w for w in warns)
+    assert any("道具归属冲突" in w and "底片" in w for w in warns)
+
+    ok_plan = {
+        **bad_plan,
+        "bible": {
+            **bad_plan["bible"],
+            "full_story": "唐梨在店里修相机。陈贵上门冷笑说：“小伙子，底片卖不卖？”",
+            "protagonist": {"name": "唐梨", "gender": "男", "drive": "恐惧驱使他迅速行动。"},
+        },
+        "outline": [
+            {
+                "volume": "正文",
+                "chapters": [
+                    {
+                        "name": "钥匙押底",
+                        "summary": "林瑶只取走复印件，原底片留在店里；当天陈贵出价十万买底片，唐梨拒绝。",
+                        "effect": "唐梨留住原底片和钥匙。",
+                    }
+                ],
+            }
+        ],
+    }
+    ok_warns = validate_staged_consistency(ok_plan, req, 8)
+    assert not any("主角性别" in w or "道具归属冲突" in w for w in ok_warns)
+
+
+def test_continuity_skips_person_as_object_and_keeps_moves_alongside_quotes():
+    from app.services.continuity import state_evidence
+
+    ev1 = state_evidence("差役把阿炽塞进后厢，哐地锁上铁门。", ["阿炽", "裴肃"])
+    assert not any("阿炽" in item["object"] for item in ev1["items"])
+
+    ev2 = state_evidence("阿炽一把将怀里的册子塞进灶台夹层。", ["阿炽", "裴肃"])
+    assert any(item["object"] == "册子" and item["holder"] == "阿炽" for item in ev2["items"])
+
+    ev3 = state_evidence("裴肃将册子塞进怀里，冷笑：“明白吗？”", ["阿炽", "灵巡使裴肃"])
+    assert any(item["object"] == "册子" and item["holder"] == "裴肃" for item in ev3["items"])
+
+
+def test_hygiene_flags_brick_paragraphs_and_low_dialogue_only_in_plain_mode():
+    from app.services.chapter_v2_pipeline import hygiene_warnings_for_v2
+
+    brick = ("唐梨蹲在柜台后面看底片。" * 42) + "\n\n" + ("他把文件袋放到桌子上反复端详。" * 38)
+    warns = hygiene_warnings_for_v2(brick, target_words=1000, preserves_figurative=False)
+    codes = {w["code"] for w in warns}
+    assert "brick_paragraphs" in codes
+    assert "low_dialogue" in codes
+
+    lit_warns = hygiene_warnings_for_v2(brick, target_words=1000, preserves_figurative=True)
+    assert "brick_paragraphs" not in {w["code"] for w in lit_warns}
+
+    crisp = "“你确定？”唐梨问。\n\n“确定。”林瑶把钥匙放到柜台上。\n\n“那底片呢？”\n\n“你先留着。”"
+    assert "brick_paragraphs" not in {w["code"] for w in hygiene_warnings_for_v2(crisp, target_words=100)}
+
+
+def test_character_anchors_includes_locked_gender():
+    from app.services.chapter_v2_pipeline import _character_anchors
+
+    text = _character_anchors({}, {"protagonist": {"name": "唐梨", "gender": "女", "starting_state": "照相馆修理工"}})
+    assert "（女）" in text or "，女）" in text
+
+
+def test_auto_review_and_repair_v2_single_pass_with_drift_guard(monkeypatch):
+    import asyncio
+    from app.services import chapter_v2_pipeline as p
+
+    body = (
+        "唐梨把黄铜钥匙揣进裤兜，转身推开后门。傍晚六点一刻，红光照相馆的暗室红灯还亮着，"
+        "显影盘里三张底片正一张一张往下滴水，水声哗哗地响，把窗外拆迁队的铁锤声压下去半截。"
+        "他用毛巾擦干手指，又低头看了眼柜台上的旧取件单，心里把明天的转院押金重新算了一遍。\n\n"
+        "陈贵在柜台前敲了敲皮包，笑得不紧不慢：“小丫头，想好了随时找我。十万块就摆在这儿，"
+        "等你爹住院缴费单再来催的时候，你可别后悔自己今晚犯轴。”说完他拉上皮包拉链转身就走。\n\n"
+        "唐梨摸了摸外套内兜，钥匙还在。"
+    )
+
+    async def fake_review(ctx, text, cfg):
+        return {
+            "summary": "发现 2 处硬伤",
+            "findings": [
+                {
+                    "id": "e1",
+                    "category": "continuity",
+                    "severity": "error",
+                    "title": "钥匙口袋矛盾",
+                    "quote": "唐梨摸了摸外套内兜，钥匙还在。",
+                    "description": "钥匙之前在裤兜。",
+                    "suggestion": "改为裤兜。",
+                    "verified": True,
+                },
+                {
+                    "id": "w1",
+                    "category": "logic",
+                    "severity": "warning",
+                    "title": "仅提醒",
+                    "quote": "陈贵在柜台前敲了敲皮包",
+                    "description": "仅警告不应自动改。",
+                    "suggestion": "",
+                    "verified": True,
+                },
+            ],
+            "dropped_unverified": 0,
+        }
+
+    async def fake_refine(ctx, cur_text, *, quote, description, suggestion, cfg):
+        assert quote == "唐梨摸了摸外套内兜，钥匙还在。"
+        s = cur_text.index(quote)
+        return {
+            "start_offset": s,
+            "end_offset": s + len(quote),
+            "before": quote,
+            "after": "唐梨摸了摸裤兜，钥匙还在。",
+        }
+
+    monkeypatch.setattr(p, "review_chapter_evidence", fake_review)
+    monkeypatch.setattr(p, "refine_paragraph_for_finding", fake_refine)
+    monkeypatch.setenv("LAZILY_AUTO_REVIEW_REPAIR", "1")
+    new_body, rev, count = asyncio.run(
+        p.auto_review_and_repair_v2({"chapter_number": 1}, body, review_cfg=None, revise_cfg=None)
+    )
+    assert count == 1
+    assert "唐梨摸了摸裤兜，钥匙还在。" in new_body
+    assert "陈贵在柜台前敲了敲皮包" in new_body
+    assert rev is not None and rev["auto_repaired_count"] == 1
+    assert [f["id"] for f in rev["findings"]] == ["w1"]
+
+
+def test_hygiene_flags_ai_summary_and_solo_monologue_endings():
+    from app.services.chapter_v2_pipeline import hygiene_warnings_for_v2
+
+    end1 = ("前面剧情正常推进。" * 10) + "唐梨把铁盒盖好，放回原位。声音很轻，像在对自己说话。“这底片不能卖。”"
+    end2 = ("前面剧情正常推进。" * 10) + "047。他开始想这个数字会指向一把什么样的锁。"
+    good = ("前面剧情正常推进。" * 10) + "门铃响了两声，柜台外站着个穿灰夹克的男人，手里捏着一张医院催缴单。"
+    assert "ai_ending_summary" in {w["code"] for w in hygiene_warnings_for_v2(end1, target_words=200)}
+    assert "ai_ending_summary" in {w["code"] for w in hygiene_warnings_for_v2(end2, target_words=200)}
+    assert "ai_ending_summary" not in {w["code"] for w in hygiene_warnings_for_v2(good, target_words=200)}
+
+
+def test_plan_outline_retries_once_when_core_tags_missing(monkeypatch):
+    import asyncio
+    from app.services import chapter_v2_pipeline as p, scene_draft
+
+    calls = {"n": 0}
+
+    async def fake_complete(messages, cfg, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return '{"items":[{"tag":"避让提示","text":"不要提前剧透"}]}'
+        return '{"items":[{"tag":"原目标","text":"查明底片来源"},{"tag":"行动转折","text":"陈母敲门质问"},{"tag":"结尾状态","text":"唐梨收下旧照片"}]}'
+
+    monkeypatch.setattr(p, "_complete_with_bounded_thinking", fake_complete)
+    mat = scene_draft.SceneMaterials(opening=False, shared="ctx", planning="", voice="", previous="上章结尾。")
+    items = asyncio.run(p._plan_outline({"chapter_number": 3}, None, "", mat))
+    assert calls["n"] == 2
+    assert any(it["tag"] == "原目标" for it in items)

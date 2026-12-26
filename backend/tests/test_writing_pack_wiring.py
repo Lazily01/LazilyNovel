@@ -175,3 +175,50 @@ async def test_apply_outline_persists_pack_snapshot_and_viewpoint(monkeypatch):
     finally:
         database.Base.metadata.drop_all(database.engine)
 
+
+def test_switch_style_pack_rebuilds_and_clears_custom_sample():
+    from app.services.writing_packs import get_pack, switch_style_pack
+
+    existing = json.dumps({
+        "tone": "番茄快节奏",
+        "style_pack_id": "tomato-fast",
+        "platform_pack_id": "tomato",
+        "rules": ["旧规则"],
+        "params": {"dialogue_ratio": [0.22, 0.38]},
+        "sample_excerpt": "旧样章原文",
+        "style_profile": {
+            "extracted": {"tone": "旧样"},
+            "recipe": "【文风约束】旧配方",
+            "fingerprint": {"char_count": 500},
+            "source": "author_sample",
+            "note": "保留",
+        },
+        "tuning_rules": ["保留手感"],
+    }, ensure_ascii=False)
+    switched = json.loads(switch_style_pack(existing, "suspense-mystery"))
+    pack = get_pack("styles", "suspense-mystery")
+    assert switched["style_pack_id"] == "suspense-mystery"
+    assert switched["rules"] == pack["instructions"]
+    assert switched["params"] == pack["params"]
+    assert switched["platform_pack_id"] == "tomato"
+    assert "sample_excerpt" not in switched
+    # 不静默丢失作者样章：原文与提取配方归档保留，便于恢复/查看
+    assert switched["sample_excerpt_archive"] == "旧样章原文"
+    assert switched["style_profile_archive"]["extracted"] == {"tone": "旧样"}
+    assert switched["style_profile_archive"]["recipe"] == "【文风约束】旧配方"
+    # recipe/fingerprint 也必须从当前 style_profile 清掉，否则仍会注入旧样章配方/基准
+    assert "recipe" not in switched["style_profile"]
+    assert "fingerprint" not in switched["style_profile"]
+    assert switched["style_profile_archive"]["fingerprint"] == {"char_count": 500}
+    assert switched["style_profile"] == {"note": "保留"}
+    assert switched["tuning_rules"] == ["保留手感"]
+    assert switch_style_pack(existing, "no-such-pack") is None
+
+    # 只有 fingerprint 的旧样章（无 recipe/extracted）同样要归档并清掉
+    fingerprint_only = json.dumps({
+        "style_pack_id": "tomato-fast",
+        "style_profile": {"fingerprint": {"char_count": 300}},
+    }, ensure_ascii=False)
+    switched_fp = json.loads(switch_style_pack(fingerprint_only, "suspense-mystery"))
+    assert "fingerprint" not in (switched_fp.get("style_profile") or {})
+    assert switched_fp["style_profile_archive"]["fingerprint"] == {"char_count": 300}

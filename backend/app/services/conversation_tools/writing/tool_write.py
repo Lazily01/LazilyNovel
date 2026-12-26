@@ -5,7 +5,7 @@ from pydantic_ai import RunContext
 
 from app.core.logging import get_logger
 from app.exceptions import AppError
-from app.models.task_model import TASK_BEATS, TASK_WRITE
+from app.models.task_model import TASK_BEATS, TASK_CHECK, TASK_REVISE, TASK_WRITE
 from app.services import scene_draft
 
 from ..deps import _ConvDeps
@@ -107,13 +107,18 @@ async def _write_prose_v2(
     from app.core.database import SessionLocal
     from app.services import chapter_run, memory_facts
     from app.services.chapter_v2_pipeline import (
+        auto_review_and_repair_v2,
         auto_trim_excess_similes,
         clean_v2_draft_output,
         hygiene_warnings_for_v2,
         load_v2_chapter_context_async,
         stream_chapter_single_pass,
     )
-    from app.services.chapter_v2_state import get_short_outline_state
+    from app.services.chapter_v2_state import (
+        compute_prose_sha256,
+        get_short_outline_state,
+        save_evidence_review_state,
+    )
 
     from ..textutils import _content_to_html
     from ._commit import _after_write_sync, _commit_chapter_html
@@ -154,6 +159,21 @@ async def _write_prose_v2(
     if len(body) < 200:
         raise RuntimeError("章节写作失败：生成内容过短")
 
+    # 写后单轮「举证审稿 → 局部自动修稿」（drift-safe，默认开启，可通过 LAZILY_AUTO_REVIEW_REPAIR=0 关闭）
+    review_cfg = ctx.deps.cfg_for(TASK_CHECK) or cfg
+    revise_cfg = ctx.deps.cfg_for(TASK_REVISE) or cfg
+    if ctx.deps.progress:
+        try:
+            ctx.deps.progress(f"正在复核第{chapter_number}章一致性并按需轻修…")
+        except Exception:  # noqa: BLE001
+            pass
+    body, review_result, auto_repaired = await auto_review_and_repair_v2(
+        v2_ctx,
+        body,
+        review_cfg=review_cfg,
+        revise_cfg=revise_cfg,
+    )
+
     title = info["title"] or v2_ctx["title"]
     chapter_html = _content_to_html(body)
     try:
@@ -190,9 +210,20 @@ async def _write_prose_v2(
             bp_warns = check_story_upcoming_blueprints(db, ctx.deps.story_id, chapter_number, chapter_html)
     except Exception:  # noqa: BLE001
         pass
+    if review_result is not None:
+        try:
+            prose_sha = compute_prose_sha256(body)
+            with SessionLocal() as db:
+                save_evidence_review_state(
+                    db, ctx.deps.story_id, chapter_number, review_result, prose_sha256=prose_sha,
+                )
+        except Exception:  # noqa: BLE001
+            pass
     notes: list[str] = []
     if trimmed_similes > 0:
         notes.append(f"已轻修 {trimmed_similes} 处多余比喻")
+    if auto_repaired > 0:
+        notes.append(f"已自动修复 {auto_repaired} 处硬伤")
     if hygiene:
         notes.append(f"后台提醒 {len(hygiene)} 条")
     if bp_warns:

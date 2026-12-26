@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.exceptions import BadRequest, UpstreamError
 from app.services import scene_draft
+from app.services.chapter_status import chapter_statuses, draft_notice
 from app.services.blueprint_service import (
     extract_chapter_card,
     format_chapter_card_for_prompt,
@@ -32,7 +33,7 @@ from app.services.chapter_text import (
     count_draft_words,
     dedup_repeated_paragraphs,
 )
-from app.services.continuity import check_continuity, future_locations, snapshot
+from app.services.continuity import check_continuity, future_locations, snapshot, state_evidence
 from app.services.story_progress import planning_notes
 from app.services.chapter_v2_state import compute_prose_sha256
 from app.services.prose_hygiene_lint import build_prewrite_freshness_memo
@@ -165,7 +166,8 @@ _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。
 }
 
 严格要求：
-- 按动作顺序追踪唯一道具的数量、持有者和容器，核对穿脱衣物、伤势、能力次数与冷却，注意同称呼的不同身份。仅提及地点不等于已经进入。
+- 按动作顺序追踪唯一道具的数量、持有者和容器，核对穿脱衣物、伤势、能力次数与冷却、人物性别与人称代词（例如“他”与“小丫头”混用），注意同称呼的不同身份。仅提及地点不等于已经进入。
+- 同时核查道具功能与物理常识是否自相矛盾（例如前文刚说某物“不是锁具”，后文又问“它开的是什么”；或说“复印件上的潮气盐渍与原件完全相同”）。
 - 核对时必须把本章内出现的年限、日期、年龄、数量和系统规则相互对照一遍；即使悬疑题材里也许能强行圆成“异常”，只要正文没有明确点破是刻意异常，仍应标为 warning 附原句提醒作者核对。
 - 若上下文提供了【道具与设施硬约束】【待回收伏笔】或【知情边界】，请重点核查：① 离手道具是否在无取回过程时重新出现在角色手中；② 读者已知或蓝图未揭示的信息是否被视角角色提前当成已知；③ 声称已回收的伏笔是否真有对应动作/证据落地。
 - 每条 finding 都必须给出能在【待审正文】里逐字找到的原句作为 quote；找不到确凿原文证据的问题不要编造。
@@ -516,8 +518,10 @@ def _character_anchors(
             c.pop("current_state", None)
         role = str(c.get("role") or c.get("roleType") or c.get("role_type") or "")
         role = {"main": "主要角色", "secondary": "次要角色", "protagonist": "主角"}.get(role, role)
+        gender = str(c.get("gender") or "").strip()
+        meta = "，".join(x for x in (role, gender if gender in ("男", "女") else "") if x)
         state = str(c.get("state") or c.get("current_state") or c.get("starting_state") or c.get("personality") or "")
-        line = "- " + name + (f"（{role}）" if role else "") + (f"：{state[:100]}" if state else "")
+        line = "- " + name + (f"（{meta}）" if meta else "") + (f"：{state[:100]}" if state else "")
         traits = [("desire", "想要"), ("inner_conflict", "矛盾"), ("pain_point", "底线")]
         if main:
             traits.extend([("fear", "害怕"), ("drive", "驱动"), ("personality", "性格")])
@@ -565,6 +569,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
     card_text = format_chapter_card_for_prompt(node)
 
     prev_text = ""
+    blocked_draft = None
     prev_raw = ""
     prev_html = ""
     prev_chapter_id: int | None = None
@@ -582,8 +587,11 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
             .order_by(Chapter.chapter_number.asc())
             .all()
         )
+        statuses = chapter_statuses(db, recent_rows)
         for row in recent_rows:
-            if not row.novel_content:
+            if statuses[row.chapter_number] != "written":
+                if statuses[row.chapter_number] == "draft" and row.chapter_number == chapter_number - 1:
+                    blocked_draft = row.chapter_number
                 continue
             plain = html_to_plain(row.novel_content)
             if plain.strip():
@@ -710,6 +718,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "card_text": card_text,
         "prev_node_summary": str((prev_node or {}).get("summary") or (prev_node or {}).get("story") or "")[:300],
         "prev_chapter_id": prev_chapter_id,
+        "blocked_draft": blocked_draft,
         "prev_html": prev_html,
         "prev_text": prev_text,
         "prev_texts": prev_texts,
@@ -1112,7 +1121,6 @@ def extract_landed_facts(
     raw = (prev_text or "").strip()
     if not raw:
         return ""
-    from app.services.continuity import state_evidence
 
     lines: list[str] = []
     # 1. 上章真实时段（防“夜里十一点”→“白天来取”）
@@ -1234,7 +1242,7 @@ def _scene_materials(ctx: dict, guidance: str) -> scene_draft.SceneMaterials:
     visible = _writing_context(ctx)
     ch_no = int(visible.get("chapter_number") or 1)
     prev_raw = str(visible.get("prev_text") or "")
-    handoff = _build_transition_handoff(visible) if ch_no > 1 else ""
+    handoff = _build_transition_handoff(visible)
     landed = (
         extract_landed_facts(prev_raw, visible.get("canon_names"), world_rules=str(visible.get("world_rules") or ""))
         if ch_no > 1 else ""
@@ -1265,6 +1273,8 @@ async def generate_short_outline(
     guidance: str = "",
 ) -> list[dict[str, str]]:
     """生成 3~6 条可编辑写前短细纲（planning 阶段使用有上限思考策略）。"""
+    if ctx.get("blocked_draft"):
+        raise BadRequest(draft_notice(ctx["blocked_draft"]))
     material = _scene_materials(ctx, guidance) if scene_draft.enabled(ctx) else None
     return await _plan_outline(ctx, cfg, guidance, material)
 
@@ -1280,32 +1290,45 @@ async def _plan_outline(
     else:
         system = _SHORT_OUTLINE_SYSTEM
         user_prompt = _assemble_planning_payload(ctx, guidance=guidance)
-    try:
-        raw = await _complete_with_bounded_thinking(
-            [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user_prompt},
-            ],
-            cfg,
-            timeout=90,
-            max_tokens=3200,
-            budget_tokens=1024,
+    for attempt in range(1, 3):
+        req_user = user_prompt if attempt == 1 else (
+            user_prompt
+            + "\n\n【重试提醒】上一次输出缺少有效 JSON 或缺少「原目标 / 行动转折 / 结尾状态」标签。"
+            "请严格只输出 {\"items\":[...]}，至少包含 1 条原目标、1 条行动转折、1 条结尾状态。"
         )
-    except EmptyModelResponse as exc:
-        raise UpstreamError("写前短细纲生成返回空内容，请重试") from exc
-    try:
-        parsed = parse_llm_json(raw, expect=dict)
-    except LLMJSONParseError as exc:
-        logger.warning("短细纲 JSON 解析失败 ch=%s: %s", ctx["chapter_number"], exc)
-        raise UpstreamError("写前短细纲格式异常，请重试") from exc
-    items = normalize_short_outline(parsed.get("items"))
-    if material:
-        items = _scene_outline(items, material.previous)
-        if not any(item["tag"] in ("原目标", "行动转折", "结尾状态") for item in items):
-            raise UpstreamError("细纲没有本章可写的内容，请重新生成或手动填写")
-    if not items:
-        raise UpstreamError("写前短细纲未生成有效要点，请重试")
-    return items
+        try:
+            raw = await _complete_with_bounded_thinking(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": req_user},
+                ],
+                cfg,
+                timeout=90,
+                max_tokens=3200,
+                budget_tokens=1024,
+            )
+        except EmptyModelResponse as exc:
+            if attempt == 2:
+                raise UpstreamError("写前短细纲生成返回空内容，请重试") from exc
+            continue
+        try:
+            parsed = parse_llm_json(raw, expect=dict)
+        except LLMJSONParseError as exc:
+            logger.warning("短细纲 JSON 解析失败 ch=%s attempt=%d: %s", ctx["chapter_number"], attempt, exc)
+            if attempt == 2:
+                raise UpstreamError("写前短细纲格式异常，请重试") from exc
+            continue
+        items = normalize_short_outline(parsed.get("items"))
+        if material:
+            items = _scene_outline(items, material.previous)
+            if not any(item["tag"] in ("原目标", "行动转折", "结尾状态") for item in items):
+                logger.warning("短细纲缺少核心标签 ch=%s attempt=%d items=%s", ctx["chapter_number"], attempt, items)
+                if attempt == 2:
+                    raise UpstreamError("细纲没有本章可写的内容，请重新生成或手动填写")
+                continue
+        if items:
+            return items
+    raise UpstreamError("写前短细纲未生成有效要点，请重试")
 
 
 def _model_writing_notes(cfg: TextModelConfig | None) -> str:
@@ -1350,6 +1373,25 @@ def _build_transition_handoff(ctx: dict[str, Any]) -> str:
     """零 LLM 生成章节边界交接与状态转移卡（前置 / 必达 / 严禁 / 时间地名，<= 560 字）。"""
     lines: list[str] = []
     card = ctx.get("card") if isinstance(ctx.get("card"), dict) else {}
+    summary = str(ctx.get("summary") or "")
+    names = ctx.get("canon_names") or []
+    # 只使用当前章卡、已落地原句，不泄露后续章纲；有歧义时留下核对问题。
+    effect = str(card.get("effect") or card.get("end_state") or "")
+    if effect and re.search("仍[在由留]|留在|手中|保管|持有", effect):
+        for item in state_evidence(summary, names)["items"]:
+            obj = item["object"]
+            if len(obj) >= 2 and obj[-2:] in effect and re.search("取走|带走|拿走|交给|递给", item["quote"]):
+                lines.append(f"章纲中「{obj}」交接与章末归属可能矛盾。以可验证的交接为准，写明交付的是什么、原件最后在谁手里。")
+                break
+    previous = str(ctx.get("prev_text") or "")
+    if previous:
+        explicit = [x for x in state_evidence(previous, names)["items"] if x["holder"]]
+        if explicit:
+            lines.append("上章持物线索（转手须有过程）：" + "；".join(
+                f"{x['holder']}持有{x['object']}" for x in explicit[-3:]))
+        if re.search("走出|跨出|离开|驶离|逃出|飞离|出门", previous[-220:]) and re.search(
+                "苏醒|醒来|醒转|睁开眼|仍在|还在|困在|被困", summary[:110]):
+            lines.append("上章结尾已有离场动作。先承接离开后的处境，章纲中的旧地点或醒转场面需交代回返或时间变化，不从旧场景重新开局。")
     recent_state = snapshot(ctx.get("prev_text", ""), ctx.get("canon_names"))
     if recent_state:
         lines.append("上章原句（按顺序核实穿着、持有和冷却，不跨场景推定）：" + recent_state[:210])
@@ -1399,6 +1441,8 @@ def build_v2_draft_prompt(
 ) -> str:
     """拼装精简、低噪音的单次直出用户提示词。"""
     ctx = _writing_context(ctx)
+    if ctx.get("blocked_draft"):
+        raise BadRequest(draft_notice(ctx["blocked_draft"]))
     words = int(target_words or ctx["target_words"] or 2200)
     lo = max(600, round(words * 0.85))
     hi = round(words * 1.18)
@@ -1480,6 +1524,8 @@ async def stream_chapter_single_pass(
     """
     from app.services.text_model import reasoning_extra_for_effort, reasoning_headroom, resolve_reasoning_effort
 
+    if ctx.get("blocked_draft"):
+        raise BadRequest(draft_notice(ctx["blocked_draft"]))
     words = int(target_words or ctx["target_words"] or 2200)
     if scene_draft.enabled(ctx):
         material = _scene_materials(ctx, guidance)
@@ -1677,6 +1723,33 @@ def hygiene_warnings_for_v2(
                 "code": "avoid_term",
                 "message": f"命中样章未出现的套话：{'、'.join(avoid_hits[:4])}",
             })
+        if not preserves_figurative:
+            paras_all = [p.strip() for p in re.split(r"\n+", text) if p.strip()]
+            if paras_all:
+                avg_p = sum(len(p) for p in paras_all) / len(paras_all)
+                bricks = sum(1 for p in paras_all if len(p) > 160)
+                if avg_p > 75 or bricks >= 2:
+                    warnings.append({
+                        "code": "brick_paragraphs",
+                        "message": f"段落偏长（段均 {avg_p:.0f} 字，超过 160 字的大段 {bricks} 处），建议拆短提升可读性",
+                    })
+            if len(text) >= 800:
+                q_chars = sum(len(q) for q in re.findall(r"“([^”]+)”", text))
+                q_ratio = q_chars / max(1, len(re.sub(r"\s+", "", text)))
+                if q_ratio < 0.08:
+                    warnings.append({
+                        "code": "low_dialogue",
+                        "message": f"本章对话占比较低（约 {q_ratio * 100:.1f}%），若非刻意独白建议补充面对面交谈推进",
+                    })
+            tail = text.strip()[-160:]
+            if re.search(
+                r"像在对自己说话|自言自语|(?:声音很轻|低声)(?:[，,][^。！？\n]{0,10})?[“「]|[他她]开始(?:想|怀疑|明白|意识到)|[他她]不知道的是|这一刻.{0,4}明白|从这一刻起|才刚刚开始",
+                tail,
+            ):
+                warnings.append({
+                    "code": "ai_ending_summary",
+                    "message": "章末疑似出现 AI 式总结/自言自语点题句，建议直接停在具体动作或对方一句话上",
+                })
     except Exception:  # noqa: BLE001
         pass
     return warnings
@@ -2295,3 +2368,95 @@ async def auto_trim_excess_similes(
     for start, end, after in sorted(replacements, key=lambda x: x[0], reverse=True):
         new_body = new_body[:start] + after + new_body[end:]
     return _fix_reversed_curly_quotes(new_body), trimmed
+
+
+async def auto_review_and_repair_v2(
+    ctx: dict[str, Any],
+    body: str,
+    *,
+    review_cfg: TextModelConfig,
+    revise_cfg: TextModelConfig,
+    max_repairs: int = 3,
+) -> tuple[str, dict[str, Any] | None, int]:
+    """单轮「举证审稿 → 漂移核验 → 局部自动修稿」（借鉴 Pagekin PR #1473）。
+
+    只修 verified 且 severity=='error' 的硬伤（最多 max_repairs 处，绝不死循环）：
+    每处修订前重新在当前 body 里定位原句（drift check），已失效/已修改段落自动跳过。
+    可通过 LAZILY_AUTO_REVIEW_REPAIR=0 关闭；任何异常均保住原稿返回。
+    """
+    import os
+
+    if os.getenv("LAZILY_AUTO_REVIEW_REPAIR", "1").strip().lower() in ("0", "false", "off", "no"):
+        return body, None, 0
+    if not body or len(body.strip()) < 200:
+        return body, None, 0
+
+    try:
+        review = await review_chapter_evidence(ctx, body, review_cfg)
+    except Exception as exc:  # noqa: BLE001 审稿失败绝不丢掉已生成的正文
+        logger.warning("写后自动举证审稿跳过 ch=%s: %s", ctx.get("chapter_number"), exc)
+        return body, None, 0
+
+    errors = [
+        f for f in (review.get("findings") or [])
+        if isinstance(f, dict) and f.get("verified") and f.get("severity") == "error" and str(f.get("quote") or "").strip()
+    ][:max_repairs]
+    if not errors:
+        return body, review, 0
+
+    cur_body = body
+    repaired = 0
+    remaining: list[dict[str, Any]] = []
+    repaired_ids: set[str] = set()
+    for finding in errors:
+        quote = str(finding.get("quote") or "").strip()
+        # 漂移校验：上一轮修完邻段后，若原句已不再唯一命中当前正文，则跳过避免误改
+        ok, _, _, matched = _locate_quote_in_text(cur_body, quote)
+        if not ok or cur_body.count(matched) != 1:
+            remaining.append(finding)
+            continue
+        try:
+            cand = await refine_paragraph_for_finding(
+                ctx,
+                cur_body,
+                quote=matched,
+                description=str(finding.get("description") or ""),
+                suggestion=str(finding.get("suggestion") or ""),
+                cfg=revise_cfg,
+            )
+            s_off = int(cand["start_offset"])
+            e_off = int(cand["end_offset"])
+            before = str(cand["before"])
+            after = str(cand["after"]).strip()
+            if (
+                after
+                and len(after) >= 8
+                and cur_body[s_off:e_off] == before
+                and after != before.strip()
+            ):
+                cur_body = cur_body[:s_off] + after + cur_body[e_off:]
+                repaired += 1
+                repaired_ids.add(str(finding.get("id") or ""))
+            else:
+                remaining.append(finding)
+        except Exception as exc:  # noqa: BLE001 单处修稿失败跳过，不影响其余修订和原稿
+            logger.warning("写后自动修稿跳过 ch=%s finding=%s: %s", ctx.get("chapter_number"), finding.get("title"), exc)
+            remaining.append(finding)
+
+    if repaired > 0:
+        cur_body = _fix_reversed_curly_quotes(cur_body)
+        # 更新回执快照：已自动修复的标为 resolved/移除，保留未修告警供作者查阅
+        left_findings = [
+            f for f in (review.get("findings") or [])
+            if str(f.get("id") or "") not in repaired_ids
+        ]
+        review = {
+            **review,
+            "findings": left_findings,
+            "auto_repaired_count": repaired,
+            "summary": (
+                f"已自动修复 {repaired} 处硬伤"
+                + (f"，剩余 {len(left_findings)} 条待核对" if left_findings else "")
+            ),
+        }
+    return cur_body, review, repaired

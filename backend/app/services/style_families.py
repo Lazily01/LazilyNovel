@@ -78,7 +78,7 @@ def resolve_voice_vector(
     """文风包 + 声音家族合并后的唯一数值口径（2026-12-14）。
 
     优先使用建书/切换时冻结的 `snapshot`（constraint["voice_vector"]），保证
-    家族数据更新不会悄悄改变老作品；没有快照的旧作品/试笔新包再回退到实时
+    家族数据更新不会悄悄改变老作品；没有快照的旧作品或新文风包再回退到实时
     家族向量 + 包 params 合并。显式 constraint_params 可覆盖同名向量键。
     """
     if isinstance(snapshot, dict) and snapshot:

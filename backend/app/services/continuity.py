@@ -11,8 +11,8 @@ _ALIAS = r"(?:老|小)[\u4e00-\u9fff]|[\u4e00-\u9fff](?:队|警官)"
 _CLOTH = r"外套|大衣|风衣|夹克|披风|西装|长袍"
 _WEAR = re.compile(rf"(没穿|未穿|脱下|脱掉|穿上|穿着|披上)(?:了)?(?:一件)?(?:深色|黑色|灰色|白色)?({_CLOTH})")
 _TRANSFER = re.compile(
-    r"(?:把|将)(?:那|这)?(?:唯一的?|仅有的?)?([零〇一二两三四五六七八九十百千万0-9]{1,12}[个本枚把张件台])?"
-    r"([\u4e00-\u9fff]{1,8}?)(?:拍了照，|拍照后，?|折起来|叠好|折好|卷好)?(交给|递给|还给|塞进|装进|收进|放入)(?:了)?([\u4e00-\u9fff]{2,12})"
+    r"(?:一把|顺手|急忙|悄悄|赶紧)?(?:把|将)(?:那|这)?(?:唯一的?|仅有的?)?([零〇一二两三四五六七八九十百千万0-9]{1,12}[个本枚把张件台])?"
+    r"([\u4e00-\u9fff]{1,10}?)(?:拍了照，|拍照后，?|折起来|叠好|折好|卷好)?(交给|递给|还给|塞进|装进|收进|放入)(?:了)?([\u4e00-\u9fff]{2,12})"
 )
 _CONDITION = re.compile(r"冷却|还需.{0,8}(?:天|小时|分钟)|耗尽|使用.{0,5}次|受伤|骨折|缠着|伤势|单穿|只穿")
 _PLACE = re.compile(
@@ -248,8 +248,109 @@ def sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"[。！？\n]", text) if s.strip()]
 
 
+# 用实际登场的称谓匹配动作主体；同一简称可能属于多人时不自动归并。
+def _names_in_text(names: list[str], text: str) -> list[str]:
+    names = list(dict.fromkeys(n for n in names if n))
+    aliases: dict[str, list[str]] = {}
+    for name in names:
+        if len(name) >= 4:
+            for length in (2, 3):
+                short = name[-length:]
+                if short not in names and short in text:
+                    aliases.setdefault(short, []).append(name)
+    return sorted(names + [k for k, v in aliases.items() if len(v) == 1], key=len, reverse=True)
+
+
+def _subject(clause: str, names: list[str], fallback: str = "") -> str:
+    hits = [(clause.rfind(n) + len(n), len(n), n) for n in names if n in clause]
+    if hits:
+        return max(hits)[2]
+    stripped = clause.strip()
+    if not stripped or stripped.startswith(("他", "她", "又", "便", "随即", "随后", "然后", "接着", "立刻", "马上", "顺手", "赶紧", "一把")):
+        return fallback
+    # 若前面明确写了另一个未登记在人物表里的施事名词（如“差役把……”），不要错归给上一句角色
+    return ""
+
+
+_HOLD = re.compile(
+    r"把(?:那|这)?(?:一?[个本枚把张件台])?([一-鿿]{2,8}?)(?:攥|握|捏|抓|藏|揣)(?:紧|住|在|进|入)"
+)
+_PICKUP = re.compile(
+    r"(拿着|攥着|握着|捏着|取走|带走|拿走|接过|拿回|取回|夺回|收回|揣着|举着|掏出|带着)"
+    r"(?:了)?(?:那|这)?(?:一?[个本枚把张件台])?([一-鿿]{2,8}?)(?=和|与|从|去|在|走|进|回|离开|$)"
+)
+_NONFACT = re.compile(r"如果|以为|假如|打算|想要|没有|没能|并未|不曾|准备|听说|回忆|梦见|[“「]")
+
+
+def _item_moves(sentence: str, names: list[str], previous: str):
+    """在每个分句内找主语，物品不从受事人、称谓或假设中生成。"""
+    actor = previous
+    if re.search(r"假如|如果|要是|梦见|听说", sentence):
+        return
+    # 剔除引号内的台词，避免句中带对话导致整句真实动作（如攥紧钥匙）被丢弃
+    narration = re.sub(r"[“「][^”」]*[”」]", "，", sentence)
+    for clause in re.split(r"[，,；;：:]", narration):
+        if not clause or _NONFACT.search(clause):
+            continue
+        for pattern in (_TRANSFER, _HOLD, _PICKUP):
+            match = pattern.search(clause)
+            if not match:
+                continue
+            prefix = clause[:match.start()]
+            if re.search(r"没|别|不准|未曾|不要|不肯|拒绝|能否|另一|第二", prefix[-5:]):
+                continue
+            subject = _subject(prefix, names, actor)
+            count = dest = ""
+            if pattern is _TRANSFER:
+                count, obj, verb, dest = match.groups()
+                if obj.startswith(("这把", "那把")):
+                    obj = obj[2:]
+            elif pattern is _HOLD:
+                obj, verb = match[1], "持有"
+            else:
+                verb, obj = match.groups()
+            # 清理“一把将怀里的册子”残留的介词和定语
+            if "的" in obj and pattern is _TRANSFER:
+                obj = obj.rsplit("的", 1)[-1]
+            if not obj or any(n == obj or (len(n) >= 2 and n in obj) for n in names) or obj in {"她", "他", "人", "自己", "对方", "大家", "众人", "他们", "她们", "少年", "女孩", "姑娘", "学徒", "老头"}:
+                continue
+            if re.search(r"副本|复印件|另一|第二|备用|两把|两本|视线|目光|呼吸|味道|血味|的手|的指|了|^(?:将|把|他|她|这时|从|向|给)", obj):
+                continue
+            if pattern is _PICKUP and re.search(r"的|紧|着|慢|轻|快|地|打算|还没|不|会", obj):
+                continue
+            transfer = verb in ("交给", "递给", "还给")
+            owner = next((n for n in names if dest.startswith(n)), "") if transfer else subject
+            if not owner and not dest:
+                continue
+            yield obj, owner, count or "", "" if transfer else dest, verb
+            break
+        if any(clause.startswith(n) for n in names):
+            actor = next(n for n in names if clause.startswith(n))
+
+
+def _item_warning(obj: str, sentence: str, owner: str, actor: str, names: list[str]) -> bool:
+    if not owner or obj not in sentence or _NONFACT.search(sentence):
+        return False
+    if re.search(r"另一本|另一把|另一件|第二把|副本|复印件|备用|接过|归还|取回|拿回|交还|转交|递给|交给|还给", sentence):
+        return False
+    # 明示从谁那里取得，比猜测代词指向更可靠。
+    for name in names:
+        if owner.endswith(name) or name.endswith(owner):
+            continue
+        source = rf"从{re.escape(name)}.{{0,9}}(?:取|拿|摸|抽|掏)"
+        if re.search(source, sentence):
+            return True
+    if not actor or actor not in sentence or owner.endswith(actor) or actor.endswith(owner):
+        return False
+    return bool(re.search(
+        rf"{re.escape(actor)}[^，。]{{0,8}}(?:怀里|手中|手里|掏出|揣着|拿着|握着|攥着|抽出|带着|用)"
+        rf"[^，。]{{0,6}}{re.escape(obj)}", sentence,
+    ))
+
+
 def state_evidence(text: str, names: list[str]) -> dict:
     """只保留有直接证据的最新动作，不推测没有写出的数量、冷却或持有人。"""
+    names = _names_in_text(names, text)
     items: dict[str, dict] = {}
     worn: dict[str, str] = {}
     conditions: list[str] = []
@@ -258,6 +359,7 @@ def state_evidence(text: str, names: list[str]) -> dict:
         if re.search("次日|翌日|换好衣服|几天后|第二天", sentence):
             worn.clear()
             actor = ""
+        previous = actor
         actor = min((n for n in names if n and n in sentence), key=sentence.index, default=actor)
         for match in _WEAR.finditer(sentence):
             worn[actor + match[2]] = sentence[:100]
@@ -266,15 +368,10 @@ def state_evidence(text: str, names: list[str]) -> dict:
         for obj in list(items):
             if obj in sentence and re.search("接过|取回|夺回|拿回|归还|交还|销毁", sentence):
                 del items[obj]
-        for match in _TRANSFER.finditer(sentence):
-            count, obj, verb, dest = match.groups()
-            transfer = verb in ("交给", "递给", "还给")
-            holder = next((n for n in names if n and dest.startswith(n)), "") if transfer else actor
+        for obj, holder, count, container, _ in _item_moves(sentence, names, previous):
+            items.pop(obj, None)
             items[obj] = {
-                "object": obj,
-                "quantity": count,
-                "holder": holder,
-                "container": "" if transfer else dest,
+                "object": obj, "quantity": count, "holder": holder, "container": container,
                 "quote": sentence[:100],
             }
     return {"items": list(items.values())[-5:], "clothing": list(worn.values())[-3:], "conditions": conditions[-3:]}
@@ -384,13 +481,14 @@ def check_continuity(
     roles = _roles(prior, names)
     absent: dict[tuple[str, str], str] = {}
     carried: dict[str, tuple[str, str]] = {}
-    known = sorted((n for n in names if n), key=len, reverse=True)
+    known = _names_in_text(names, prior + body)
     hist_window = [(False, t) for t in history[-3:] if t]
     for current, text in [*hist_window, (True, body)]:
         actor = ""
         for s in sentences(text):
             if re.search("次日|翌日|换好衣服|几天后|第二天", s):
                 absent.clear()
+            previous = actor
             mentioned = [n for n in known if n in s]
             if mentioned:
                 actor = min(mentioned, key=s.index)
@@ -421,24 +519,15 @@ def check_continuity(
                             s,
                             f"「{term}」的实际进入或发现可能提前，口头提及可忽略。",
                         )
-            if not actor:
-                continue
-            for m in _TRANSFER.finditer(s):
-                _, obj, verb, target = m.groups()
-                holder = next((n for n in known if target.startswith(n)), target)
-                if verb in ("塞进", "装进", "收进", "放入"):
-                    holder = actor
-                carried[obj] = (holder, s[:72])
             for obj, (owner, evidence) in list(carried.items()):
-                if obj not in s or evidence == s[:72]:
+                if obj not in s:
                     continue
-                if re.search(r"接过|归还|取回|夺回|拿回|交还|另一本|另一把|副本|复印件", s):
+                if current and _item_warning(obj, s, owner, actor, known):
+                    warn("continuity", f"核对{obj}归属", s,
+                         f"上次持有或交接为「{evidence}」，请确认是否转手或另有一件。")
+                if re.search(r"归还|取回|夺回|拿回|交还|销毁", s):
                     carried.pop(obj)
-                elif (
-                    current
-                    and owner != actor
-                    and actor in s
-                    and re.search(rf"(?:怀里|手中|手里|掏出|揣着|拿着|抽出).{{0,6}}{re.escape(obj)}", s)
-                ):
-                    warn("continuity", f"核对{obj}归属", s, f"上次交接为「{evidence}」，请确认持有者、容器与数量。")
+            for obj, holder, _, _, verb in _item_moves(s, known, previous):
+                if verb in ("交给", "递给", "还给") or holder:
+                    carried[obj] = (holder, s[:100])
     return issues[:6]

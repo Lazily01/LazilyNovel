@@ -97,6 +97,7 @@ async def test_generate_staged_outline_runs_four_stages_and_preserves_contract()
     assert report.stages == ["premise", "characters", "rules_audit", "outline"]
     assert report.audit_notes == ["将第3章误写的幕后角色后移至第8章"]
     assert report.early_cast_count == 3 and report.total_cast_count == 4
+    assert plan_data["bible"]["platform"] == ""
     assert plan_data["bible"]["full_story"] == "修复后的完整故事总览。"
     assert plan_data["bible"]["word_count"] == 2200
     assert plan_data["bible"]["total_chapters"] == 24
@@ -105,6 +106,40 @@ async def test_generate_staged_outline_runs_four_stages_and_preserves_contract()
     assert "intro_chapter" in prompts[3]
     # 校验捕获了第2章提前提到第8章角色「赵海生」
     assert any("赵海生" in w and "提前提到" in w for w in report.warnings)
+
+
+@pytest.mark.asyncio
+async def test_wizard_stream_keeps_previews_separate_from_final_plan(monkeypatch):
+    from app.routers import ai
+
+    monkeypatch.setenv("LAZILY_OUTLINE_ENGINE", "staged")
+    outputs = list(_stage_outputs())
+    outputs[2]["repaired_roles"] = {"陈默": "夜班副队长"}
+    with (
+        patch.object(ai, "generation_job_service") as jobs,
+        patch.object(so, "_call_stage_json", side_effect=outputs),
+        patch.object(so, "validate_staged_consistency", return_value=[]),
+    ):
+        jobs.start_job.return_value = 9
+        response = ai.gen_outline(
+            ai.GenOutlineIn(prompt="保安查账", length="短篇", platform="七猫"),
+            SimpleNamespace(model="m"),
+            SimpleNamespace(id=1),
+        )
+        events = [event async for event in response.body_iterator]
+
+    assert [e["data"] for e in events if e["event"] == "stage"] == [
+        "premise", "characters", "rules_audit", "outline", "saving",
+    ]
+    previews = [json.loads(e["data"]) for e in events if e["event"] == "plan_preview"]
+    assert previews[0]["title"] == outputs[0]["title"]
+    assert previews[1]["people"][0]["name"] == "林夜"
+    assert previews[2]["people"][1]["role"] == "夜班副队长"
+    assert previews[3]["chapters"][0]["name"] == "夜班"
+    assert "forbidden" not in str(previews) and "full_story" not in str(previews)
+    final = json.loads("".join(e["data"] for e in events if e["event"] == "delta"))
+    assert final["bible"]["platform"] == "七猫"
+    assert events[-1]["event"] == "done"
 
 
 def test_validate_flags_literary_drift_and_repeated_actions():
