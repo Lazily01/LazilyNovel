@@ -140,7 +140,7 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
     except Exception as exc:
         logger.warning("search_character 失败: %s", exc)
         return "（图谱检索失败）"
-def _render_outline_status(nodes: list[dict], chapters: list) -> str:
+def _render_outline_status(nodes: list[dict], chapters: list, statuses=None) -> str:
     """带章节号与已写/未写状态的大纲树（卷分组；大纲顺序=章节号）。
 
     chapters：按 chapter_number 升序的 Chapter 列表。大纲叶子顺序与章节号一一对应
@@ -153,6 +153,10 @@ def _render_outline_status(nodes: list[dict], chapters: list) -> str:
     lines: list[str] = []
 
     def status_of(ch: Chapter) -> str:
+        if statuses and statuses.get(ch.chapter_number) == "draft":
+            return "草稿待确认，不覆盖、不跳章"
+        if statuses and statuses.get(ch.chapter_number) == "empty":
+            return "未写"
         count = count_content_words(ch.novel_content)
         return f"已写{count}字" if count else "未写"
 
@@ -441,11 +445,13 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
                 bp = get_story_blueprint(db, ctx.deps.story_id)
                 if bp and bp.get("acts"):
                     nodes = outline_nodes_from_acts(bp)
-            tree = _render_outline_status(nodes, chapters)
+            from app.services.chapter_status import chapter_statuses
+
+            statuses = chapter_statuses(db, chapters)
+            tree = _render_outline_status(nodes, chapters, statuses)
         if not tree:
             return "这部作品还没有大纲。"
-        from shared.plain_text import html_to_plain
-        written = sum(1 for c in chapters if html_to_plain(c.novel_content).strip())
+        written = sum(v == "written" for v in statuses.values())
         # 总章数按大纲树的叶子（章）计，而不是 chapters 表行数——
         # 规划与实体分离后，未写的章不会在 chapters 表里建行，
         # 用行数会让 agent 误以为全书只有已写的几章。
@@ -454,8 +460,9 @@ async def get_story_outline(ctx: RunContext[_ConvDeps]) -> str:
         result = f"作品《{story.title}》的大纲（全书共 {total} 章，已写 {written} 章）：\n{tree}"
         unplanned = [c for c in chapters if c.chapter_number > planned]
         if planned and unplanned:
+            labels = {"written": "有正文", "empty": "正文为空", "draft": "草稿待确认"}
             result += "\n已有但未纳入大纲的章节（实际章节仍可按作者指令写入）：\n" + "\n".join(
-                f"- 第{c.chapter_number}章 {c.title or '未命名'} [{'有正文' if html_to_plain(c.novel_content).strip() else '正文为空'}]"
+                f"- 第{c.chapter_number}章 {c.title or '未命名'} [{labels[statuses[c.chapter_number]]}]"
                 for c in unplanned)
         return result
     except Exception as exc:

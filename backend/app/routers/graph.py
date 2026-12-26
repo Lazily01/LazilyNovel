@@ -25,6 +25,7 @@ from shared.plain_text import html_to_plain
 from app.schemas.graph import ForeshadowingStatusIn
 from app.core.database import SessionLocal
 from app.services import memory_facts
+from app.services.chapter_status import chapter_statuses
 
 logger = get_logger("routers.graph")
 
@@ -189,13 +190,13 @@ def _written_chapter_numbers(story_id: int) -> list[int]:
     """「写了正文的章节号」——同步 ORM 读，调用方放线程里跑（见下方 to_thread）。"""
     with SessionLocal() as db:
         rows = (
-            db.query(Chapter.chapter_number, Chapter.novel_content)
+            db.query(Chapter.id, Chapter.chapter_number, Chapter.novel_content, Chapter.content_version)
             .filter(Chapter.story_id == story_id, Chapter.novel_content.isnot(None))
             .order_by(Chapter.chapter_number)
             .all()
         )
-    return [r.chapter_number for r in rows
-            if r.chapter_number > 0 and html_to_plain(r.novel_content).strip()]
+        states = chapter_statuses(db, rows)
+    return [n for n, state in states.items() if n > 0 and state == "written"]
 
 
 @router.get("/{story_id}/memory-chain")

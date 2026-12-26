@@ -53,7 +53,8 @@ async def _wait_for_planning(
         if wt is None or wt.status in (TaskStatus.COMPLETED, TaskStatus.FAILED):
             return True
         pct = max(0, min(100, int(wt.progress or 0)))
-        msg = f"等待全书规划完成（{pct}%），随后连写前 {count} 章…"
+        target_label = "第 1 章" if count == 1 else f"前 {count} 章"
+        msg = f"角色档案后台收尾中，完成后自动{'开写' if count == 1 else '连写'}{target_label}"
         if msg != last_msg:
             tm.update_task(
                 task_id,
@@ -139,6 +140,7 @@ async def _run_batch_write(
             cfg_map=cfg_map,
             user_message=prompt,
             wait_for_fact_sync=False,
+            resume_fact_catchup=True,
             progress=_on_sub_progress,
         )
 
@@ -201,6 +203,13 @@ async def _run_batch_write(
             "waiting_planning": False,
         }
 
+        draft = next((n for n, state in states.items() if state == "draft"), None)
+        if draft is not None and not last_error:
+            from app.services.chapter_status import draft_notice
+
+            last_error = draft_notice(draft)
+        if not last_error and "事实同步尚未完成" in last_delta:
+            last_error = last_delta[:300]
         if last_error and len(final_written) < count:
             tm.update_task(
                 task_id,

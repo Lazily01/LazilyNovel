@@ -58,6 +58,23 @@ def _requested_word_target(message: str) -> int | None:
     return values.pop()
 
 
+_APPEND_PARAGRAPH_RE = re.compile(
+    r"(?:续写|补写|追加|继续写|接着写|往下写|再写)\s*(?:下一段|一段|后面一段|后续一段)"
+)
+_CHAPTER_SCOPE_IN_APPEND_RE = re.compile(
+    r"第\s*[零一二三四五六七八九十百千\d]+\s*[章集]|下一[章集]|新[章集]"
+    r"|[零一二三四五六七八九十百千\d]+\s*[章集]|写到|整章|重写|改写|修订|修改"
+)
+
+
+def _is_append_paragraph_request(message: str) -> bool:
+    """明确要求在当前章节末尾续写/补写下一段（不含整章或开新章指令）。"""
+    text = _author_request_text(message)
+    if not _APPEND_PARAGRAPH_RE.search(text):
+        return False
+    return not _CHAPTER_SCOPE_IN_APPEND_RE.search(text)
+
+
 def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
     """直接写作命令和目标章；旧章局部只读不能吞掉明确的新章命令。"""
     from app.services.novel_split_service import _cn_to_int
@@ -76,7 +93,7 @@ def _author_write_intent(message: str) -> tuple[bool, bool, set[int] | None]:
     range_from = r"从\s*第\s*[零一二三四五六七八九十百千\d]+\s*[章集](?:\s*(?:开始|起|往后))?"
     commands = re.finditer(
         r"(?:^|[，,。；;：:\n])\s*"
-        rf"(?:(?:写完(?:了)?|写好后|一键|让它(?:一下)?|给我|帮忙|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|连续|连着|按(?:照)?(?:蓝图|大纲|章纲|(?:全书)?规划)|{range_from})\s*)*"
+        rf"(?:(?:写完(?:了)?|写好后|一键|让它(?:一下)?|给我|帮忙|请|帮我|先|再|仅|只|局部|正式|现在|直接|继续|连续|连着|从当前章节(?:结尾|末尾)?|按(?:照)?(?:(?:刚才|本轮|当前)(?:的)?)?(?:蓝图|大纲|章纲|细纲|(?:全书)?规划)|{range_from})\s*)*"
         r"(续写|补写|连写|多写|撰写|写作|写入|生成|创作|填充|追加|修订|修改|改稿|改写|重写|修正|润色|补足|写|改)"
         r"([^，,。；;\n]*)", text,
     )
@@ -252,6 +269,14 @@ def _same_chapter_write_refusal(deps, chapter_number: int) -> str | None:
     refusal = _author_write_refusal(deps, chapter_number)
     if refusal:
         return refusal
+    if chapter_number > 1:
+        from app.core.database import SessionLocal
+        from app.services.chapter_status import chapter_statuses, draft_notice
+
+        with SessionLocal() as db:
+            prev = db.query(Chapter).filter_by(story_id=deps.story_id, chapter_number=chapter_number-1).first()
+            if prev is not None and chapter_statuses(db, [prev])[prev.chapter_number] == "draft":
+                return "⚠ 写入失败：" + draft_notice(prev.chapter_number)
     if _chapter_has_text(deps.story_id, chapter_number):
         return (
             f"⚠ 写入失败：第{chapter_number}章已有正文。write_chapter 只用于空章或新章；"
@@ -321,7 +346,9 @@ def _chapter_has_text(story_id: int, chapter_number: int) -> bool:
                 .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number)
                 .first()
             )
-            return bool(row) and not _is_blank_chapter(row.novel_content)
+            from app.services.chapter_status import content_status
+
+            return bool(row) and content_status(row.novel_content) != "empty"
     except Exception:  # noqa: BLE001 查不到时按「有内容」处理：宁可少放行一次，也不放行重复写
         return True
 

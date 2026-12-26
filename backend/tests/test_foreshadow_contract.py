@@ -234,3 +234,17 @@ async def test_review_timeout_is_fail_closed():
             raise TimeoutError('test')
     await ChapterFactExtractor(llm=LLM())._review_payoffs(facts[1], texts[3], 'FS_CANDIDATE '+json.dumps(target), LlmUsage())
     assert not facts[1].foreshadowing[0].payoff_reviewed
+
+
+def test_reader_trail_only_shows_verbatim_evidence_and_confirmed_payoffs():
+    facts, texts = scenario()
+    facts[0].foreshadowing[0].seed_evidence = '父亲留下密信'
+    items, _ = service._project_foreshadowing('203', facts, texts, include_trail=True)
+    assert [e["kind"] for e in items[0]["trail"]] == ["planted", "paid_off"]
+    assert items[0]["trail"][0]["quote"] == "父亲留下密信"
+    assert items[0]["trail"][1]["quote"] == texts[3]
+    texts[1] = "改写正文"
+    items, _ = service._project_foreshadowing('203', facts, texts, include_trail=True)
+    assert items[0]["trail"][0]["quote"] == ""
+    assert items[0]["trail"][1]["kind"] == "review"
+    assert 'trail' not in service._project_foreshadowing('203', facts, texts)[0][0]

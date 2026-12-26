@@ -265,3 +265,32 @@ def test_planned_character_missing_from_first_chapter_is_not_green(monkeypatch):
     assert by_name["林晓"]["level"] == "green"
     assert by_name["陈国栋"]["level"] == "yellow"
     assert "尚未出场" in by_name["陈国栋"]["label"]
+
+
+def test_draft_is_visible_but_does_not_trigger_payoff(monkeypatch):
+    bp = {"foreshadowing": [{"seed": "旧钥匙", "setup_chapter": 1, "payoff_chapter": 2}]}
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    db = _FakeDb([_FakeChapter(1, "开端", "<p>他拿起旧钥匙。</p>"), _FakeChapter(2, "草稿", "12312")], bp)
+    report = health_check.build_health_report(db, 1)
+    assert report["summary"]["written"] == 1
+    assert report["drafts"][0]["evidence"][0]["context"] == "12312"
+    assert report["foreshadowing"][0]["level"] == "green"
+    assert report["foreshadowing"][0]["evidence"][0]["key"] == "旧钥匙"
+    assert [c["number"] for c in report["chapters"]] == [1]
+
+
+def test_character_evidence_distinguishes_alias_candidate_and_collision(monkeypatch):
+    bp = {
+        "characters_state": [{"name": n} for n in ("医生苏晴", "店主老李", "保安老李", "唐明")],
+        "aliases": {"唐明": ["小唐"]},
+    }
+    monkeypatch.setattr(health_check.blueprint_service, "get_story_blueprint", lambda db, sid: bp)
+    monkeypatch.setattr(health_check.story_service, "get_bible_word_count", lambda db, sid: None)
+    db = _FakeDb([_FakeChapter(1, "一", "<p>小唐看见苏晴。老李喊住了苏晴。</p>")], bp)
+    doctor, owner, guard, tang = health_check.build_health_report(db, 1)["characters"]
+    assert doctor["candidate"] == "苏晴" and doctor["level"] == "yellow"
+    assert doctor["last_chapter"] == 0
+    assert doctor["evidence"][0]["times"] == 2
+    assert not owner["evidence"] and not guard["evidence"]
+    assert tang["last_chapter"] == 1 and tang["level"] == "green"

@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import re
 
+from collections import Counter
+
 from sqlalchemy.orm import Session
 
 from shared.models.chapter import Chapter
+from app.services.chapter_status import chapter_statuses, content_status
 from shared.text_stats import count_content_words
 from app.services import blueprint_service, story_service
 
@@ -46,8 +49,72 @@ def _seed_coverage(seed: str, text: str) -> float:
     return sum(1 for gram in grams if gram in text) / len(grams)
 
 
-def _chapter_stats(db: Session, story_id: int) -> tuple[list[dict], int, dict[int, str]]:
-    """每章 {number, title, chars}、已写章数与章正文纯文本缓存。"""
+def _excerpt(chapter: dict, text: str, key: str = "", times: int = 0) -> dict:
+    """只传命中处附近的原文，不把整章复制到每条检查中。"""
+    at = text.find(key)
+    start = max(0, at - 100)
+    end = at + len(key) + 145
+    return {
+        "number": chapter["number"], "title": chapter["title"],
+        "key": key, "times": times,
+        "context": ("…" if start else "") + text[start:end] + ("…" if end < len(text) else ""),
+    }
+
+
+def _seed_key(seed: str, text: str) -> str:
+    # 优先长短语，同等长度优先辨识度高的词。仅供定位，不改变埋设判断。
+    runs = re.findall(r"[一-鿿]{2,}", seed)
+    for size in range(8, 1, -1):
+        words = [run[i:i + size] for run in runs for i in range(len(run) - size + 1)]
+        hits = [w for w in words if w not in _SEED_STOP_BIGRAMS and w in text]
+        if hits:
+            return min(hits, key=text.count)
+    return ""
+
+
+def _character_matches(bp: dict, chapters: list[dict], texts: dict[int, str]):
+    aliases = bp.get("aliases") or {}
+    roster = {}
+    for c in bp.get("characters_state") or []:
+        name = str(c.get("name") or "").strip()
+        if not name:
+            continue
+        names = roster.setdefault(name, {name})
+        for source in (c.get("aliases"), aliases.get(name) if isinstance(aliases, dict) else None):
+            if isinstance(source, list):
+                names.update(a.strip() for a in source if isinstance(a, str) and a.strip())
+
+    owners = Counter(a for names in roster.values() for a in names)
+    for name, names in roster.items():
+        terms = [a for a in names if a == name or owners[a] == 1]
+        pattern = re.compile("|".join(map(re.escape, sorted(terms, key=lambda a: (-len(a), a)))))
+
+        def matches(regex):
+            result = []
+            for chapter in chapters:
+                text = texts[chapter["number"]]
+                first = regex.search(text)
+                if first:
+                    result.append(_excerpt(chapter, text, first.group(), len(regex.findall(text))))
+            return result
+
+        evidence = matches(pattern)
+        candidate = ""
+        if not evidence and len(name) >= 4:
+            for size in (3, 2):
+                short = name[-size:]
+                if not re.fullmatch(r"[一-鿿]+", short) or short in _SEED_STOP_BIGRAMS:
+                    continue
+                if any(short in a for other, terms in roster.items() if other != name for a in terms):
+                    continue
+                evidence = matches(re.compile(re.escape(short)))
+                if evidence:
+                    candidate = short
+                    break
+        yield name, candidate, evidence
+
+
+def _chapter_stats(db: Session, story_id: int) -> tuple[list[dict], dict[int, str]]:
     rows = (
         db.query(Chapter)
         .filter(Chapter.story_id == story_id)
@@ -56,22 +123,27 @@ def _chapter_stats(db: Session, story_id: int) -> tuple[list[dict], int, dict[in
     )
     stats: list[dict] = []
     texts: dict[int, str] = {}
-    written = 0
+    statuses = chapter_statuses(db, rows)
     for c in rows:
         text = _html_to_text(c.novel_content or "").strip()
         chars = count_content_words(c.novel_content)
-        stats.append({"number": c.chapter_number, "title": c.title or "", "chars": chars})
+        stats.append({"number": c.chapter_number, "title": c.title or "", "chars": chars,
+                      "status": statuses[c.chapter_number], "chapter_id": getattr(c, "id", None),
+                      "version": getattr(c, "content_version", None)})
         texts[c.chapter_number] = text
-        if chars > 0:
-            written += 1
-    return stats, written, texts
+    return stats, texts
 
 
 def build_health_report(db: Session, story_id: int) -> dict:
     """全书体检：返回 {foreshadowing, characters, chapters, gaps, summary}。"""
     bp = blueprint_service.get_story_blueprint(db, story_id) or {}
-    stats, written, texts = _chapter_stats(db, story_id)
-    written_numbers = [s["number"] for s in stats if s["chars"] > 0]
+    stats, texts = _chapter_stats(db, story_id)
+    chapters_with_text = [s for s in stats if s["status"] == "written"]
+    drafts = [{**s, "evidence": [_excerpt(s, texts[s["number"]])]} for s in stats if s["status"] == "draft"]
+    texts = {s["number"]: texts[s["number"]] for s in chapters_with_text}
+    written = len(chapters_with_text)
+    written_by_number = {s["number"]: s for s in chapters_with_text}
+    written_numbers = list(written_by_number)
     latest_written_number = max(written_numbers, default=0)
 
     target_words = (bp.get("spec") or {}).get("target_words")
@@ -103,7 +175,16 @@ def build_health_report(db: Session, story_id: int) -> dict:
                 level, label = "yellow", f"计划第{setup}章埋，正文未检出（{percent}%）"
         else:
             level, label = "blue", f"未埋（计划第{setup or '?'}章埋）"
+        evidence = []
+        for number in dict.fromkeys((setup, payoff)):
+            chapter = written_by_number.get(int(number)) if number is not None else None
+            if chapter:
+                text = texts[chapter["number"]]
+                key = _seed_key(seed, text)
+                if key:
+                    evidence.append(_excerpt(chapter, text, key))
         foreshadowing.append({
+            "evidence": evidence,
             "seed": seed[:80],
             "setup": setup,
             "payoff": payoff,
@@ -113,19 +194,15 @@ def build_health_report(db: Session, story_id: int) -> dict:
 
     # ── 角色消失：蓝图人物名 × 章节正文文本匹配最近出场 ──
     characters: list[dict] = []
-    names = [
-        str(c.get("name") or "").strip()
-        for c in (bp.get("characters_state") or [])
-        if str(c.get("name") or "").strip()
-    ]
-    for name in names:
-        last = 0
-        for s in stats:
-            if s["chars"] > 0 and name in texts.get(s["number"], ""):
-                last = s["number"]
+    for name, candidate, evidence in _character_matches(bp, chapters_with_text, texts):
+        last = evidence[-1]["number"] if evidence and not candidate else 0
         # “未出场 N 章”只数实际已写的章节；编号缺口另在 gaps 分区报告。
         gap = sum(number > last for number in written_numbers)
-        if last == 0 and written > 0:
+        if candidate:
+            level, label = "yellow", f"可能使用了简称 · {len(evidence)} 章提及"
+        elif not written:
+            level, label = "blue", "暂无正文可核对"
+        elif last == 0:
             # 计划里的人物在已写章节里一次都没出现：不能算绿；写了十章以上直接红。
             level = "red" if written >= 10 else "yellow"
             label = f"尚未出场（已写 {written} 章）"
@@ -135,22 +212,28 @@ def build_health_report(db: Session, story_id: int) -> dict:
             level, label = "yellow", f"{gap} 章未出场"
         else:
             level, label = "green", f"最近第{last}章出场"
-        characters.append({"name": name, "last_chapter": last, "gap": gap, "level": level, "label": label})
+        characters.append({
+            "name": name, "last_chapter": last, "gap": gap, "level": level, "label": label,
+            "candidate": candidate, "evidence": evidence,
+        })
 
     # ── 字数异常 ──
     chapters: list[dict] = []
-    for s in stats:
-        if s["chars"] <= 0:
-            continue
-        if s["chars"] < target_words * 0.5:
+    for s in chapters_with_text:
+        if content_status(texts[s["number"]]) == "draft":
+            chapters.append({**s, "confirmed": True, "evidence": [_excerpt(s, texts[s["number"]])],
+                             "target": target_words, "level": "green", "label": "已由作者确认为正文"})
+        elif s["chars"] < target_words * 0.5:
             chapters.append({
                 "number": s["number"], "title": s["title"], "chars": s["chars"],
+                "evidence": [_excerpt(s, texts[s["number"]])],
                 "target": target_words, "level": "yellow",
                 "label": f"字数 {s['chars']} 低于目标 50%（{target_words}）",
             })
         elif s["chars"] > target_words * 2:
             chapters.append({
                 "number": s["number"], "title": s["title"], "chars": s["chars"],
+                "evidence": [_excerpt(s, texts[s["number"]])],
                 "target": target_words, "level": "red",
                 "label": f"字数 {s['chars']} 超过目标 200%（{target_words}）",
             })
@@ -182,6 +265,7 @@ def build_health_report(db: Session, story_id: int) -> dict:
         "foreshadowing": foreshadowing,
         "characters": characters,
         "chapters": chapters,
+        "drafts": drafts,
         "gaps": gaps,
         "summary": summary,
     }

@@ -44,59 +44,6 @@ async def extract_style(
 # ─── 文风约束 CRUD ─────────────────────────────────
 # json / TextModelConfig / extract_style_constraint / get_text_config 已在文件顶部 import
 
-class StyleProbeIn(_BM):
-    style_pack_ids: list[str] = []
-    words: int = 300
-
-@router.post("/{story_id}/style-probe")
-async def style_probe(
-    body: StyleProbeIn,
-    story: Story = Depends(get_owned_story),
-    db: Session = Depends(get_db),
-    cfg: TextModelConfig = Depends(get_text_config),
-):
-    """300 字试笔：用 1-3 个声线并行生成开头，不写库，供作者先选声线再写全章。"""
-    from app.models.prompt_template import PromptTemplate
-    from app.services import blueprint_service
-    from app.services.chapter_contract import _chapter_node
-    from app.services.style_fingerprint import baseline_text
-    from app.services.style_probe import probe_style_openings
-
-    # 作品已叠加「风格模板」时，真实写作会把它作为最后一段主指令；试笔必须一起带上，
-    # 否则预览的声线和落库后的实际正文不一致。
-    style_layer = ""
-    if story.style_template_id:
-        tpl = db.get(PromptTemplate, story.style_template_id)
-        if tpl is not None:
-            style_layer = (tpl.content or "").strip()
-    # 章节种子按真实写作同源取蓝图 chapter.story（plots 首叶可能被作者在蓝图里改过）
-    chapter_title = ""
-    chapter_summary = ""
-    try:
-        bp = blueprint_service.get_story_blueprint(db, story.id) or {}
-        node = _chapter_node(bp, 1)
-        chapter_title = str(node.get("name") or "").strip()
-        chapter_summary = str(node.get("story") or node.get("summary") or "").strip()
-    except Exception:  # noqa: BLE001 蓝图缺失退回 plots 种子
-        pass
-    # 已有文风指纹基准时一并注入，试笔与正式写章用同一份基准（不建新基准、不写库）
-    style_baseline = ""
-    try:
-        fp = parse_constraint(story.style_constraint).get("style_profile", {}).get("fingerprint")
-        if isinstance(fp, dict) and fp:
-            style_baseline = baseline_text(fp)
-    except Exception:  # noqa: BLE001 基准坏了不影响试笔
-        style_baseline = ""
-    candidates = await probe_style_openings(
-        story, cfg, style_pack_ids=body.style_pack_ids or None, words=body.words,
-        style_layer=style_layer,
-        chapter_title=chapter_title,
-        chapter_summary=chapter_summary,
-        style_baseline=style_baseline,
-    )
-    return {"ok": True, "candidates": candidates}
-
-
 class StylePackSwitchIn(_BM):
     style_pack_id: str
 

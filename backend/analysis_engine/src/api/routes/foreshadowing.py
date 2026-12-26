@@ -15,6 +15,7 @@ async def get_foreshadowing(
     novel_id: str,
     chapter_start: int | None = Query(None, description="只看埋设/回收章节在该章及之后的伏笔"),
     chapter_end: int | None = Query(None, description="只看埋设/回收章节在该章及之前的伏笔"),
+    include_trail: bool = False,
 ):
     """返回全书伏笔列表（待回收在前），可按章节范围筛选。"""
     novel = await novel_store.get_novel(novel_id)
@@ -22,7 +23,7 @@ async def get_foreshadowing(
         raise NotFound("小说不存在")
 
     # 第 0 章是蓝图规划，不是正文已埋下的伏笔；规划供写作上下文另行读取。
-    items = await get_foreshadowing_list(novel_id, include_planned=False)
+    items = await get_foreshadowing_list(novel_id, include_planned=False, **({"include_trail": True} if include_trail else {}))
 
     # 章节范围过滤：埋设(first_chapter)或回收(last_chapter)任一落在范围内即保留
     if chapter_start is not None:

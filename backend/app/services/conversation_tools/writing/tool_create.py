@@ -14,7 +14,8 @@ from app.services.conversation_turns import fence_turn_write
 from ..deps import _ConvDeps
 from ..textutils import _content_to_html
 from ._commit import _after_write_sync, _finish_write
-from ._guard import _author_write_refusal, _hard_length_gate, _is_blank_chapter, _next_chapter_number
+from app.services.chapter_status import chapter_statuses, content_status, draft_notice
+from ._guard import _author_write_refusal, _hard_length_gate, _next_chapter_number
 
 logger = get_logger("services.conversation_tools.writing")
 
@@ -52,6 +53,13 @@ async def create_chapter(
             if not story:
                 raise NotFound("作品不存在，无法创建章节。")
 
+            saved = db.query(Chapter.id, Chapter.chapter_number, Chapter.novel_content, Chapter.content_version).filter(
+                Chapter.story_id == story.id
+            ).order_by(Chapter.chapter_number).all()
+            for number, state in chapter_statuses(db, saved).items():
+                if state == "draft":
+                    return "⚠ 写入失败：" + draft_notice(number)
+
             # 复用空章（AI 先建占位/用户留白后写入正文）：直接填充最近的空章节，
             # 避免「先 create 占位、再 create 正文」产生空章+重复章名+正文错位。
             bottom_blank = (
@@ -63,7 +71,7 @@ async def create_chapter(
                 .order_by(Chapter.chapter_number.desc())
                 .first()
             )
-            chapter = bottom_blank if bottom_blank and _is_blank_chapter(bottom_blank.novel_content) else None
+            chapter = bottom_blank if bottom_blank and content_status(bottom_blank.novel_content) == "empty" else None
             if chapter is not None and _author_write_refusal(ctx.deps, chapter.chapter_number):
                 chapter = None
 

@@ -75,6 +75,10 @@ def _collect_chapter_facts(db: Session, story_id: int, length_type: str) -> str:
         .order_by(Chapter.chapter_number)
         .all()
     )
+    from app.services.chapter_status import chapter_statuses
+
+    states = chapter_statuses(db, chapters)
+    chapters = [c for c in chapters if states[c.chapter_number] == "written"]
     if not chapters:
         return "（暂无已写章节）"
 

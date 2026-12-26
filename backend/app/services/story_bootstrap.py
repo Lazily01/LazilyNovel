@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.exceptions import BadRequest
 from app.services.story_progress import fingerprint
+from app.services.blueprint_service._store import plan_signature
 from shared.models.story import Story
 
 logger = get_logger("services.story_bootstrap")
@@ -526,7 +527,8 @@ def spawn_post_bootstrap(
                     story_genre = (story_row.genre or "") if story_row else ""
                 material_volumes = _material_volumes_from_blueprint(bp)
                 bible_signature = _bible_signature(material_bible)
-                if plan_version != queued_version or bible_signature != queued_bible_signature:
+                if (plan_version != queued_version and plan_signature(bp) != plan_signature(queued_bp)
+                        or bible_signature != queued_bible_signature):
                     plan_superseded = True
                     warnings.append("作者已修改规划，旧建书输入的自动补全已跳过")
                 # 命名护栏与「要不要重跑蓝图」无关：向导建的书蓝图在请求内就已
@@ -535,7 +537,7 @@ def spawn_post_bootstrap(
                 if plan_superseded:
                     logger.info("story_bootstrap: 建书后规划已更新 story=%s，旧输入跳过", story_id)
                 elif already_full:
-                    logger.info("story_bootstrap: story %s 蓝图已完整，跳过", story_id)
+                    logger.info("story_bootstrap: story %s 已有首批章纲，跳过从零规划", story_id)
                 else:
                     tm.update_task(task_id, message="正在整理创作蓝图…", progress=20)
                     full: dict | None = None
@@ -633,6 +635,7 @@ def spawn_post_bootstrap(
                             with SessionLocal() as db:
                                 saved_bp = get_story_blueprint(db, story_id)
                                 material_bible = get_story_bible(db, story_id) or {}
+                            bp = saved_bp
                             material_volumes = _material_volumes_from_blueprint(saved_bp)
                             bible_signature = _bible_signature(material_bible)
                             warnings.extend(detect_name_conflicts(full))
@@ -655,6 +658,7 @@ def spawn_post_bootstrap(
                         story_id, user_id, cfg, material_bible, material_volumes,
                         expected_blueprint_version=plan_version,
                         expected_bible_signature=bible_signature,
+                        expected_plan_signature=plan_signature(bp),
                     )
                     if current is False:
                         plan_superseded = True
@@ -672,11 +676,30 @@ def spawn_post_bootstrap(
 
                     tm.update_task(task_id, message="正在补全卷纲与章纲…", progress=55)
                     with SessionLocal() as db:
+                        current_plan = get_story_blueprint(db, story_id)
+                        current_version = int((current_plan or {}).get("version") or 0)
+                        if current_version != plan_version:
+                            if plan_signature(current_plan) != plan_signature(bp):
+                                raise Conflict("章纲已有修改，请按最新规划重新补齐")
+                            plan_version = current_version
+                        if _bible_signature(get_story_bible(db, story_id)) != bible_signature:
+                            raise Conflict("设定已有修改，请按最新规划重新补齐")
                         completed = await complete_missing_chapters(
                             db, story_id, cfg, expected_version=plan_version,
                         )
                         db.commit()
+                        # 补章自身更新了创作契约，以刚提交的版本继续种图。
+                        if (completed or {}).get("_debug", {}).get("filled"):
+                            material_bible = get_story_bible(db, story_id) or {}
+                            bible_signature = _bible_signature(material_bible)
                     plan_version = int((completed or {}).get("version") or plan_version)
+                    bp = completed or bp
+                    spec = (bp or {}).get("spec") or {}
+                    if length_type == "short" and spec.get("total_chapters"):
+                        planned = sum(bool(c.get("summary")) for vol in _material_volumes_from_blueprint(bp)
+                                      for c in vol["chapters"])
+                        if planned < int(spec["total_chapters"]):
+                            warnings.append(f"目标 {spec['total_chapters']} 章，当前仅有 {planned} 份可用章纲，缺失部分待补齐")
                 except Conflict:
                     plan_superseded = True
                     warnings.append("作者已修改蓝图，过期的自动章纲与设定种图已跳过")
@@ -692,12 +715,13 @@ def spawn_post_bootstrap(
                         current_bp = get_story_blueprint(db, story_id) or {}
                         current_bible = get_story_bible(db, story_id)
                     if (
-                        int(current_bp.get("version") or 0) != plan_version
+                        (int(current_bp.get("version") or 0) != plan_version and plan_signature(current_bp) != plan_signature(bp))
                         or _bible_signature(current_bible) != bible_signature
                     ):
                         warnings.append("作者已修改规划，过期的设定种图已跳过")
                         plan_superseded = True
                     else:
+                        plan_version = int(current_bp.get("version") or 0)
                         tm.update_task(task_id, message="正在写入世界观图谱…", progress=85)
                         from app.core.analysis_engine import ensure_analysis_engine_importable
 
@@ -807,6 +831,7 @@ async def _complete_craft_materials(
     story_id: int, user_id: int, cfg: Any, bible: dict, outline: list[dict],
     *, expected_blueprint_version: int | None = None,
     expected_bible_signature: str | None = None,
+    expected_plan_signature: str | None = None,
 ) -> bool:
     """只补缺失的 DNA/节拍；输入必须来自已确定的策划材料。"""
     from app.core.database import SessionLocal
@@ -822,6 +847,13 @@ async def _complete_craft_materials(
         if story is None:
             return False
         title = story.title or ""
+        if expected_blueprint_version is not None and expected_plan_signature is None:
+            from app.services.blueprint_service import get_story_blueprint
+
+            initial_bp = get_story_blueprint(db, story_id)
+            if int((initial_bp or {}).get("version") or 0) != expected_blueprint_version:
+                return False
+            expected_plan_signature = plan_signature(initial_bp)
         initial = {
             row.kind: (row.id, row.content or "")
             for row in db.query(CraftDoc).filter(
@@ -848,7 +880,9 @@ async def _complete_craft_materials(
                 .first()
             )
             current_version = int((json.loads(blueprint_row.payload) or {}).get("version") or 0) if blueprint_row else 0
-            if current_version != expected_blueprint_version:
+            if current_version != expected_blueprint_version and (
+                not blueprint_row or plan_signature(json.loads(blueprint_row.payload)) != expected_plan_signature
+            ):
                 logger.info("story_bootstrap: 蓝图已更新，跳过过期创作材料 story=%s", story_id)
                 return False
         if expected_bible_signature is not None:
@@ -1047,7 +1081,8 @@ def _material_volumes_from_blueprint(bp: dict | None) -> list[dict]:
     for act in (bp or {}).get("acts") or []:
         if not isinstance(act, dict):
             continue
-        for vol in (act.get("volumes") or [act]):
+        parts = [act] if act.get("chapters") and bp.get("length_type") != "long" else act.get("volumes") or [act]
+        for vol in parts:
             if not isinstance(vol, dict):
                 continue
             volumes.append({

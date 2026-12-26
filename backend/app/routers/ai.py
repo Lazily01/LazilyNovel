@@ -713,7 +713,7 @@ def gen_outline(
             from app.services import llm_gateway, staged_outline
 
             if staged_outline.outline_engine_name() == "staged":
-                stage_queue: asyncio.Queue[str] = asyncio.Queue()
+                stage_queue: asyncio.Queue[dict] = asyncio.Queue()
                 staged_req = staged_outline.StagedBuildRequest(
                     prompt=prompt,
                     genre=payload.genre,
@@ -736,8 +736,11 @@ def gen_outline(
                 )
 
                 def _on_stage(name: str) -> None:
-                    stage_queue.put_nowait(name)
+                    stage_queue.put_nowait(sse_event("stage", name))
                     generation_job_service.update_job(job_id, chars=job_chars)
+
+                def _on_preview(part: dict) -> None:
+                    stage_queue.put_nowait(sse_event("plan_preview", part))
 
                 outline_thinking = (
                     os.getenv("LAZILY_OUTLINE_THINKING")
@@ -749,18 +752,18 @@ def gen_outline(
                         staged_req,
                         cfg,
                         on_stage=_on_stage,
+                        on_preview=_on_preview,
                         thinking_mode=outline_thinking,
                     )
                 )
                 try:
                     while not task.done():
                         try:
-                            stage_name = await asyncio.wait_for(stage_queue.get(), timeout=1.0)
-                            yield sse_event("stage", stage_name)
+                            yield await asyncio.wait_for(stage_queue.get(), timeout=1.0)
                         except TimeoutError:
                             continue
                     while not stage_queue.empty():
-                        yield sse_event("stage", stage_queue.get_nowait())
+                        yield stage_queue.get_nowait()
                     plan_data, report = await task
                 except (asyncio.CancelledError, GeneratorExit):
                     task.cancel()
@@ -778,6 +781,7 @@ def gen_outline(
                             ensure_ascii=False,
                         ),
                     )
+                yield sse_event("stage", "saving")
                 raw_json = json.dumps(plan_data, ensure_ascii=False)
                 job_chars += len(raw_json)
                 generation_job_service.update_job(job_id, chars=job_chars)

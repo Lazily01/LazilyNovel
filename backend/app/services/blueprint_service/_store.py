@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 
 from sqlalchemy.orm import Session
 
@@ -15,6 +16,19 @@ logger = get_logger("services.blueprint.store")
 # ─── 蓝图持久化：单一事实源存 analysis_results(analysis_type="story_blueprint") ──
 # 写作锚点优先读蓝图、图谱事实做最小集配菜；卷末抽取回填蓝图进度。
 BLUEPRINT_TYPE = "story_blueprint"
+
+
+def plan_signature(blueprint: dict | None) -> str:
+    """只忽略从正文派生的游标与窗口；作者的限制、目标、人物和章节必须一致。"""
+    data = normalize_blueprint(deepcopy(blueprint or {}))
+    data.pop("version", None)
+    data.pop("_debug", None)
+    progress = data.setdefault("progress", {})
+    for key in ("written_chapters", "latest_chapter", "next_chapter", "recent_chapters",
+                "current_volume", "current_act", "next_entry"):
+        progress.pop(key, None)
+    data.setdefault("spec", {}).pop("planned_chapters", None)
+    return json.dumps(data, sort_keys=True, ensure_ascii=False)
 
 
 def get_story_blueprint(db: Session, story_id: int) -> dict | None:

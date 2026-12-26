@@ -77,7 +77,11 @@ def tools_for_message(message: str) -> list:
     - 检查意图（检查/自检/验收/复核…）→ 只给检查类 + 读正文
     - 其他（问答/讨论/改稿意见）→ 检索和检查，不授予正文写入
     """
-    from .writing._guard import _author_request_text, _author_write_intent
+    from .writing._guard import (
+        _author_request_text,
+        _author_write_intent,
+        _is_append_paragraph_request,
+    )
 
     msg = _author_request_text(message)
     check_intent = any(w in msg for w in (
@@ -114,6 +118,17 @@ def tools_for_message(message: str) -> list:
             check_appeal,
         ]
     if write_intent and not edit_intent:
+        if _is_append_paragraph_request(message):
+            tools = [
+                get_story_outline,
+                search_chapter_content,
+                search_character,
+                search_world_state,
+                append_to_chapter,
+            ]
+            if check_intent:
+                tools.extend([check_chapter, check_appeal])
+            return tools
         tools = [
             get_story_outline,
             create_chapter,

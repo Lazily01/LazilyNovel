@@ -32,6 +32,8 @@ class _ConvDeps:
     fact_sync_every: int = 5
     # 确定性批量写作检查点：每章落库后等待事实同步，再继续下一章。
     wait_for_fact_sync: bool = False
+    # 恢复后台连写时，先补齐前序已写章缺失/失败的事实抽取再继续下一章（PR #1366 模式）。
+    resume_fact_catchup: bool = False
     # 本轮用户消息原文（意图闸用：check/plan 这类「作者驱动的工具」只有
     # 作者明确要求时才可用，agent 不能自作主张反复调 —— 2026-09-22 架构收口）
     user_message: str = ""

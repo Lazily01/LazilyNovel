@@ -34,15 +34,25 @@ _COMPLETE_CHAPTERS_SYSTEM = """你是网文卷纲/章纲补全专家。给定作
 - 只输出 JSON，不要 markdown、不要解释"""
 
 
-def _plain(chs: list | None, written: int) -> bool:
-    """卷是否缺内容：无章级、或存在「未写且无概要」的章（已写章不算缺失）。"""
-    if not chs:
-        return True
-    return any(
-        not (c.get("summary") or "")
-        for c in chs
-        if isinstance(c, dict) and c.get("number") and (c.get("number") or 0) > written
-    )
+def _parts(bp: dict):
+    for act in bp.get("acts") or []:
+        volumes = act.get("volumes") or []
+        if bp.get("length_type") != "long" and act.get("chapters"):
+            volumes = []
+        for part in volumes or [act]:
+            yield part, str(part.get("name") or act.get("name") or "")
+
+
+def _usable(chapter: dict) -> bool:
+    return bool(str(chapter.get("story") or "").strip() or str(chapter.get("summary") or "").strip())
+
+
+def _protected(db, story_id: int) -> set[int]:
+    from shared.models.chapter import Chapter
+    from app.services.chapter_status import content_status
+
+    return {n for n, html in db.query(Chapter.chapter_number, Chapter.novel_content)
+            .filter_by(story_id=story_id) if content_status(html) != "empty"}
 
 
 async def complete_missing_chapters(
@@ -64,81 +74,37 @@ async def complete_missing_chapters(
     bp = get_story_blueprint(db, story_id)
     if not bp:
         raise UpstreamError("蓝图不存在，请先生成创作蓝图")
+    from app.services.blueprint_service._store import plan_signature
+
+    initial_plan = plan_signature(bp)
     base_version = int(bp.get("version") or 0)
     if expected_version is not None and base_version != expected_version:
         from app.exceptions import Conflict
 
         raise Conflict("蓝图已被作者更新，过期的自动章纲已跳过")
 
-    progress = bp.get("progress") or {}
-    written = int(progress.get("written_chapters") or 0)
+    # 只补尚无正文或草稿的缺口。尾卷按实际覆盖范围延伸，避免把标题占位当成章纲，
+    # 也避免第 7 章缺失、第 8 章已规划时再建一份第 8 章。
+    protected = _protected(db, story_id)
+    missing = []
+    covered = 0
+    for part, name in _parts(bp):
+        cards = {int(c["number"]): c for c in part.get("chapters") or [] if c.get("number")}
+        low, high = part.get("range") or [min(cards, default=0), max(cards, default=0)]
+        covered = max(covered, high, max(cards, default=0))
+        numbers = range(low, high + 1) if high >= low > 0 else cards
+        if not numbers or any(n not in protected and not _usable(cards.get(n, {})) for n in numbers):
+            missing.append({"name": name, "range": [low, high], "part": part})
 
-    # 收集缺失卷：只把「章纲缺失」当作需要 LLM 补全的信号。
-    #
-    # 2026-09 真实链路回归：蓝图 LLM 常不输出卷级 goal/climax（模型不严格遵循
-    # schema），但 100 章章纲是齐的。旧判定把 goal 缺失也算作缺失，于是每次
-    # 建书都白跑一次 10k token 的补全调用（实测 20 分钟以上才结束）。
-    # 卷级 goal 只用于写章锚点的一行「本卷目标」，缺失不阻断写作，不值得为此
-    # 触发重调用。需要补章纲时，那一次调用会顺带把 goal/climax 一起补上。
-    # 首批只有 6 章、目标 12 章时，蓝图里没有「缺失卷」——下面的扫描会认为
-    # 章纲完整而直接返回，建书后永远只有 6 章。先算出尾部占位卷名，扫描时
-    # 跳过它，避免同一个占位卷被当成「已有缺失卷」再报一次。
-    planned = 0
-    for act in bp.get("acts") or []:
-        volumes = act.get("volumes") or [act]
-        planned += sum(
-            len(vol.get("chapters") or [])
-            for vol in volumes
-            if isinstance(vol, dict)
-        )
     total = int((bp.get("spec") or {}).get("total_chapters") or 0)
-    tail_end = min(total, planned + AUTO_CHAPTER_BATCH) if total > planned else planned
-    tail_name = f"第{planned + 1}~{tail_end}章 后续卷" if total > planned else ""
-
-    missing: list[dict] = []
-    for act in bp.get("acts") or []:
-        if tail_name and act.get("name") == tail_name:
-            continue
-        vols = act.get("volumes") or []
-        if vols:
-            for vol in vols:
-                if _plain(vol.get("chapters"), written):
-                    rng = vol.get("range") or [0, 0]
-                    missing.append({
-                        "name": str(vol.get("name") or act.get("name") or ""),
-                        "range": rng,
-                        "has_chapters": bool(vol.get("chapters")),
-                    })
-        else:
-            rng = act.get("range") or [0, 0]
-            if _plain(act.get("chapters"), written):
-                missing.append({
-                    "name": str(act.get("name") or ""),
-                    "range": rng,
-                    "has_chapters": bool(act.get("chapters")),
-                })
-
-    if total > planned:
-        start = planned + 1
-        existing_tail = next(
-            (
-                act for act in bp.get("acts") or []
-                if act.get("name") == tail_name
-                and not act.get("chapters")
-                and not act.get("volumes")
-            ),
-            None,
-        )
-        if existing_tail is None:
-            bp.setdefault("acts", []).append({
-                "name": tail_name,
-                "volume_id": new_contract_id("vol"),
-                "range": [start, tail_end],
-                "goal": "",
-                "climax": "",
-                "chapters": [],
-            })
-        missing.append({"name": tail_name, "range": [start, tail_end], "has_chapters": False})
+    tail_name = ""
+    if total > covered:
+        tail_end = min(total, covered + AUTO_CHAPTER_BATCH)
+        tail_name = f"第{covered + 1}~{tail_end}章 后续卷"
+        tail = {"name": tail_name, "volume_id": new_contract_id("vol"), "range": [covered + 1, tail_end],
+                "goal": "", "climax": "", "chapters": []}
+        bp.setdefault("acts", []).append(tail)
+        missing.append({"name": tail_name, "range": tail["range"], "part": tail})
     if not missing:
         bp["_debug"] = {"missing": [], "hint": "no-missing"}
         return bp
@@ -150,6 +116,13 @@ async def complete_missing_chapters(
 
     user_prompt = (
         f"【全书主线】{premise or '（无）'}\n"
+        f"【原定主线，仅供参考】{str(bible.get('mainline') or '')[:1200]}\n"
+        "正文优先。已发生的事件不能重演；接住最近正文结尾，明确交代人物转场和物件交接。\n"
+        "【已规划的末段】" + "\n".join(
+            f"第{c.get('number')}章 {str(c.get('story') or c.get('summary') or '')[:200]}"
+            for c in [c for v, _ in _parts(bp)
+                      for c in v.get("chapters", []) if c.get("story") or c.get("summary")][-3:]
+        ) + "\n"
         f"【规则】{rules or '（无）'}\n"
         f"【缺失卷清单】\n"
         + "\n".join(
@@ -191,97 +164,38 @@ async def complete_missing_chapters(
         return {}
 
     filled = 0
-    for act in bp.get("acts") or []:
-        vols = act.get("volumes") or []
-        if vols:
-            for vol in vols:
-                if not vol.get("goal") or not vol.get("climax") or _plain(vol.get("chapters"), written):
-                    entry = _pick(str(vol.get("name") or act.get("name") or ""))
-                    if not entry:
-                        continue
-                    if not vol.get("goal") and entry.get("goal"):
-                        vol["goal"] = str(entry["goal"])[:300]
-                    if not vol.get("climax") and entry.get("climax"):
-                        vol["climax"] = str(entry["climax"])[:300]
-                    # 章级合并：已写章（number<=written）不覆盖；未写空章补 name/summary
-                    chs = entry.get("chapters") or []
-                    existing = {
-                        int(c["number"]): c
-                        for c in (vol.get("chapters") or [])
-                        if isinstance(c, dict) and c.get("number")
-                    }
-                    lo, hi = (vol.get("range") or [0, 0])[:2]
-                    for c in chs:
-                        if not isinstance(c, dict) or not c.get("number"):
-                            continue
-                        n = int(c["number"])
-                        if lo and hi and not (int(lo) <= n <= int(hi)):
-                            # 模型必须只补当前缺失卷的范围；越过 range 的章节
-                            # 会让后续卷重复/虚增，直接丢掉。
-                            continue
-                        e = existing.get(n) or {}
-                        if n <= written:
-                            existing.setdefault(n, {
-                                "number": n,
-                                "name": str(e.get("name") or ""),
-                                "summary": str(e.get("summary") or ""),
-                            })
-                            continue
-                        if not (e.get("name") or e.get("summary")):
-                            existing[n] = {
-                                "number": n,
-                                "chapter_id": new_contract_id("ch"),
-                                "name": str(c.get("name") or ""),
-                                "summary": str(c.get("summary") or ""),
-                            }
-                    vol["chapters"] = [existing[k] for k in sorted(existing)]
-                    filled += 1
-        else:
-            if not act.get("goal") or not act.get("climax") or _plain(act.get("chapters"), written):
-                entry = _pick(str(act.get("name") or ""))
-                if not entry:
-                    continue
-                if not act.get("goal") and entry.get("goal"):
-                    act["goal"] = str(entry["goal"])[:300]
-                if not act.get("climax") and entry.get("climax"):
-                    act["climax"] = str(entry["climax"])[:300]
-                chs = entry.get("chapters") or []
-                existing = {
-                    int(c["number"]): c
-                    for c in (act.get("chapters") or [])
-                    if isinstance(c, dict) and c.get("number")
-                }
-                lo, hi = (act.get("range") or [0, 0])[:2]
-                for c in chs:
-                    if not isinstance(c, dict) or not c.get("number"):
-                        continue
-                    n = int(c["number"])
-                    if lo and hi and not (int(lo) <= n <= int(hi)):
-                        continue
-                    e = existing.get(n) or {}
-                    if n <= written:
-                        existing.setdefault(n, {
-                            "number": n,
-                            "name": str(e.get("name") or ""),
-                            "summary": str(e.get("summary") or ""),
-                        })
-                        continue
-                    if not (e.get("name") or e.get("summary")):
-                        existing[n] = {
-                            "number": n,
-                            "chapter_id": new_contract_id("ch"),
-                            "name": str(c.get("name") or ""),
-                            "summary": str(c.get("summary") or ""),
-                        }
-                act["chapters"] = [existing[k] for k in sorted(existing)]
-                filled += 1
+    # 等待期间作者可能已写入正文，不覆盖其章节设计与 ID。
+    protected.update(_protected(db, story_id))
+    for request in missing:
+        part = request["part"]
+        entry = _pick(request["name"])
+        if not entry:
+            continue
+        for key in ("goal", "climax"):
+            if not part.get(key) and entry.get(key):
+                part[key] = str(entry[key])[:300]
+        cards = {int(c["number"]): c for c in part.get("chapters") or [] if c.get("number")}
+        low, high = request["range"]
+        for c in entry.get("chapters") or []:
+            if not isinstance(c, dict) or not str(c.get("number") or "").isdigit() or not _usable(c):
+                continue
+            n = int(c["number"])
+            if n <= 0 or (low and high and not low <= n <= high) or n in protected:
+                continue
+            old = cards.get(n, {})
+            if _usable(old):
+                continue
+            cards[n] = {
+                **old, "number": n, "chapter_id": old.get("chapter_id") or new_contract_id("ch"),
+                "name": old.get("name") or str(c.get("name") or ""),
+                "summary": str(c.get("story") or c.get("summary") or "").strip(),
+            }
+            filled += 1
+        part["chapters"] = [cards[k] for k in sorted(cards)]
 
-    planned_after = 0
-    for act in bp.get("acts") or []:
-        for vol in (act.get("volumes") or [act]):
-            if isinstance(vol, dict):
-                planned_after += len(vol.get("chapters") or [])
-    bp.setdefault("spec", {})["planned_chapters"] = planned_after
+    planned = {c["number"] for v, _ in _parts(bp) for c in v.get("chapters") or []
+               if c.get("number") and _usable(c)}
+    bp.setdefault("spec", {})["planned_chapters"] = len(planned)
 
     # 模型没给出可用章纲时，不要把占位后续卷留在蓝图里（否则大纲页会多一个空卷）。
     if tail_name:
@@ -299,6 +213,16 @@ async def complete_missing_chapters(
         from app.exceptions import Conflict
 
         raise Conflict("故事圣经已更新，过期的自动章纲已跳过")
+    db.expire_all()
+    current = get_story_blueprint(db, story_id)
+    if not current or plan_signature(current) != initial_plan:
+        from app.exceptions import Conflict
+
+        raise Conflict("规划已更新，未覆盖作者修改")
+    # 模型等待期间若只有滚动进度更新，保留新游标，并仍以最新版本进行 CAS。
+    if int(current.get("version") or 0) != base_version:
+        bp["progress"] = current.get("progress", {})
+        base_version = int(current.get("version") or 0)
     save_story_blueprint(db, story_id, bp, base_version=base_version)
     _sync_contract_from_blueprint(db, story_id, bp)
     db.commit()

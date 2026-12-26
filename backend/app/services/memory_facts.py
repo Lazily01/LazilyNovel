@@ -1217,7 +1217,7 @@ async def get_memory_status(story_id: int) -> dict:
     """记忆同步状态：仅把当前正文确实已完成抽取的章节报为已同步。"""
     novel_id = str(story_id)
     from app.core.database import SessionLocal
-    from app.services.chapter_text import is_blank_chapter
+    from app.services.chapter_status import chapter_statuses
     from shared.models.analyzer import AnalyzerAnalysisTask
     from shared.models.chapter import Chapter
     from src.db import chapter_store
@@ -1232,7 +1232,7 @@ async def get_memory_status(story_id: int) -> dict:
         with SessionLocal() as db:
             rows = (
                 db.query(
-                    Chapter.chapter_number,
+                    Chapter.id, Chapter.content_version, Chapter.chapter_number,
                     Chapter.novel_content,
                     Chapter.facts_content_hash,
                     Chapter.facts_task_id,
@@ -1244,8 +1244,9 @@ async def get_memory_status(story_id: int) -> dict:
                 .filter(Chapter.story_id == story_id, Chapter.chapter_number.in_(completed))
                 .all()
             )
+            states = chapter_statuses(db, rows)
         for row in rows:
-            if is_blank_chapter(row.novel_content):
+            if states[row.chapter_number] != "written":
                 continue
             if row.facts_content_hash is None and row.facts_task_id is None:
                 # 兼容旧版或手动全书分析：当时不写章节同步账本。
@@ -1748,9 +1749,20 @@ async def sync_chapter_facts(
     if content is None:
         return "skip_missing", "章节不存在"
 
-    from app.services.chapter_text import is_blank_chapter
+    from app.services.chapter_status import chapter_statuses
 
-    if is_blank_chapter(content):
+    from app.services.chapter_status import content_status
+
+    state = content_status(content)
+    if state == "draft":
+        from app.core.database import SessionLocal
+        from shared.models.chapter import Chapter
+
+        with SessionLocal() as db:
+            row = db.query(Chapter).filter_by(story_id=story_id, chapter_number=chapter_number).first()
+            if not row or row.novel_content != content or chapter_statuses(db, [row])[chapter_number] != "written":
+                return "skip_draft", "疑似草稿，保留原文并暂停自动提取"
+    if state == "empty":
         # 清空正文不能只跳过抽取：旧 ChapterFact 和章节向量仍会被写作记忆召回。
         # 同时清除抽取指纹，否则重写回旧正文时会误以为那次任务仍覆盖本章。
         try:
@@ -1930,7 +1942,7 @@ async def ensure_chapter_facts_ready(
         last_detail = f"{action}:{detail}"
         if action in ("skip_unchanged", "skip_blank"):
             return True, detail
-        if action in ("skip_missing", "failed"):
+        if action in ("skip_missing", "skip_draft", "failed"):
             return False, detail
         await asyncio.sleep(max(0.5, poll_seconds))
     return False, f"事实同步超时：{last_detail}"
@@ -1957,7 +1969,7 @@ async def sync_chapter_range_facts(
     from shared.models.chapter import FACTS_SYNC_PENDING_HASH, Chapter
     from app.core.database import SessionLocal
     from sqlalchemy import select
-    from app.services.chapter_text import is_blank_chapter
+    from app.services.chapter_status import chapter_statuses
 
     with SessionLocal() as db:
         rows = db.execute(
@@ -1969,9 +1981,10 @@ async def sync_chapter_range_facts(
             )
             .order_by(Chapter.chapter_number)
         ).scalars().all()
+        states = chapter_statuses(db, rows)
         pending = [
             row for row in rows
-            if not is_blank_chapter(row.novel_content)
+            if states[row.chapter_number] == "written"
             and (
                 row.facts_task_id is None
                 or row.facts_content_hash == FACTS_SYNC_PENDING_HASH
@@ -2061,7 +2074,7 @@ async def recover_interrupted_fact_syncs() -> int:
     from sqlalchemy import String, and_, cast, or_
 
     from app.core.database import SessionLocal
-    from app.services.chapter_text import is_blank_chapter
+    from app.services.chapter_status import chapter_statuses
     from shared.models.analyzer import (
         AnalyzerAnalysisTask,
         AnalyzerChapter,
@@ -2073,7 +2086,7 @@ async def recover_interrupted_fact_syncs() -> int:
     with SessionLocal() as db:
         rows = (
             db.query(
-                Chapter.story_id,
+                Chapter.id, Chapter.content_version, Chapter.story_id,
                 Chapter.chapter_number,
                 Chapter.novel_content,
                 Chapter.facts_content_hash,
@@ -2117,9 +2130,16 @@ async def recover_interrupted_fact_syncs() -> int:
             .all()
         )
 
+    from app.services.chapter_status import content_status
+
     pending: list[tuple[int, int]] = []
     for row in rows:
-        blank = is_blank_chapter(row.novel_content)
+        state = content_status(row.novel_content)
+        if state == "draft":
+            with SessionLocal() as db:
+                if chapter_statuses(db, [row])[row.chapter_number] == "draft":
+                    continue
+        blank = state == "empty"
         changed = (
             row.facts_content_hash is not None
             and row.facts_content_hash != _chapter_facts_hash(row.novel_content)

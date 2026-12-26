@@ -564,7 +564,10 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
             )
             .first()
         )
-        prev_text = _html_to_text(prev.novel_content or "") if prev else ""
+        from app.services.chapter_status import chapter_statuses
+
+        prev_written = prev and chapter_statuses(db, [prev])[chapter_number - 1] == "written"
+        prev_text = _html_to_text(prev.novel_content or "") if prev_written else ""
         prev_ending = prev_text[-1500:]
         prev_excerpt = prev_text if len(prev_text) <= 12000 else prev_text[:6000] + "\n【中段省略】\n" + prev_text[-6000:]
         prev_content_version = prev.content_version if prev else 0
@@ -572,7 +575,7 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
         previous_chapter_texts: list[str] = []
         try:
             older = (
-                db.query(Chapter.novel_content)
+                db.query(Chapter.id, Chapter.chapter_number, Chapter.content_version, Chapter.novel_content)
                 .filter(
                     Chapter.story_id == ctx.deps.story_id,
                     Chapter.chapter_number >= max(1, chapter_number - 3),
@@ -582,8 +585,11 @@ async def _load_chapter_context(ctx: RunContext[_ConvDeps], chapter_number: int)
                 .order_by(Chapter.chapter_number.asc())
                 .all()
             )
-            for (content,) in older:
-                text = _html_to_text(content or "")
+            recent = chapter_statuses(db, older)
+            for row in older:
+                if recent[row.chapter_number] != "written":
+                    continue
+                text = _html_to_text(row.novel_content or "")
                 if not text.strip():
                     continue
                 previous_chapter_texts.append(

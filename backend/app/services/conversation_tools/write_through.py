@@ -20,11 +20,12 @@ from pydantic_ai import RunContext
 from app.core.database import SessionLocal
 from app.exceptions import BadRequest, ChapterContentLocked, Conflict
 from app.services.blueprint_service import get_story_blueprint
+from app.services.chapter_status import chapter_statuses, draft_notice, first_unfinished
 from app.services.chapter_contract import _chapter_node
 from app.services.conversation_tools.deps import _ConvDeps
 from app.services.conversation_tools.textutils import _leaf_texts, _split_chapter_node
 from app.services.conversation_tools.writing import write_chapter
-from app.services.conversation_tools.writing._guard import _author_request_text, _author_write_intent, _is_blank_chapter
+from app.services.conversation_tools.writing._guard import _author_request_text, _author_write_intent
 from app.services.novel_split_service import _cn_to_int
 from app.services.outline_service import parse_outline
 from shared.models.chapter import Chapter
@@ -114,15 +115,18 @@ def _chapter_state(story_id: int, chapter_number: int) -> str:
             .filter(Chapter.story_id == story_id, Chapter.chapter_number == chapter_number)
             .first()
         )
-        if chapter is not None and not _is_blank_chapter(chapter.novel_content):
-            return "written"
+        if chapter is not None:
+            state = chapter_statuses(db, [chapter])[chapter_number]
+            if state != "empty":
+                return state
         leaves = _leaf_texts(parse_outline(story.plots))
         outline_summary = (
             _split_chapter_node(leaves[chapter_number - 1])[1]
             if len(leaves) >= chapter_number else ""
         )
         blueprint = get_story_blueprint(db, story_id) or {}
-        chapter_story = str(_chapter_node(blueprint, chapter_number).get("story") or "").strip()
+        node = _chapter_node(blueprint, chapter_number)
+        chapter_story = str(node.get("story") or node.get("summary") or "").strip()
         if (story.length_type or "") == "script":
             from app.services.script_writer import load_script_outline
 
@@ -141,15 +145,10 @@ def _chapter_state_map(story_id: int, max_chapter: int) -> dict[int, str]:
         story = db.get(Story, story_id)
         if story is None:
             return {number: "unplanned" for number in range(1, limit + 1)}
-        written = {
-            number
-            for number, content in (
-                db.query(Chapter.chapter_number, Chapter.novel_content)
-                .filter(Chapter.story_id == story_id)
-                .all()
-            )
-            if not _is_blank_chapter(content)
-        }
+        rows = db.query(Chapter.id, Chapter.chapter_number, Chapter.novel_content, Chapter.content_version).filter(
+            Chapter.story_id == story_id, Chapter.chapter_number <= limit,
+        ).all()
+        statuses = chapter_statuses(db, rows)
         if (story.length_type or "") == "script":
             from app.services.script_writer import load_script_outline
 
@@ -173,12 +172,12 @@ def _chapter_state_map(story_id: int, max_chapter: int) -> dict[int, str]:
                     continue
                 for node in _contract_chapters(act, length_type):
                     number = node.get("number") if isinstance(node, dict) else None
-                    if isinstance(number, int) and str(node.get("story") or "").strip():
+                    if isinstance(number, int) and str(node.get("story") or node.get("summary") or "").strip():
                         planned.add(number)
     states: dict[int, str] = {}
     for number in range(1, limit + 1):
-        if number in written:
-            states[number] = "written"
+        if statuses.get(number) in ("draft", "written"):
+            states[number] = statuses[number]
         elif number in planned:
             states[number] = "planned"
         else:
@@ -238,29 +237,39 @@ async def stream_write_through(
             .order_by(Chapter.chapter_number)
             .all()
         )
-    last_written = max(
-        (row.chapter_number for row in rows if not _is_blank_chapter(row.novel_content)),
-        default=0,
-    )
+        statuses = chapter_statuses(db, rows)
+    last_written = first_unfinished(statuses) - 1
+    if statuses.get(last_written + 1) == "draft" and (target is None or target > last_written):
+        yield {"type": "delta", "text": draft_notice(last_written + 1)}
+        return
     checkpoint_enabled = bool(
         deps.wait_for_fact_sync and deps.auto_sync and deps.turn_id is not None
     )
-    sync_every = max(1, int(getattr(deps, "fact_sync_every", 5) or 5))
-    if checkpoint_enabled and last_written > 0:
-        from app.services.memory_facts import sync_chapter_range_facts
-
-        ready, detail = await sync_chapter_range_facts(
-            deps.story_id, 1, last_written,
+    catchup_enabled = bool(
+        deps.auto_sync and (
+            checkpoint_enabled or getattr(deps, "resume_fact_catchup", False)
         )
-        if not ready:
-            yield {
-                "type": "delta",
-                "text": (
-                    f"第{last_written}{unit}正文已存在，但事实同步尚未完成"
-                    f"（{detail}）；为避免续章记忆漂移，本批未继续。"
-                ),
-            }
-            return
+    )
+    sync_every = max(1, int(getattr(deps, "fact_sync_every", 5) or 5))
+    if catchup_enabled and last_written > 0:
+        from app.services.memory_facts import (
+            auto_fact_sync_enabled,
+            sync_chapter_range_facts,
+        )
+
+        if auto_fact_sync_enabled(deps.story_id, auto_sync=deps.auto_sync):
+            ready, detail = await sync_chapter_range_facts(
+                deps.story_id, 1, last_written,
+            )
+            if not ready:
+                yield {
+                    "type": "delta",
+                    "text": (
+                        f"第{last_written}{unit}正文已存在，但事实同步尚未完成"
+                        f"（{detail}）；为避免续章记忆漂移，本批未继续。"
+                    ),
+                }
+                return
     if count is not None:
         target = min(last_written + count, 1000)
     elif target is None:
@@ -277,6 +286,7 @@ async def stream_write_through(
 
     # 先扫一遍再开写：进度能显示 i/N，也能提前定位章纲缺口，
     # 不会写到一半才发现第 K 章没规划。
+    blocked_draft = None
     plan: list[int] = []
     initial_states = await asyncio.to_thread(
         _chapter_state_map, deps.story_id, target,
@@ -286,6 +296,9 @@ async def stream_write_through(
         if state == "written":
             skipped.append(chapter_number)
             continue
+        if state == "draft":
+            blocked_draft = chapter_number
+            break
         if state != "planned":
             unplanned_chapter = chapter_number
             break
@@ -300,6 +313,9 @@ async def stream_write_through(
         if current_state == "written":
             skipped.append(chapter_number)
             continue
+        if current_state == "draft":
+            blocked_draft = chapter_number
+            break
         if current_state != "planned":
             unplanned_chapter = chapter_number
             break
@@ -427,6 +443,8 @@ async def stream_write_through(
             f"修复后发送「写到第{target}{unit}」会从第{failed_chapter}{unit}继续"
             + (f"（原因：{last_error}）" if last_error is not None else "")
         )
+    elif blocked_draft is not None:
+        parts.append(draft_notice(blocked_draft))
     elif unplanned_chapter is not None:
         parts.append(
             f"第{unplanned_chapter}{unit}没有可执行章纲，已停在此处；补齐大纲或蓝图后发送同一指令继续"

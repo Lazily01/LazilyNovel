@@ -47,7 +47,7 @@ async def _load_source_texts(novel_id: str, chapter_numbers: set[int]) -> dict[i
             for number, body in rows}
 
 
-def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) -> tuple[list[dict], list[dict]]:
+def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str], *, include_trail: bool = False) -> tuple[list[dict], list[dict]]:
     entries: dict[str, dict] = {}
     names: dict[str, str] = {}
     provenance = {f.chapter_id: f.source_digest for f in facts}
@@ -152,10 +152,20 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
                 # Dropping an unresolved thread is an author decision, not a model shortcut.
                 entry['review_reasons'].append('author_confirmation_required')
             if ch > 0:
+                kind = ('paid_off' if entry['status'] == 'paid_off' and previous != 'paid_off' else
+                        'planted' if ch == entry['source_chapter'] else 'advanced')
                 events.append({'chapter': ch, 'name': entry['name'], 'canonical_id': entry['canonical_id'],
                                'status': entry['status'], 'prev_status': previous if entry['chapter_count'] > 1 else None,
-                               'kind': 'paid_off' if entry['status'] == 'paid_off' and previous != 'paid_off' else
-                               'planted' if ch == entry['source_chapter'] else 'advanced'})
+                               'kind': kind})
+                if include_trail:
+                    # A rejected payoff is a review item, never a new confirmed event.
+                    quote = fs.payoff_evidence if kind == 'paid_off' else fs.seed_evidence
+                    entry.setdefault('trail', []).append({
+                        'chapter': ch,
+                        'kind': 'review' if fs.status != 'pending' and kind != 'paid_off' else kind,
+                        'summary': fs.resolution if kind == 'paid_off' else fs.content,
+                        'quote': quote if quote and quote in texts.get(ch, '') else '',
+                    })
     result = list(entries.values())
     for entry in result:
         entry['review_reasons'] = sorted(set(entry['review_reasons']))
@@ -163,7 +173,7 @@ def _project_foreshadowing(novel_id: str, facts: list, texts: dict[int, str]) ->
     return result, events
 
 
-async def _projection(novel_id: str, include_planned: bool, chapter_end: int | None = None, *, verified_only: bool = False):
+async def _projection(novel_id: str, include_planned: bool, chapter_end: int | None = None, *, verified_only: bool = False, include_trail: bool = False):
     facts = await _load_chapter_facts(novel_id, chapter_end=chapter_end,
         **({'verified_only': True} if verified_only else {}))
     facts = [f for f in facts if (include_planned or f.chapter_id > 0) and (chapter_end is None or f.chapter_id <= chapter_end)]
@@ -171,6 +181,8 @@ async def _projection(novel_id: str, include_planned: bool, chapter_end: int | N
     needed = set()
     for fact in facts:
         for fs in fact.foreshadowing:
+            if include_trail and fact.chapter_id > 0 and fs.seed_evidence:
+                needed.add(fact.chapter_id)
             parts = (fs.payoff_of or '').split(':', 2)
             if fs.status == 'paid_off' and len(parts) == 3 and parts[0] == novel_id and parts[1].isdigit():
                 needed.update((fact.chapter_id, int(parts[1])))
@@ -179,12 +191,12 @@ async def _projection(novel_id: str, include_planned: bool, chapter_end: int | N
             texts = await _load_source_texts(novel_id, needed)
         except Exception:
             logger.warning('伏笔正文核验不可用，保留待核状态 novel=%s', novel_id)
-    return _project_foreshadowing(novel_id, facts, texts)
+    return _project_foreshadowing(novel_id, facts, texts, include_trail=include_trail)
 
 
 async def get_foreshadowing_list(novel_id: str, *, include_planned: bool = True, chapter_end: int | None = None,
-                              verified_only: bool = False) -> list[dict]:
-    result, _ = await _projection(novel_id, include_planned, chapter_end,
+                              verified_only: bool = False, include_trail: bool = False) -> list[dict]:
+    result, _ = await _projection(novel_id, include_planned, chapter_end, include_trail=include_trail,
         **({'verified_only': True} if verified_only else {}))
     from src.db import entity_override_store
     overrides = await entity_override_store.load_overrides(novel_id)

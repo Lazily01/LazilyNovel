@@ -2502,3 +2502,34 @@ class TestWriteSlotReleasedOnFailure:
         assert _is_blank_chapter("") is True
         assert _is_blank_chapter("<p>（空）</p>") is True
         assert _is_blank_chapter("<p>" + "正文" * 50 + "</p>") is False
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "从当前章节结尾继续写下一段，保持现有文风和人物状态。",
+        "续写下一段",
+        "继续写下一段",
+        "请帮我续写下一段",
+    ],
+)
+def test_append_paragraph_prompts_route_to_append_tool_only(message):
+    from app.services.conversation_tools import tools_for_message
+
+    names = {tool.__name__ for tool in tools_for_message(message)}
+    assert "append_to_chapter" in names
+    assert "search_chapter_content" in names
+    assert "write_chapter" not in names
+    assert "create_chapter" not in names
+
+
+def test_outline_reference_and_negative_append_routing():
+    from app.services.conversation_tools import tools_for_message
+    from app.services.conversation_tools.writing._guard import _author_write_intent
+
+    outline_names = {tool.__name__ for tool in tools_for_message("按刚才的细纲写第三章")}
+    assert "write_chapter" in outline_names
+    assert _author_write_intent("按刚才的细纲写第三章") == (True, False, {3})
+
+    neg_names = {tool.__name__ for tool in tools_for_message("不要续写下一段，先分析一下")}
+    assert not {"append_to_chapter", "write_chapter", "create_chapter"} & neg_names

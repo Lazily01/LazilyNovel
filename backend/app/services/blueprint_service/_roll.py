@@ -10,7 +10,8 @@ from app.core.logging import get_logger
 from app.services.continuity import state_evidence
 from app.services.story_progress import fingerprint, track_row, tracks_for
 from ._schema import _contract_chapters
-from ._materials import _plain_text
+from app.services.chapter_status import chapter_statuses, first_unfinished
+from shared.plain_text import html_to_plain
 
 logger = get_logger("services.blueprint.roll")
 
@@ -33,7 +34,8 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
         .all()
     )
     # 只统计有正文的章（一句话建书会预建空章占位，空章不算"已写"）
-    written_chs = [c for c in chapters if _plain_text(c.novel_content or "").strip()]
+    statuses = chapter_statuses(db, chapters)
+    written_chs = [c for c in chapters if statuses[c.chapter_number] == "written"]
     written = len(written_chs)
     progress = bp.setdefault("progress", {})
     progress["written_chapters"] = written
@@ -41,6 +43,8 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
     # 当前章号：最近一个有内容的章
     cur_ch = written_chs[-1].chapter_number if written_chs else 0
     progress["latest_chapter"] = cur_ch
+    next_number = first_unfinished(statuses)
+    progress["next_chapter"] = next_number
     tracks = tracks_for(bp)
     cards = {c.get("number"): c for act in bp.get("acts", [])
              for c in _contract_chapters(act, bp.get("length_type", "long"))}
@@ -51,7 +55,7 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
          "tracks": track_row(tracks, body),
          "state_evidence": state_evidence(body, names),
          "planned_conflict": fingerprint(cards.get(ch.chapter_number, {}))}
-        for ch in written_chs[-5:] if (body := _plain_text(ch.novel_content or ""))
+        for ch in written_chs[-5:] if (body := html_to_plain(ch.novel_content))
     ]
 
     # 缺失章级数据补全：蓝图必须展示整本书章纲——卷级只有 range 没有章级
@@ -60,6 +64,9 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
     for act in bp.get("acts") or []:
         rng = act.get("range") or [0, 0]
         vols = act.get("volumes") or []
+        if act.get("chapters") and bp.get("length_type") != "long":
+            # 短篇章纲保存在 act 本身，不再为同一批章号合成一套空的影子卷。
+            continue
         if not vols and rng and rng[1] >= rng[0] > 0:
             act["volumes"] = [{
                 "name": str(act.get("name") or ""),
@@ -85,11 +92,7 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
 
     # 全书目标与首批已规划章数不是一回事。长篇先规划 10 章、目标 100 章时，
     # 写后滚动不能把作者的 100 章目标悄悄改成 10 章。
-    planned = sum(
-        len((vol.get("chapters") or []))
-        for act in bp.get("acts") or []
-        for vol in (act.get("volumes") or [])
-    )
+    planned = sum(bool(c.get("summary") or c.get("story")) for c in cards.values())
     spec = bp.setdefault("spec", {})
     if planned:
         spec["planned_chapters"] = planned
@@ -101,7 +104,7 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
     current_volume_name = ""
     next_entry = ""
     for act in bp.get("acts") or []:
-        volumes = act.get("volumes") or []
+        volumes = [] if act.get("chapters") and bp.get("length_type") != "long" else act.get("volumes") or []
         if volumes:
             for vol in volumes:
                 rng = vol.get("range") or [0, 0]
@@ -135,7 +138,13 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
             current_volume_name = current_act_name
     progress["current_act"] = current_act_name
     progress["current_volume"] = current_volume_name
-    if next_entry:
+    if statuses.get(next_number) == "draft":
+        progress["next_entry"] = f"第{next_number}章草稿待确认"
+    elif next_number <= cur_ch:
+        progress["next_entry"] = f"第{next_number}章待补"
+    elif not cur_ch and not next_entry:
+        progress["next_entry"] = "第1章"
+    elif next_entry:
         progress["next_entry"] = next_entry
     elif cur_ch:
         if planned and cur_ch >= planned:

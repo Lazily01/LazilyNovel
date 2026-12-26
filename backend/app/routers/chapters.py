@@ -13,6 +13,7 @@ from app.core.logging import get_logger
 from app.schemas.ai import ChapterContentIn, CharacterProfilesFreeFormIn, ColorModeIn, ImageCountIn
 from app.utils.helpers import utc_now
 from app.core.storage import storage
+from app.services.chapter_status import content_status
 from app.deps import (
     get_current_user,
     get_db,
@@ -34,7 +35,6 @@ from app.schemas.chapter import (
 )
 from app.services import blueprint_service, story_service
 from app.services.chapter_text import (
-    is_blank_chapter,
     snapshot_chapter_revision,
     strip_html_tags,
 )
@@ -538,7 +538,7 @@ def update_chapter_content(
     if (
         chapter.facts_content_hash is None
         and chapter.facts_task_id is None
-        and not is_blank_chapter(novel_content)
+        and content_status(novel_content) == "written"
     ):
         chapter.facts_content_hash = FACTS_SYNC_PENDING_HASH
     if payload.title is not None:
@@ -580,11 +580,11 @@ def update_chapter_content(
     # 这里**不再**无条件起抽取任务：改到改动内容才抽（sync_chapter_facts 按正文
     # 指纹记账），否则每次自动保存都白掏一次 12~36s 的抽取（2026-09-22 实测
     # 同一章被抽 2~7 次）。同步路由里只能 spawn 出去，不能在请求里 await。
-    if chapter.story_id and chapter.chapter_number:
+    if chapter.story_id and chapter.chapter_number and content_status(novel_content) != "draft":
         _schedule_chapter_facts(chapter.story_id, chapter.chapter_number)
 
     blueprint_warnings: list[dict] = []
-    if chapter.story_id and chapter.chapter_number and not is_blank_chapter(novel_content):
+    if chapter.story_id and chapter.chapter_number and content_status(novel_content) == "written":
         try:
             from app.services.blueprint_state_guard import check_story_upcoming_blueprints
 

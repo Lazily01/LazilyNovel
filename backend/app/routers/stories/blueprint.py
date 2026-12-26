@@ -26,6 +26,7 @@ from app.routers.stories._router import logger, router  # noqa: F401  (router �
 # ─── 创作蓝图（作品级写作操作系统） ─────────────────────────
 class BlueprintIn(_BM):
     blueprint: dict
+    desk: bool = False
     # 作者编辑器回传的「我编辑的是哪一版」（蓝图 payload 里的 version）。给了就做
     # 条件更新，版本不匹配回 409；不给 = 无条件覆盖（老客户端）。
     base_version: int | None = None
@@ -225,6 +226,7 @@ def save_story_bible_endpoint(
 def get_blueprint(
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
+    desk: bool = False,
 ):
     """读最新创作蓝图；无则返回空骨架。附带 total_words（面板超限检测用）。
 
@@ -236,6 +238,10 @@ def get_blueprint(
         blueprint = blueprint_service.empty_blueprint(story.length_type or "long")
     # 导入书蓝图同步（幂等：未初始化→完整初始化；已初始化→内部判断增量，
     # 伏笔/人物有新增才写库）。函数内部轻判断，不阻塞读。
+    if desk:
+        # 工作台只读快照，不能因为查看大纲而触发版本更新或后台模型任务。
+        from app.services.blueprint_service._desk import desk_snapshot
+        return desk_snapshot(db, story, blueprint)
     if blueprint.get("initialized_from_analysis") or not (blueprint.get("foreshadowing") or blueprint.get("characters_state")):
         try:
             from app.core.background import spawn
@@ -253,7 +259,10 @@ def get_blueprint(
             spawn(_init())
         except Exception:
             pass  # 惰性初始化失败不阻塞读蓝图
-    total_words = story_service.story_total_chars(story.chapters)
+    from app.services.blueprint_service._desk import project_progress
+
+    states = project_progress(db, story, blueprint)
+    total_words = sum(c["words"] for c in states)
     return {
         "blueprint": blueprint,
         "planning_warnings": planning_warnings(blueprint),
@@ -270,6 +279,51 @@ def get_health_report(
     """作品体检报告：伏笔埋收/角色消失/字数异常/章节缺口（零 LLM）。"""
     from app.services.health_check import build_health_report
 
+    return build_health_report(db, story.id)
+
+
+class DraftDecision(_BM):
+    chapter_id: int
+    base_version: int
+    confirmed: bool
+
+
+@router.post("/{story_id}/health/draft")
+def decide_draft(body: DraftDecision, story: Story = Depends(get_owned_story), db: Session = Depends(get_db)):
+    """按正文版本确认或撤回数字短章。只改进度标记，绝不替换正文或调用模型。"""
+    from app.exceptions import Conflict, NotFound
+    from app.models.analysis_result import AnalysisResult
+    from app.services.chapter_status import CONFIRMED, content_status
+    from app.services.health_check import build_health_report
+
+    chapter = db.query(Chapter).filter_by(story_id=story.id, id=body.chapter_id).populate_existing().with_for_update().first()
+    if chapter is None:
+        raise NotFound("章节不存在")
+    if chapter.content_version != body.base_version or content_status(chapter.novel_content) != "draft":
+        raise Conflict("正文已变更，请重新打开检查后再确认")
+    records = db.query(AnalysisResult).filter_by(
+        story_id=story.id, chapter_id=chapter.id, analysis_type=CONFIRMED,
+    )
+    existing = records.first()
+    if body.confirmed:
+        if existing is None:
+            existing = AnalysisResult(story_id=story.id, chapter_id=chapter.id, analysis_type=CONFIRMED)
+            db.add(existing)
+        existing.payload = str(chapter.content_version)
+        existing.summary = f"第{chapter.chapter_number}章已由作者确认为正文"
+    elif existing:
+        records.delete(synchronize_session=False)
+    db.flush()
+    bp = blueprint_service.get_story_blueprint(db, story.id)
+    if bp:
+        version = int(bp.get("version") or 0)
+        blueprint_service.save_story_blueprint(
+            db, story.id, blueprint_service.roll_blueprint(db, story.id, bp), base_version=version,
+        )
+    db.commit()
+    from app.services.conversation_tools import _invalidate_story_cache
+
+    _invalidate_story_cache(story.id)
     return build_health_report(db, story.id)
 
 
@@ -463,6 +517,9 @@ def save_blueprint(
 
     if not isinstance(body.blueprint, dict):
         raise BadRequest("blueprint 必须是对象")
+    if body.desk:
+        from app.services.blueprint_service._desk import prepare_desk_save
+        prepare_desk_save(db, story, body.blueprint, body.base_version)
     version = blueprint_service.save_story_blueprint(
         db, story.id, body.blueprint, base_version=body.base_version
     )

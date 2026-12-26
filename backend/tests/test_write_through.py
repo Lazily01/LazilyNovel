@@ -524,3 +524,106 @@ async def test_write_through_reports_saved_but_unverified_final_goal(monkeypatch
     assert "正文已保存到第1章" in events[-1]["text"]
     assert "第1章有未达标或待核项" in events[-1]["text"]
     assert "不能视为故事闭环" in events[-1]["text"]
+
+
+def test_placeholder_draft_is_consistent_across_all_surfaces():
+    """数字占位稿（如 12312）在体检/工作台/蓝图滚动/连写/记忆链五处口径一致且受保护。"""
+    from app.routers.graph import _written_chapter_numbers
+    from app.services.blueprint_service._desk import desk_snapshot
+    from app.services.blueprint_service._roll import roll_blueprint
+    from app.services.health_check import build_health_report
+
+    with SessionLocal() as db:
+        story = Story(
+            user_id=1,
+            title="占位稿一致性测试",
+            length_type="short",
+            plots=[
+                {"id": "1", "parentId": None, "order": 0, "text": "第一章：开场"},
+                {"id": "2", "parentId": None, "order": 1, "text": "第二章：待写"},
+            ],
+        )
+        db.add(story)
+        db.flush()
+        db.add(Chapter(
+            user_id=1, story_id=story.id, chapter_number=1,
+            title="第一章", novel_content="<p>正式正文足够长，用于验证占位稿与正式稿的区分。</p>",
+        ))
+        db.add(Chapter(
+            user_id=1, story_id=story.id, chapter_number=2,
+            title="第二章", novel_content="<p>12312</p>",
+        ))
+        db.commit()
+        story_id = story.id
+        health = build_health_report(db, story_id)
+        desk = desk_snapshot(db, story, {})
+        rolled = roll_blueprint(db, story_id, {})
+
+    assert health["summary"]["written"] == 1
+    assert [d["number"] for d in health["drafts"]] == [2]
+    assert desk["blueprint"]["progress"]["written_chapters"] == 1
+    assert desk["blueprint"]["progress"]["next_entry"] == "第2章草稿待确认"
+    assert [(s["number"], s["state"]) for s in desk["chapter_states"]] == [
+        (1, "written"),
+        (2, "draft"),
+    ]
+    assert rolled["progress"]["written_chapters"] == 1
+    assert rolled["progress"]["latest_chapter"] == 1
+    assert rolled["progress"]["next_chapter"] == 2
+    assert rolled["progress"]["next_entry"] == "第2章草稿待确认"
+    assert write_through._chapter_state_map(story_id, 3) == {
+        1: "written",
+        2: "draft",
+        3: "unplanned",
+    }
+    assert _written_chapter_numbers(story_id) == [1]
+
+
+@pytest.mark.asyncio
+async def test_resume_fact_catchup_blocks_next_chapter_until_prior_facts_sync(monkeypatch):
+    """后台批写恢复时（turn_id=None, resume_fact_catchup=True）先补齐前章事实，失败则暂停。"""
+    with SessionLocal() as db:
+        story = Story(
+            user_id=1,
+            title="续跑补抽测试",
+            plots=[
+                {"id": "1", "parentId": None, "order": 0, "text": "第一章：起因"},
+                {"id": "2", "parentId": None, "order": 1, "text": "第二章：承接"},
+            ],
+        )
+        db.add(story)
+        db.flush()
+        db.add(Chapter(
+            user_id=1, story_id=story.id, chapter_number=1,
+            title="第一章", novel_content="<p>正式已写第一章正文。</p>",
+        ))
+        db.commit()
+        story_id = story.id
+
+    synced: list[tuple[int, int]] = []
+    written_calls: list[int] = []
+
+    async def fake_sync(sid, start, end, **_kwargs):
+        synced.append((start, end))
+        return False, "模型超时"
+
+    async def fake_write(_ctx, chapter_number):
+        written_calls.append(chapter_number)
+        return f"第{chapter_number}章已写入"
+
+    monkeypatch.setattr("app.services.memory_facts.auto_fact_sync_enabled", lambda *a, **kw: True)
+    monkeypatch.setattr("app.services.memory_facts.sync_chapter_range_facts", fake_sync)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+
+    deps = _ConvDeps(
+        story_id=story_id,
+        turn_id=None,
+        wait_for_fact_sync=False,
+        resume_fact_catchup=True,
+        auto_sync=True,
+    )
+    events = [event async for event in write_through.stream_write_through(deps, 2)]
+
+    assert synced == [(1, 1)]
+    assert written_calls == []
+    assert "事实同步尚未完成" in events[-1]["text"]

@@ -222,5 +222,56 @@ async def test_batch_write_runs_real_write_through_with_int_target_and_str_user_
         assert len(seen_deps) == 1
         assert seen_deps[0].user_id == 1
         assert seen_deps[0].wait_for_fact_sync is False
+        assert seen_deps[0].resume_fact_catchup is True
     finally:
         database.Base.metadata.drop_all(database.engine)
+
+
+@pytest.mark.asyncio
+async def test_batch_write_fails_cleanly_when_resume_fact_sync_incomplete(monkeypatch, tmp_path):
+    """续跑补抽失败时，batch_write 必须标为失败并保留真实原因，不能误报缺章纲。"""
+    from app.services import batch_write, task_manager
+
+    monkeypatch.setattr(task_manager, "TASKS_DIR", tmp_path)
+    tm = task_manager.TaskManager()
+
+    async def fake_stream(deps, target, *, count=None):
+        assert deps.resume_fact_catchup is True
+        yield {
+            "type": "delta",
+            "text": "第1章正文已存在，但事实同步尚未完成（抽取超时）；为避免续章记忆漂移，本批未继续。",
+        }
+
+    monkeypatch.setattr(batch_write, "stream_write_through", fake_stream)
+    monkeypatch.setattr(batch_write, "_story_unit", lambda story_id: "章")
+    monkeypatch.setattr(
+        batch_write,
+        "_chapter_state_map",
+        lambda story_id, max_chapter=1: {1: "written", 2: "planned"},
+    )
+
+    spawned_tasks = []
+    real_spawn = batch_write.spawn
+
+    def track_spawn(coro, *, name=None):
+        t = real_spawn(coro, name=name)
+        spawned_tasks.append(t)
+        return t
+
+    monkeypatch.setattr(batch_write, "spawn", track_spawn)
+
+    task_id = batch_write.spawn_batch_write_chapters(
+        story_id=99,
+        user_id="1",
+        title="续跑测试",
+        count=2,
+        cfg=object(),
+    )
+    assert task_id is not None
+    await spawned_tasks[0]
+
+    task = tm.get_task(task_id)
+    assert task is not None
+    assert task.status == task_manager.TaskStatus.FAILED
+    assert "事实同步尚未完成" in (task.error or task.message or "")
+    assert "缺少可执行章纲" not in (task.message or "")
