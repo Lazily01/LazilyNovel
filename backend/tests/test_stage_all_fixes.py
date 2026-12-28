@@ -542,6 +542,46 @@ def test_hygiene_name_check_skips_generic_kinship_suffix():
     assert any(w["code"] == "name_check" and "陆明远" in w["message"] for w in typo_warns)
 
 
+def test_locate_quote_in_text_four_tiers_and_rejects_hallucination():
+    from app.services.chapter_v2_pipeline import _locate_quote_in_text
+
+    body = "他转身回柜台，把怀表收进一只小铁盒子里，扣紧盖子。\n\n窗外雨停了，太阳晒得路面冒白气。"
+    # 1. Exact
+    ok1, _, _, q1 = _locate_quote_in_text(body, "把怀表收进一只小铁盒子里")
+    assert ok1 and q1 == "把怀表收进一只小铁盒子里"
+    # 2. Punctuation / whitespace normalization
+    ok2, _, _, q2 = _locate_quote_in_text(body, "窗外雨停了, 太阳晒得路面冒白气.")
+    assert ok2 and q2 == "窗外雨停了，太阳晒得路面冒白气。"
+    # 3. Ellipsis anchor span
+    ok3, _, _, q3 = _locate_quote_in_text(body, "他转身回柜台……扣紧盖子")
+    assert ok3 and q3 == "他转身回柜台，把怀表收进一只小铁盒子里，扣紧盖子"
+    # 4. Unique high-overlap sentence (minor 1-char paraphrase)
+    ok4, _, _, q4 = _locate_quote_in_text(body, "他转身回柜台，把怀表放进一个小铁盒子里，扣紧盖子。")
+    assert ok4 and "收进一只小铁盒子里" in q4
+    # Reject genuine hallucination
+    ok5, _, _, _ = _locate_quote_in_text(body, "警长拔出配枪朝天花板开了一枪，众人惊叫。")
+    assert not ok5
+
+
+def test_auto_review_and_repair_reports_failure_instead_of_silent_none(monkeypatch):
+    import asyncio
+    from app.exceptions import UpstreamError
+    from app.services import chapter_v2_pipeline as p
+
+    async def boom(*_a, **_kw):
+        raise UpstreamError("审稿返回的引用均无法在原文中定位")
+
+    monkeypatch.setattr(p, "review_chapter_evidence", boom)
+    body = "林晚站在柜台后面检查底片。" * 20
+    out_body, review, repaired = asyncio.run(
+        p.auto_review_and_repair_v2({"chapter_number": 1, "target_words": 200}, body, review_cfg=None, revise_cfg=None)
+    )
+    assert out_body == body
+    assert repaired == 0
+    assert review is not None and review.get("auto_review_failed") is True
+    assert "自动审稿未完成" in review["summary"]
+
+
 def test_continuity_skips_person_as_object_and_keeps_moves_alongside_quotes():
     from app.services.continuity import state_evidence
 

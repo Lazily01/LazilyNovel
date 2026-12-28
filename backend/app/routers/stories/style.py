@@ -10,8 +10,9 @@ from fastapi import Depends
 from pydantic import BaseModel as _BM
 from sqlalchemy.orm import Session
 
-from app.deps import get_db, get_owned_story, get_text_config
+from app.deps import get_current_user, get_db, get_owned_story, get_text_config, get_text_config_for_task
 from shared.models.story import Story
+from shared.models.user import User
 from app.services.style_constraint_schema import dump_constraint, parse_constraint
 from app.services.style_service import extract_style_constraint
 from app.services.text_model import TextModelConfig
@@ -83,11 +84,12 @@ async def set_style_constraint(
     body: StyleConstraintIn,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
-    cfg: TextModelConfig = Depends(get_text_config),
+    user: User = Depends(get_current_user),
 ):
     if body.constraint:
         constraint = body.constraint
     elif body.text:
+        cfg = get_text_config_for_task(user, db)
         constraint = await extract_style_constraint(body.text, cfg)
         if not constraint:
             return {"ok": False, "error": "文风提取失败，未修改原文风"}

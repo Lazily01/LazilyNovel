@@ -1824,20 +1824,94 @@ def hygiene_warnings_for_v2(
     return warnings
 
 
+_QUOTE_NORM_MAP = str.maketrans({
+    "“": '"', "”": '"', "‘": "'", "’": "'",
+    "「": '"', "」": '"', "『": '"', "』": '"',
+    ",": "，", ".": "。", ":": "：", ";": "；", "!": "！", "?": "？",
+})
+
+
+def _norm_with_offsets(text: str) -> tuple[str, list[int]]:
+    chars: list[str] = []
+    offsets: list[int] = []
+    for idx, ch in enumerate(text):
+        if ch.isspace():
+            continue
+        chars.append(ch.translate(_QUOTE_NORM_MAP))
+        offsets.append(idx)
+    return "".join(chars), offsets
+
+
 def _locate_quote_in_text(body: str, quote: str) -> tuple[bool, int, int, str]:
-    """在正文中核验原文引用并返回 (是否命中, start, end, 规范引用文本)。"""
+    """在正文中核验原文引用并返回 (是否命中, start, end, 规范引用文本)。
+
+    四层零 LLM 定位（始终返回 body 内逐字切片，保证后续改段偏移严丝合缝）：
+    1. 精确匹配 / 去首尾引号；
+    2. 忽略空白与中英文标点/引号差异；
+    3. 省略号分段锚点（≥2 段且顺序跨度 ≤320 字）；
+    4. 唯一高重合句（中文二元词 recall ≥0.72 且至少 4 个词重合，平局不猜）。
+    """
     q = (quote or "").strip()
     if not q or len(q) < 4:
         return False, -1, -1, q
     pos = body.find(q)
     if pos != -1:
         return True, pos, pos + len(q), q
-    # 兜底：忽略首尾引号/多余空白后再找一次
-    q_stripped = q.strip("「」“”\"' ")
+    # 1. 去首尾引号
+    q_stripped = q.strip("「」『』“”\"' ")
     if len(q_stripped) >= 4:
         pos = body.find(q_stripped)
         if pos != -1:
             return True, pos, pos + len(q_stripped), q_stripped
+    # 2. 标点/引号/空白归一化（保持原始偏移映射）
+    q_norm, _ = _norm_with_offsets(q_stripped or q)
+    if len(q_norm) >= 4:
+        b_norm, b_offsets = _norm_with_offsets(body)
+        npos = b_norm.find(q_norm)
+        if npos != -1:
+            start = b_offsets[npos]
+            end = b_offsets[npos + len(q_norm) - 1] + 1
+            return True, start, end, body[start:end]
+    # 3. 省略号分段锚点（模型缩略长句常见：「前半……后半」）
+    parts = [p.strip("「」『』“”\"' ") for p in re.split(r"……|\.{3,}|…+", q) if len(p.strip("「」『』“”\"' ")) >= 4]
+    if len(parts) >= 2:
+        first_s = body.find(parts[0])
+        if first_s != -1:
+            cur = first_s + len(parts[0])
+            ok_chain = True
+            last_e = cur
+            for part in parts[1:]:
+                nxt = body.find(part, cur, first_s + 320)
+                if nxt == -1:
+                    ok_chain = False
+                    break
+                cur = nxt + len(part)
+                last_e = cur
+            if ok_chain and last_e > first_s:
+                return True, first_s, last_e, body[first_s:last_e]
+    # 4. 唯一高重合句兜底（绝不放过明显幻觉，平局/低重合一律拒绝）
+    q_bg = {q[i:i + 2] for i in range(len(q) - 1) if re.fullmatch(r"[\u4e00-\u9fff]{2}", q[i:i + 2])}
+    if len(q_bg) >= 4:
+        candidates: list[tuple[int, float, int, int, str]] = []
+        for m in re.finditer(r"[^。！？\n]+[。！？]?", body):
+            sent = m.group(0).strip()
+            if len(sent) < 6 or len(sent) > 220:
+                continue
+            s_bg = {sent[i:i + 2] for i in range(len(sent) - 1) if re.fullmatch(r"[\u4e00-\u9fff]{2}", sent[i:i + 2])}
+            overlap = len(q_bg & s_bg)
+            ratio = overlap / len(q_bg)
+            if overlap >= 4 and ratio >= 0.72:
+                s_start = m.start() + (len(m.group(0)) - len(m.group(0).lstrip()))
+                s_end = s_start + len(sent)
+                candidates.append((overlap, ratio, s_start, s_end, sent))
+        if len(candidates) == 1:
+            _, _, s_start, s_end, sent = candidates[0]
+            return True, s_start, s_end, sent
+        if len(candidates) > 1:
+            candidates.sort(key=lambda x: (-x[0], -x[1]))
+            if candidates[0][0] > candidates[1][0] or candidates[0][1] - candidates[1][1] >= 0.15:
+                _, _, s_start, s_end, sent = candidates[0]
+                return True, s_start, s_end, sent
     return False, -1, -1, q
 
 
@@ -2462,9 +2536,21 @@ async def auto_review_and_repair_v2(
 
     try:
         review = await review_chapter_evidence(ctx, body, review_cfg)
-    except Exception as exc:  # noqa: BLE001 审稿失败绝不丢掉已生成的正文
+    except Exception as exc:  # noqa: BLE001 审稿失败绝不丢掉已生成的正文，但也绝不静默伪装已通过
         logger.warning("写后自动举证审稿跳过 ch=%s: %s", ctx.get("chapter_number"), exc)
-        return body, None, 0
+        return body, {
+            "chapter": ctx.get("chapter_number"),
+            "summary": f"自动审稿未完成：{exc}",
+            "findings": [],
+            "dropped_unverified": 0,
+            "auto_review_failed": True,
+            "hygiene": hygiene_warnings_for_v2(
+                body,
+                target_words=int(ctx.get("target_words") or 0),
+                canon_names=ctx.get("canon_names"),
+                preserves_figurative=bool(ctx.get("preserves_figurative")),
+            ),
+        }, 0
 
     errors = [
         f for f in (review.get("findings") or [])
