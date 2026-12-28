@@ -455,6 +455,32 @@ def validate_staged_consistency(
                 warnings.append(f"时间线待核：{role_label}此前已标注失踪/离世多年，但总览又称其出现在近期全家福/合影中")
                 break
 
+    # 7. 禁泄项（forbidden）与早于揭晓章的章名自相矛盾（如 forbidden 写“直到第8章揭晓林微身份”，但第7章章名叫《林微的真话》）
+    for fb in bible.get("forbidden") or []:
+        fb_txt = str(fb or "").strip()
+        if not fb_txt or not re.search(r"身份|真凶|暴露|揭晓|揭示|隐瞒|伪装|秘密|真相|背叛", fb_txt):
+            continue
+        reveal_m = re.search(
+            r"(?:直到|必须到|不得在|只能在)\s*第\s*([一二三四五六七八九十\d]{1,3})\s*章(?:之前|前|才|揭晓|揭示|公开|说出|露面|查明)?",
+            fb_txt,
+        )
+        if not reveal_m:
+            continue
+        reveal_ch = parse_integer(reveal_m[1])
+        if not reveal_ch or reveal_ch <= 1:
+            continue
+        for c in cast:
+            cname = str(c.get("name") or "").strip()
+            if len(cname) < 2 or cname not in fb_txt:
+                continue
+            if re.search(rf"被\s*{re.escape(cname)}|{re.escape(cname)}\s*(?:或读者|察觉|确认|知道|发现|提前)", fb_txt):
+                continue
+            for idx, ch in enumerate(flat_chapters[:reveal_ch - 1], 1):
+                ch_name = str(ch.get("name") or "").strip()
+                if cname in ch_name:
+                    warnings.append(f"第 {idx} 章章名提前暴露禁泄：章名「{ch_name}」包含禁泄角色「{cname}」（第 {reveal_ch} 章才揭晓）")
+                    break
+
     return warnings
 
 
@@ -790,7 +816,7 @@ async def generate_staged_outline(
     # 若跨产物校验检出矛盾，改用结构化局部补丁（before 命中才替换，零全文重写误伤）。
     fixable_warns = [
         w for w in report.warnings
-        if any(tag in w for tag in ("提前提到", "年龄与往事年份矛盾", "硬规则限制在室内", "埋设，但第", "提前看清", "道具归属冲突", "主角性别", "混用「他」和「她」"))
+        if any(tag in w for tag in ("提前提到", "年龄与往事年份矛盾", "硬规则限制在室内", "埋设，但第", "提前看清", "道具归属冲突", "主角性别", "混用「他」和「她」", "章名提前暴露禁泄"))
     ]
     if fixable_warns:
         try:
@@ -803,7 +829,7 @@ async def generate_staged_outline(
                 "- {\"scope\":\"cast\",\"name\":\"角色名\",\"field\":\"role|age|gender|...\",\"before\":原值,\"after\":新值}\n"
                 "- {\"scope\":\"full_story\",\"before\":\"待改原句片段\",\"after\":\"替换片段\"}\n"
                 "- {\"scope\":\"foreshadowing\",\"seed_contains\":\"伏笔关键词\",\"field\":\"setup_chapter|payoff_chapter\",\"before\":原章号,\"after\":新章号}\n"
-                "- {\"scope\":\"chapter\",\"chapter\":章号,\"field\":\"summary|goal|choice|effect\",\"before\":\"待改原句片段\",\"after\":\"替换片段\"}\n\n"
+                "- {\"scope\":\"chapter\",\"chapter\":章号,\"field\":\"name|summary|goal|choice|effect\",\"before\":\"待改原句片段\",\"after\":\"替换片段\"}\n\n"
                 f"{_dump({'protagonist': stage2.get('protagonist'), 'supporting_cast': plan_data['bible']['supporting_cast'], 'world_rules': plan_data['bible']['world_rules'], 'foreshadowing_plan': plan_data['bible']['foreshadowing_plan'], 'full_story': plan_data['bible']['full_story'], 'outline': plan_data['outline']})}"
             )
             repaired = await _call_stage_json(

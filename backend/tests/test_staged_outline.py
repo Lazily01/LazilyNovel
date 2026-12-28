@@ -337,3 +337,49 @@ def test_validate_staged_consistency_strips_leading_particle_from_foreshadow_key
     warnings = so.validate_staged_consistency(plan_data, req, 2)
     assert any("「心电图」" in w for w in warnings)
     assert not any("「的心电图」" in w for w in warnings)
+
+
+def test_validate_staged_consistency_flags_forbidden_role_in_early_chapter_title():
+    req = so.StagedBuildRequest(prompt="悬疑修表铺", genre="悬疑", length="短篇", total_chapters=8)
+    plan_data = {
+        "style_note": "冷峻克制",
+        "bible": {
+            "platform": "",
+            "protagonist": {"name": "陈砚", "gender": "男"},
+            "supporting_cast": [
+                {"name": "周海建", "intro_chapter": 2},
+                {"name": "林微", "intro_chapter": 7},
+            ],
+            "foreshadowing_plan": [],
+            "forbidden": ["不能提前暴露林微的真实身份，所有她出场必须保持伪装老人形象，直到第8章揭晓"],
+            "full_story": "修表匠卷入旧案。",
+        },
+        "outline": [{"chapters": [
+            {"name": f"第{i}章占位", "summary": "推进"} for i in range(1, 7)
+        ] + [
+            {"name": "林微的真话", "summary": "老人摊牌"},
+            {"name": "表盘坠楼时刻", "summary": "收网"},
+        ]}],
+    }
+    warnings = so.validate_staged_consistency(plan_data, req, 8)
+    assert any("第 7 章章名提前暴露禁泄" in w and "林微" in w for w in warnings)
+
+    # 揭晓章及之后出现角色名，或作为「察觉方」出现，不应误报
+    ok_plan = {
+        **plan_data,
+        "bible": {
+            **plan_data["bible"],
+            "forbidden": [
+                "不能提前暴露林微的真实身份，直到第7章揭晓",
+                "不得让周海建在第6章之前察觉真相",
+            ],
+        },
+        "outline": [{"chapters": [
+            {"name": "周海建施压", "summary": "推进"} if i == 2 else {"name": f"占位{i}", "summary": "推进"}
+            for i in range(1, 7)
+        ] + [
+            {"name": "林微的真话", "summary": "揭晓"},
+            {"name": "表盘坠楼时刻", "summary": "收网"},
+        ]}],
+    }
+    assert not any("章名提前暴露禁泄" in w for w in so.validate_staged_consistency(ok_plan, req, 8))
