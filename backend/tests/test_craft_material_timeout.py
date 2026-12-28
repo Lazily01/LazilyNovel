@@ -16,7 +16,10 @@ async def test_material_generation_gives_up_after_timeout(monkeypatch):
 
     monkeypatch.setattr(text_model, "complete_chat", hanging)
     monkeypatch.setattr(craft_material_generator, "_MATERIAL_TIMEOUT_S", 0.01)
+    errs: list[str] = []
     materials = await craft_material_generator.generate_craft_materials(
-        object(), title="测试书", bible={"premise": "x"}, outline=[],
+        object(), title="测试书", bible={"premise": "x"}, outline=[], errors=errs,
     )
     assert materials == {}
+    assert any("角色DNA" in e and "超时" in e for e in errs)
+    assert any("情绪节拍表" in e and "超时" in e for e in errs)

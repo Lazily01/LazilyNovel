@@ -226,3 +226,93 @@ async def test_thinking_mode_hybrid_only_thinks_on_audit_and_outline():
     ):
         await so.generate_staged_outline(req, SimpleNamespace(model="m"), thinking_mode="hybrid")
     assert trace == [("off", True), ("off", True), ("low", 1024), ("low", 1024)]
+
+
+def test_apply_staged_patches_only_updates_exact_matches():
+    s1, s2, s3, s4 = _stage_outputs()
+    patches = [
+        {"scope": "protagonist", "field": "motivation", "before": "五十万", "after": "三十万"},
+        {"scope": "cast", "name": "赵海生", "field": "intro_chapter", "before": 8, "after": 2},
+        {"scope": "cast", "name": "赵海生", "field": "role", "before": "不存在的原值", "after": "误改"},
+        {"scope": "full_story", "before": "误写的", "after": "修正的"},
+        {"scope": "foreshadowing", "seed_contains": "红光", "field": "setup_chapter", "before": 1, "after": 2},
+        {"scope": "chapter", "chapter": 2, "field": "complication", "before": "赵海生露面", "after": "陌生人露面"},
+    ]
+    n1, n2, n3, n4, applied = so._apply_staged_patches(s1, s2, s3, s4, patches)
+    assert applied == 4
+    assert n2["protagonist"]["motivation"] == "攒三十万治手"
+    zhao = next(c for c in n2["supporting_cast"] if c["name"] == "赵海生")
+    assert zhao["intro_chapter"] == 2
+    assert zhao["role"] == "幕后操盘手"
+    assert n3["repaired_full_story"] == "修复后的完整故事总览。"
+    assert n3["foreshadowing_plan"][0]["setup_chapter"] == 2
+    assert n4["outline"][0]["chapters"][1]["complication"] == "陌生人露面"
+    assert s2["protagonist"]["motivation"] == "攒五十万治手"
+
+
+def test_spatial_anchor_from_ws_filters_to_scene_and_caps():
+    from app.services.chapter_v2_pipeline import _spatial_anchor_from_ws
+
+    ws = SimpleNamespace(
+        location_parents={
+            "暗房": "老照相馆",
+            "铁皮柜": "大厅",
+            "远方雪山": "北境",
+        },
+        completed_spatial_relations=[
+            {"source": "暗房", "target": "柜台", "value": "隔着一道门帘连通", "evidence_chapters": [1]},
+            {"source": "暗房", "target": "校验用第八章地点", "value": "校验暗门", "evidence_chapters": [8]},
+            {"source": "暗房", "target": "无来源密室", "value": "未注明章号"},
+            {"source": "港口", "target": "灯塔", "value": "海路相通", "evidence_chapters": [1]},
+        ],
+    )
+    out = _spatial_anchor_from_ws(ws, "唐梨走进暗房检查底片。", chapter_number=2)
+    assert "暗房 位于 老照相馆 内" in out
+    assert "暗房 ↔ 柜台：隔着一道门帘连通" in out
+    assert "校验用第八章地点" not in out
+    assert "无来源密室" not in out
+    assert "远方雪山" not in out
+    assert "港口" not in out
+
+
+def test_validate_staged_consistency_reads_protagonist_age_field():
+    req = so.StagedBuildRequest(prompt="悬疑照相馆", genre="悬疑", length="短篇", total_chapters=8)
+    plan_data = {
+        "style_note": "冷峻克制",
+        "bible": {
+            "platform": "",
+            "protagonist": {"name": "林晚", "age": 24, "gender": "女"},
+            "supporting_cast": [{"name": "陈伯", "intro_chapter": 1}],
+            "foreshadowing_plan": [],
+            "full_story": "林晚调查孪生姐姐三十年前被送养的旧案。",
+        },
+        "outline": [{"chapters": [{"name": "一", "summary": "开场"}]}],
+    }
+    warnings = so.validate_staged_consistency(plan_data, req, 1)
+    assert any("年龄与往事年份矛盾" in w for w in warnings)
+
+
+def test_validate_staged_consistency_flags_missing_parent_in_recent_photo():
+    req = so.StagedBuildRequest(prompt="悬疑照相馆", genre="悬疑", length="短篇", total_chapters=8)
+    plan_data = {
+        "style_note": "冷峻克制",
+        "bible": {
+            "platform": "",
+            "protagonist": {"name": "唐梨", "age": 26, "gender": "女"},
+            "supporting_cast": [{"name": "顾念", "intro_chapter": 1}],
+            "foreshadowing_plan": [],
+            "full_story": "顾念要取自己十八岁生日那天拍的全家福底片。冲洗后看见照片里四人：顾念、她爸、她妈、她弟——但母亲在她周岁前就失踪了。",
+        },
+        "outline": [{"chapters": [{"name": "一", "summary": "开场"}]}],
+    }
+    warnings = so.validate_staged_consistency(plan_data, req, 1)
+    assert any("母亲" in w and "时间线待核" in w for w in warnings)
+
+    ok_plan = {
+        **plan_data,
+        "bible": {
+            **plan_data["bible"],
+            "full_story": "她翻出童年拍的全家福，照片里有母亲；母亲在她周岁后失踪。",
+        },
+    }
+    assert not any("时间线待核" in w for w in so.validate_staged_consistency(ok_plan, req, 1))

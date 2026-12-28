@@ -168,6 +168,7 @@ _EVIDENCE_REVIEW_SYSTEM = """你是严谨的中文小说连续性审稿编辑。
 严格要求：
 - 按动作顺序追踪唯一道具的数量、持有者和容器，核对穿脱衣物、伤势、能力次数与冷却、人物性别与人称代词（例如“他”与“小丫头”混用），注意同称呼的不同身份。仅提及地点不等于已经进入。
 - 同时核查道具功能与物理常识是否自相矛盾（例如前文刚说某物“不是锁具”，后文又问“它开的是什么”；或说“复印件上的潮气盐渍与原件完全相同”）。
+- 核对原始单据/信件/档案文字是否误带上帝视角（如当年的修理单上不可能写“五年前，案发前一周”），以及编号/密码位数前后是否一致（如“0317”前文说“三个字”，后文又说“四个数字”）。
 - 核对时必须把本章内出现的年限、日期、年龄、数量和系统规则相互对照一遍；即使悬疑题材里也许能强行圆成“异常”，只要正文没有明确点破是刻意异常，仍应标为 warning 附原句提醒作者核对。
 - 若上下文提供了【道具与设施硬约束】【待回收伏笔】或【知情边界】，请重点核查：① 离手道具是否在无取回过程时重新出现在角色手中；② 读者已知或蓝图未揭示的信息是否被视角角色提前当成已知；③ 声称已回收的伏笔是否真有对应动作/证据落地。
 - 每条 finding 都必须给出能在【待审正文】里逐字找到的原句作为 quote；找不到确凿原文证据的问题不要编造。
@@ -751,6 +752,7 @@ def load_v2_chapter_context(db: Session, story_id: int, chapter_number: int) -> 
         "memory_prev_setting_has_time": False,
         "memory_prev_affect": "",
         "memory_item_anchor": "",
+        "memory_spatial_anchor": "",
         "memory_foreshadow_plan": "",
         "foreshadow_seeds": _current_seeds(bible, chapter_number),
         "memory_core_anchor": "",
@@ -906,6 +908,19 @@ async def load_v2_chapter_context_async(
     except Exception as exc:  # noqa: BLE001 降级不阻塞写作
         logger.debug("v2 道具轨迹锚点跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
 
+    # 2.5 复用已有 WorldStructure 的父子包含与空间连通边（零新表；仅保留涉及本章/上章地点的 ≤5 条）
+    try:
+        from src.db import world_structure_store
+
+        ws = await world_structure_store.load(str(story_id))
+        if ws is not None:
+            focus = f"{source}\n{ctx.get('memory_prev_setting', '')}\n{ctx.get('prev_text', '')[-600:]}"
+            spatial_text = _spatial_anchor_from_ws(ws, focus, chapter_number=chapter_number)
+            if spatial_text:
+                ctx["memory_spatial_anchor"] = spatial_text
+    except Exception as exc:  # noqa: BLE001 降级不阻塞写作
+        logger.debug("v2 空间关系锚点跳过 story=%s ch=%s: %s", story_id, chapter_number, exc)
+
     # 3. 历史图谱锚点（chapter_end = chapter_number - 1，防未来状态污染）
     try:
         from app.services.conversation_tools.anchors import _build_writing_anchors
@@ -1017,6 +1032,47 @@ def _writing_context(ctx: dict) -> dict:
             "epistemic_guard": guard, "upcoming_preview": ""}
 
 
+def _spatial_anchor_from_ws(ws: Any, focus_text: str, *, chapter_number: int | None = None) -> str:
+    """从已有 WorldStructure 提取与当前场景相关的父子包含和空间连通边（≤5 条，严格按前章证据过滤）。"""
+    focus = str(focus_text or "")
+    if not focus:
+        return ""
+    lines: list[str] = []
+    for child, parent in (getattr(ws, "location_parents", None) or {}).items():
+        c, p = str(child or "").strip(), str(parent or "").strip()
+        if c and p and (c in focus or p in focus):
+            line = f"- {c} 位于 {p} 内"
+            if line not in lines:
+                lines.append(line)
+        if len(lines) >= 5:
+            break
+    if len(lines) < 5:
+        for rel in getattr(ws, "completed_spatial_relations", None) or []:
+            if not isinstance(rel, dict):
+                continue
+            if chapter_number is not None:
+                raw_ev = rel.get("evidence_chapters")
+                ev_nums: list[int] = []
+                if isinstance(raw_ev, (list, tuple, set)):
+                    for ch in raw_ev:
+                        try:
+                            ev_nums.append(int(ch))
+                        except (TypeError, ValueError):
+                            continue
+                if not any(ch < chapter_number for ch in ev_nums):
+                    continue
+            src = str(rel.get("source") or "").strip()
+            dst = str(rel.get("target") or "").strip()
+            val = str(rel.get("value") or rel.get("relation_type") or "").strip()
+            if src and dst and val and (src in focus or dst in focus):
+                line = f"- {src} ↔ {dst}：{val}"
+                if line not in lines:
+                    lines.append(line)
+            if len(lines) >= 5:
+                break
+    return "\n".join(lines)[:320]
+
+
 def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
     """按优先级输出严格边界的长程记忆块（零空块，避免稀释注意）。"""
     blocks: list[str] = []
@@ -1026,6 +1082,8 @@ def _format_long_range_memory_blocks(ctx: dict[str, Any]) -> list[str]:
         blocks.append(f"【上章核验情绪与态度（仅上章观察，允许本章自然演进，非永久人设）】\n{ctx['memory_prev_affect']}")
     if ctx.get("memory_item_anchor"):
         blocks.append(f"【道具与设施硬约束（截至第{max(0, ctx['chapter_number'] - 1)}章）】\n{ctx['memory_item_anchor']}")
+    if ctx.get("memory_spatial_anchor"):
+        blocks.append(f"【空间包含与连通约束（已抽取）】\n{ctx['memory_spatial_anchor']}")
     if ctx.get("memory_pending_fs"):
         blocks.append(f"【已发生·待回收伏笔（FS_CANDIDATE，回收须有原文证据落地）】\n{ctx['memory_pending_fs']}")
     if ctx.get("memory_foreshadow_plan"):
@@ -1693,12 +1751,23 @@ def hygiene_warnings_for_v2(
             })
 
     if canon_names:
-        # 轻量同姓同尾/单字差异提醒（零 LLM，覆盖全部已知人物）
+        # 轻量同姓同尾/单字差异提醒（零 LLM，覆盖全部已知人物；跳过「林爷爷→爷爷」类通用称谓尾缀）
+        generic_suffixes = {
+            "爷爷", "奶奶", "外公", "外婆", "公公", "婆婆", "阿婆", "老太", "老头", "老人",
+            "父亲", "母亲", "爸爸", "妈妈", "叔叔", "阿姨", "伯伯", "伯父", "伯母", "姑姑",
+            "舅舅", "大爷", "大娘", "大哥", "二哥", "三哥", "大姐", "二姐", "师傅", "师父",
+            "老师", "医生", "大夫", "队长", "局长", "主任", "经理", "老板", "掌柜", "管家",
+            "先生", "女士", "太太", "夫人", "小姐", "少爷", "老爷", "公子", "姑娘", "丫头",
+            "大叔", "大婶", "阿伯", "阿叔", "小哥",
+        }
         suspects: list[str] = []
         for name in canon_names[:20]:
             if len(name) < 3 or name in text:
                 continue
-            if name[1:] in text and name not in text:
+            suffix = name[1:]
+            if suffix in generic_suffixes:
+                continue
+            if suffix in text and name not in text:
                 suspects.append(name)
         if suspects:
             warnings.append({
@@ -2406,57 +2475,92 @@ async def auto_review_and_repair_v2(
 
     cur_body = body
     repaired = 0
-    remaining: list[dict[str, Any]] = []
-    repaired_ids: set[str] = set()
     for finding in errors:
         quote = str(finding.get("quote") or "").strip()
+        suggestion = str(finding.get("suggestion") or "")
         # 漂移校验：上一轮修完邻段后，若原句已不再唯一命中当前正文，则跳过避免误改
         ok, _, _, matched = _locate_quote_in_text(cur_body, quote)
         if not ok or cur_body.count(matched) != 1:
-            remaining.append(finding)
             continue
-        try:
-            cand = await refine_paragraph_for_finding(
-                ctx,
-                cur_body,
-                quote=matched,
-                description=str(finding.get("description") or ""),
-                suggestion=str(finding.get("suggestion") or ""),
-                cfg=revise_cfg,
-            )
-            s_off = int(cand["start_offset"])
-            e_off = int(cand["end_offset"])
-            before = str(cand["before"])
-            after = str(cand["after"]).strip()
-            if (
-                after
-                and len(after) >= 8
-                and cur_body[s_off:e_off] == before
-                and after != before.strip()
-            ):
-                cur_body = cur_body[:s_off] + after + cur_body[e_off:]
-                repaired += 1
-                repaired_ids.add(str(finding.get("id") or ""))
+        # 同条审稿若在 suggestion 里点名了别处引号原句（含倒装改述如「抽了两扎现金」↔「现金抽了两扎」），一并修掉避免漏改残句
+        targets = [matched]
+        other_paras = [
+            p.strip() for p in re.split(r"\n+", cur_body)
+            if p.strip() and matched not in p
+        ]
+        for extra in re.findall(r"[“「\"]([^”」\"\n]{4,40})[”」\"]", suggestion):
+            ex = extra.strip()
+            if not ex or ex in matched or matched in ex:
+                continue
+            hit_q = ""
+            if cur_body.count(ex) == 1:
+                hit_q = ex
             else:
-                remaining.append(finding)
-        except Exception as exc:  # noqa: BLE001 单处修稿失败跳过，不影响其余修订和原稿
-            logger.warning("写后自动修稿跳过 ch=%s finding=%s: %s", ctx.get("chapter_number"), finding.get("title"), exc)
-            remaining.append(finding)
+                ex_bg = {ex[i:i + 2] for i in range(len(ex) - 1) if re.fullmatch(r"[\u4e00-\u9fff]{2}", ex[i:i + 2])}
+                if len(ex_bg) >= 2:
+                    scored = [
+                        (len(ex_bg & {p[i:i + 2] for i in range(len(p) - 1)}), p)
+                        for p in other_paras
+                    ]
+                    best = [(sc, p) for sc, p in scored if sc >= max(2, len(ex_bg) - 1) and sc / len(ex_bg) >= 0.7]
+                    if len(best) == 1:
+                        hit_q = best[0][1]
+            if hit_q and hit_q not in targets:
+                targets.append(hit_q)
+        for target_q in targets[:2]:
+            ok_t, _, _, matched_t = _locate_quote_in_text(cur_body, target_q)
+            if not ok_t or cur_body.count(matched_t) != 1:
+                continue
+            try:
+                cand = await refine_paragraph_for_finding(
+                    ctx,
+                    cur_body,
+                    quote=matched_t,
+                    description=str(finding.get("description") or ""),
+                    suggestion=suggestion,
+                    cfg=revise_cfg,
+                )
+                s_off = int(cand["start_offset"])
+                e_off = int(cand["end_offset"])
+                before = str(cand["before"])
+                after = str(cand["after"]).strip()
+                if (
+                    after
+                    and len(after) >= 8
+                    and cur_body[s_off:e_off] == before
+                    and after != before.strip()
+                ):
+                    cur_body = cur_body[:s_off] + after + cur_body[e_off:]
+                    repaired += 1
+            except Exception as exc:  # noqa: BLE001 单处修稿失败跳过，不影响其余修订和原稿
+                logger.warning("写后自动修稿跳过 ch=%s finding=%s: %s", ctx.get("chapter_number"), finding.get("title"), exc)
 
     if repaired > 0:
         cur_body = _fix_reversed_curly_quotes(cur_body)
-        # 更新回执快照：已自动修复的标为 resolved/移除，保留未修告警供作者查阅
-        left_findings = [
-            f for f in (review.get("findings") or [])
-            if str(f.get("id") or "") not in repaired_ids
-        ]
-        review = {
-            **review,
-            "findings": left_findings,
-            "auto_repaired_count": repaired,
-            "summary": (
-                f"已自动修复 {repaired} 处硬伤"
-                + (f"，剩余 {len(left_findings)} 条待核对" if left_findings else "")
-            ),
-        }
+        # 修完后必须真实复核一次，绝不盲目把原 error 删掉假报“已修完”
+        try:
+            recheck = await review_chapter_evidence(ctx, cur_body, review_cfg)
+            rem_findings = list(recheck.get("findings") or [])
+            rem_errors = sum(
+                1 for f in rem_findings
+                if isinstance(f, dict) and f.get("verified") and f.get("severity") == "error"
+            )
+            review = {
+                **recheck,
+                "auto_repaired_count": repaired,
+                "summary": (
+                    f"已自动修订 {repaired} 段，复核仍有 {rem_errors} 处冲突待核对"
+                    if rem_errors
+                    else f"已自动修订 {repaired} 段并复核通过"
+                    + (f"（另 {len(rem_findings)} 条提醒）" if rem_findings else "")
+                ),
+            }
+        except Exception as exc:  # noqa: BLE001 复核失败则保留原 findings 并如实标未复核
+            logger.warning("写后自动修稿复核跳过 ch=%s: %s", ctx.get("chapter_number"), exc)
+            review = {
+                **review,
+                "auto_repaired_count": repaired,
+                "auto_repair_unverified": True,
+                "summary": f"已自动修订 {repaired} 段，但复核未完成，请核对原审稿项",
+            }
     return cur_body, review, repaired

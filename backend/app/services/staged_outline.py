@@ -350,9 +350,15 @@ def validate_staged_consistency(
     from shared.chinese_numbers import parse_integer
 
     prot = bible.get("protagonist") or {}
-    prot_blob = " ".join(str(prot.get(k) or "") for k in ("personality", "motivation", "background", "bio", "description", "role")) + " " + str(bible.get("full_story") or "")
-    age_m = re.search(r"([二三四五六七八九十\d]{1,3})岁", prot_blob)
-    prot_age = parse_integer(age_m[1]) if age_m else None
+    prot_age = None
+    raw_age = prot.get("age")
+    if raw_age is not None and str(raw_age).strip():
+        age_m0 = re.search(r"([二三四五六七八九十\d]{1,3})", str(raw_age))
+        prot_age = parse_integer(age_m0[1]) if age_m0 else None
+    prot_blob = " ".join(str(prot.get(k) or "") for k in ("age", "personality", "motivation", "background", "bio", "description", "role")) + " " + str(bible.get("full_story") or "")
+    if not prot_age:
+        age_m = re.search(r"([二三四五六七八九十\d]{1,3})岁", prot_blob)
+        prot_age = parse_integer(age_m[1]) if age_m else None
     if prot_age and 5 <= prot_age <= 120:
         cast_blob = " ".join(
             str(c.get(k) or "") for c in cast for k in ("name", "role", "description", "motivation")
@@ -409,7 +415,14 @@ def validate_staged_consistency(
         if re.search(rf"(?:驱使|逼得|让|迫使){wrong}|^{wrong}|[，。；]{wrong}(?:决定|只|想|怕)", prot_self_blob):
             warnings.append(f"主角性别标注为「{prot_gender}」，但主角卡自身字段使用了「{wrong}」")
         if re.search(wrong_call, str(bible.get("full_story") or "")) and prot_name:
-            for m in re.finditer(rf"{re.escape(prot_name)}[^。！？\n]{{0,18}}?({wrong_call})", str(bible.get("full_story") or "")):
+            story_full = str(bible.get("full_story") or "")
+            for m in re.finditer(rf"{re.escape(prot_name)}[^。！？\n]{{0,18}}?({wrong_call})", story_full):
+                span = story_full[m.start() + len(prot_name):m.start(1)]
+                if re.search(
+                    r"发现|看[到见]|遇到|遇见|撞见|认出|盯着|看着|望见|瞥见|找[到着]?|救[了出]?|追[查逐]?|躲[避着]?|怀疑|面对|质问|打听|调查|听说|多出|出现|站在|站着|坐着|走来|进来|走进|对方|那[位个]|照片里|画面里|底片[里上]|门外|窗外|门口|[：:]",
+                    span,
+                ) and not re.search(r"[喊骂问说笑叫嘲冷哼道][：:]\s*[“「\"]", span):
+                    continue
                 warnings.append(f"主角性别标注为「{prot_gender}」，但故事总览疑似称其「{m[1]}」")
                 break
     elif ("他" in prot_self_blob) and ("她" in prot_self_blob) and not any(
@@ -430,6 +443,17 @@ def validate_staged_consistency(
                     if re.search(rf"(?:出价|花钱|买下|购买|卖掉|出售|买|卖)[^，。；]{{0,4}}{re.escape(core)}", ch_txt):
                         warnings.append(f"第 {idx} 章道具归属冲突：「{core}」前文被取走/带走，同章又出现买卖/交易")
                         break
+
+    # 6. 近期合影/全家福与角色“早已失踪/遇害”时间线提醒（仅提示核对，不自动改写）
+    story_txt = str(bible.get("full_story") or "")
+    if re.search(r"(?:十八岁|生日|今年|刚拍|最近)[^。！？\n]{0,16}(?:全家福|合影|合照)", story_txt):
+        for role_label, aliases in (("母亲", r"(?:母亲|她妈|他妈|妈妈)"), ("父亲", r"(?:父亲|她爸|他爸|爸爸)")):
+            if (
+                re.search(rf"{aliases}[^。！？\n]{{0,12}}(?:周岁前|幼年|童年|多年前|早已)[^。！？\n]{{0,6}}(?:失踪|去世|遇害|死亡|身亡)", story_txt)
+                and re.search(rf"(?:全家福|合影|合照|照片里)[^。！？\n]{{0,32}}{aliases}|{aliases}[^。！？\n]{{0,12}}(?:出现在|站在)[^。！？\n]{{0,8}}(?:全家福|合影|合照)", story_txt)
+            ):
+                warnings.append(f"时间线待核：{role_label}此前已标注失踪/离世多年，但总览又称其出现在近期全家福/合影中")
+                break
 
     return warnings
 
@@ -578,6 +602,79 @@ def _cast_preview(characters: dict[str, Any]) -> list[dict[str, str]]:
     return people
 
 
+def _apply_staged_patches(
+    stage1: dict[str, Any],
+    stage2: dict[str, Any],
+    stage3: dict[str, Any],
+    stage4: dict[str, Any],
+    patches: list[Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], int]:
+    """按 {scope, field, before, after} 逐条核验命中后局部修补，防止全文重写误伤无关设定。"""
+    import copy
+
+    s1, s2, s3, s4 = copy.deepcopy(stage1), copy.deepcopy(stage2), copy.deepcopy(stage3), copy.deepcopy(stage4)
+    applied = 0
+    for patch in patches[:12]:
+        if not isinstance(patch, dict):
+            continue
+        scope = str(patch.get("scope") or "").strip().lower()
+        field = str(patch.get("field") or "").strip()
+        before = patch.get("before")
+        after = patch.get("after")
+        if before is None or after is None or before == after:
+            continue
+
+        if scope == "protagonist" and isinstance(s2.get("protagonist"), dict) and field:
+            prot = s2["protagonist"]
+            cur = prot.get(field)
+            if cur == before or (isinstance(cur, str) and isinstance(before, str) and before and before in cur):
+                prot[field] = after if cur == before else cur.replace(before, str(after), 1)
+                applied += 1
+        elif scope == "cast" and field:
+            target_name = str(patch.get("name") or "").strip()
+            for item in s2.get("supporting_cast") or []:
+                if isinstance(item, dict) and str(item.get("name") or "").strip() == target_name:
+                    cur = item.get(field)
+                    if cur == before or (isinstance(cur, str) and isinstance(before, str) and before and before in cur):
+                        new_val = after if cur == before else cur.replace(before, str(after), 1)
+                        item[field] = new_val
+                        if field == "role" and isinstance(s3.get("repaired_roles"), dict) and target_name in s3["repaired_roles"]:
+                            s3["repaired_roles"][target_name] = str(new_val).strip()
+                        applied += 1
+                    break
+        elif scope == "full_story" and isinstance(before, str) and before:
+            base = str(s3.get("repaired_full_story") or s1.get("full_story") or "")
+            if before in base:
+                s3["repaired_full_story"] = base.replace(before, str(after), 1)
+                applied += 1
+        elif scope == "foreshadowing" and field:
+            needle = str(patch.get("seed_contains") or "").strip()
+            for fs in s3.get("foreshadowing_plan") or []:
+                if isinstance(fs, dict) and needle and needle in str(fs.get("seed") or ""):
+                    if fs.get(field) == before or str(fs.get(field)) == str(before):
+                        fs[field] = after
+                        applied += 1
+                    break
+        elif scope == "chapter" and field:
+            try:
+                target_ch = int(patch.get("chapter"))
+            except (TypeError, ValueError):
+                continue
+            idx = 0
+            for vol in s4.get("outline") or []:
+                if not isinstance(vol, dict):
+                    continue
+                for ch in vol.get("chapters") or []:
+                    idx += 1
+                    if idx == target_ch and isinstance(ch, dict):
+                        cur = ch.get(field)
+                        if cur == before or (isinstance(cur, str) and isinstance(before, str) and before and before in cur):
+                            ch[field] = after if cur == before else cur.replace(before, str(after), 1)
+                            applied += 1
+                        break
+    return s1, s2, s3, s4, applied
+
+
 async def generate_staged_outline(
     req: StagedBuildRequest,
     cfg: TextModelConfig,
@@ -690,7 +787,7 @@ async def generate_staged_outline(
     report.chapter_count = sum(len(v.get("chapters") or []) for v in plan_data["outline"] if isinstance(v, dict))
     report.warnings = validate_staged_consistency(plan_data, req, init_chapters)
 
-    # 若跨产物校验检出提前露名 / 年龄年份矛盾 / 空间限制冲突 / 伏笔章号错位，做 1 次快速全产物统一轻修。
+    # 若跨产物校验检出矛盾，改用结构化局部补丁（before 命中才替换，零全文重写误伤）。
     fixable_warns = [
         w for w in report.warnings
         if any(tag in w for tag in ("提前提到", "年龄与往事年份矛盾", "硬规则限制在室内", "埋设，但第", "提前看清", "道具归属冲突", "主角性别", "混用「他」和「她」"))
@@ -699,15 +796,14 @@ async def generate_staged_outline(
         try:
             warn_lines = "\n".join(f"- {w}" for w in fixable_warns[:8])
             fix_prompt = (
-                "以下跨阶段一致性问题必须一次性修齐（保留原有主线故事与爽点）：\n"
+                "以下跨阶段一致性问题请用最小局部补丁修齐（禁止重写整份大纲）：\n"
                 f"{warn_lines}\n\n"
-                "硬要求：\n"
-                "1. 严格保留原有卷章数量、顺序与 JSON 键名；\n"
-                "2. 如是年龄/年份矛盾，统一 protagonist/supporting_cast 与 full_story 中的岁数和年份；\n"
-                "3. 如是空间限制冲突，把外出找人改为合理上门/送物/线索在店内获取；\n"
-                "4. 如是伏笔章号错位，对齐 foreshadowing_plan 的 setup_chapter/payoff_chapter 到章纲实际章节；\n"
-                "5. 如是提前登场角色，仅改前 3 章去掉未登场角色姓名。\n"
-                "只输出完整 JSON：{\"protagonist\":{...},\"supporting_cast\":[...],\"foreshadowing_plan\":[...],\"full_story\":\"...\",\"outline\":[...]}。\n\n"
+                "只输出 JSON：{\"patches\":[...]}，每条 patch 必须命中原文 before 才会被应用，支持 5 种 scope：\n"
+                "- {\"scope\":\"protagonist\",\"field\":\"age|gender|...\",\"before\":原值,\"after\":新值}\n"
+                "- {\"scope\":\"cast\",\"name\":\"角色名\",\"field\":\"role|age|gender|...\",\"before\":原值,\"after\":新值}\n"
+                "- {\"scope\":\"full_story\",\"before\":\"待改原句片段\",\"after\":\"替换片段\"}\n"
+                "- {\"scope\":\"foreshadowing\",\"seed_contains\":\"伏笔关键词\",\"field\":\"setup_chapter|payoff_chapter\",\"before\":原章号,\"after\":新章号}\n"
+                "- {\"scope\":\"chapter\",\"chapter\":章号,\"field\":\"summary|goal|choice|effect\",\"before\":\"待改原句片段\",\"after\":\"替换片段\"}\n\n"
                 f"{_dump({'protagonist': stage2.get('protagonist'), 'supporting_cast': plan_data['bible']['supporting_cast'], 'world_rules': plan_data['bible']['world_rules'], 'foreshadowing_plan': plan_data['bible']['foreshadowing_plan'], 'full_story': plan_data['bible']['full_story'], 'outline': plan_data['outline']})}"
             )
             repaired = await _call_stage_json(
@@ -715,29 +811,24 @@ async def generate_staged_outline(
                 fix_prompt,
                 cfg,
                 "修正跨阶段一致性",
-                max_tokens=4800,
+                max_tokens=1600,
                 thinking_mode="off",
             )
-            if isinstance(repaired, dict) and isinstance(repaired.get("outline"), list):
-                cand_s2 = dict(stage2)
-                if isinstance(repaired.get("protagonist"), dict):
-                    cand_s2["protagonist"] = repaired["protagonist"]
-                if isinstance(repaired.get("supporting_cast"), list) and repaired["supporting_cast"]:
-                    cand_s2["supporting_cast"] = repaired["supporting_cast"]
-                cand_s3 = dict(stage3)
-                if isinstance(repaired.get("foreshadowing_plan"), list):
-                    cand_s3["foreshadowing_plan"] = repaired["foreshadowing_plan"]
-                if str(repaired.get("full_story") or "").strip():
-                    cand_s3["repaired_full_story"] = str(repaired["full_story"]).strip()
-                cand_plan = merge_staged_outline(stage1, cand_s2, cand_s3, repaired, req)
-                cand_count = sum(len(v.get("chapters") or []) for v in cand_plan["outline"] if isinstance(v, dict))
-                if cand_count == report.chapter_count:
-                    cand_warnings = validate_staged_consistency(cand_plan, req, init_chapters)
-                    if len(cand_warnings) < len(report.warnings):
-                        fixed_n = len(report.warnings) - len(cand_warnings)
-                        plan_data = cand_plan
-                        report.warnings = cand_warnings
-                        report.audit_notes.append(f"已自动修复 {fixed_n} 项跨阶段一致性问题")
+            patches = repaired.get("patches") if isinstance(repaired, dict) else None
+            if isinstance(patches, list) and patches:
+                p_s1, p_s2, p_s3, p_s4, applied_n = _apply_staged_patches(
+                    audited_stage1, audited_stage2, stage3, stage4, patches,
+                )
+                if applied_n > 0:
+                    cand_plan = merge_staged_outline(p_s1, p_s2, p_s3, p_s4, req)
+                    cand_count = sum(len(v.get("chapters") or []) for v in cand_plan["outline"] if isinstance(v, dict))
+                    if cand_count == report.chapter_count:
+                        cand_warnings = validate_staged_consistency(cand_plan, req, init_chapters)
+                        if len(cand_warnings) < len(report.warnings):
+                            fixed_n = len(report.warnings) - len(cand_warnings)
+                            plan_data = cand_plan
+                            report.warnings = cand_warnings
+                            report.audit_notes.append(f"已自动修复 {fixed_n} 项跨阶段一致性问题（局部补丁 {applied_n} 处）")
         except Exception as exc:  # noqa: BLE001
             logger.warning("修正跨阶段一致性跳过: %s", exc)
     return plan_data, report

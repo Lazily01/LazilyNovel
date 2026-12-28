@@ -659,6 +659,7 @@ def spawn_post_bootstrap(
                         expected_blueprint_version=plan_version,
                         expected_bible_signature=bible_signature,
                         expected_plan_signature=plan_signature(bp),
+                        warnings=warnings,
                     )
                     if current is False:
                         plan_superseded = True
@@ -832,6 +833,7 @@ async def _complete_craft_materials(
     *, expected_blueprint_version: int | None = None,
     expected_bible_signature: str | None = None,
     expected_plan_signature: str | None = None,
+    warnings: list[str] | None = None,
 ) -> bool:
     """只补缺失的 DNA/节拍；输入必须来自已确定的策划材料。"""
     from app.core.database import SessionLocal
@@ -866,7 +868,12 @@ async def _complete_craft_materials(
         logger.info("story_bootstrap: story %s 创作材料已齐备，跳过", story_id)
         return True
 
-    generated = await generate_craft_materials(cfg, title=title, bible=bible, outline=outline)
+    material_errors: list[str] = []
+    generated = await generate_craft_materials(
+        cfg, title=title, bible=bible, outline=outline, errors=material_errors,
+    )
+    if warnings is not None and material_errors:
+        warnings.extend(material_errors)
     with SessionLocal() as db:
         if expected_blueprint_version is not None:
             blueprint_row = (

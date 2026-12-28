@@ -55,3 +55,24 @@ def test_closing_cliche_triggers_memo_on_single_strong_marker():
     memo = lint.build_prewrite_freshness_memo(prev, chapter_number=2)
     assert "发烫" in memo
     assert "换一种落点" in memo
+
+
+def test_parallel_triplet_and_short_punch_run():
+    triplet = "同一家人，同一扇门，同一个下午。"
+    res = lint.scan_prose_slop(triplet)
+    hits = [f for f in res["findings"] if f["category"] == "parallel_triplet"]
+    assert len(hits) == 1
+    assert hits[0]["quote"] in triplet
+
+    ordinal = "第一份卷宗缺页，第二份印泥未干，第三份干脆空着。"
+    res_ord = lint.scan_prose_slop(ordinal)
+    assert any(f["category"] == "parallel_triplet" for f in res_ord["findings"])
+
+    punches = "灯灭了。\n\n门开了。\n\n风停了。\n\n他站在原地。"
+    res_p = lint.scan_prose_slop(punches)
+    p_hits = [f for f in res_p["findings"] if f["category"] == "short_punch_run"]
+    assert len(p_hits) == 1
+    assert p_hits[0]["quote"] in punches
+
+    dialogue = "“走吧。”\n\n“不行。”\n\n“为什么？”\n\n“太晚了。”"
+    assert not any(f["category"] == "short_punch_run" for f in lint.scan_prose_slop(dialogue)["findings"])

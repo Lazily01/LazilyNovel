@@ -155,6 +155,7 @@ async def test_manual_scene_and_tool_commit_keep_author_edits_and_versions(ctx):
         patch.object(pipeline, "load_v2_chapter_context_async", new=AsyncMock(return_value=ctx)),
         patch("app.services.chapter_v2_state.get_short_outline_state", return_value=saved),
         patch.object(pipeline, "_complete_with_bounded_thinking", new=AsyncMock()) as plan,
+        patch.object(pipeline, "auto_review_and_repair_v2", new=AsyncMock(side_effect=lambda _c, body, **_kw: (body, None, 0))),
         patch.object(pipeline, "stream_with_system", side_effect=stream),
         patch("app.services.conversation_tools.writing._commit._commit_chapter_html") as commit,
         patch("app.services.conversation_tools.writing._commit._after_write_sync"),

@@ -224,14 +224,9 @@ def test_staged_outline_repairs_early_cast_leak(monkeypatch):
             }
         if stage_name == "修正跨阶段一致性":
             return {
-                "outline": [{
-                    "volume": "卷一",
-                    "chapters": [
-                        {"name": "一", "summary": "林夜遇到李强，踩进幕后之人的棋盘。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
-                        {"name": "二", "summary": "升级冲突。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
-                        {"name": "三", "summary": "推进主线。", "cause": "a", "goal": "b", "choice": "c", "cost": "d", "effect": "e", "complication": "f"},
-                    ],
-                }]
+                "patches": [
+                    {"scope": "chapter", "chapter": 1, "field": "summary", "before": "赵天龙", "after": "幕后之人"},
+                ]
             }
         raise AssertionError(stage_name)
 
@@ -497,6 +492,55 @@ def test_staged_outline_catches_gender_flip_and_same_chapter_prop_contradiction(
     ok_warns = validate_staged_consistency(ok_plan, req, 8)
     assert not any("主角性别" in w or "道具归属冲突" in w for w in ok_warns)
 
+    # 真实 v4 误报回归：主角看到/发现其他男人，不应误判为称主角本人「男人」
+    seen_other_plan = {
+        **ok_plan,
+        "bible": {
+            **ok_plan["bible"],
+            "full_story": "底片冲出来之后，唐梨发现画面里多了一个人：一个穿蓝布衫的男人站在全家福后排角落。",
+            "protagonist": {"name": "唐梨", "gender": "女", "drive": "她想弄清底片真相。"},
+        },
+    }
+    assert not any("主角性别" in w for w in validate_staged_consistency(seen_other_plan, req, 8))
+
+    # 真正误写主角性别（同位语/系动词）仍须检出
+    misgendered_plan = {
+        **ok_plan,
+        "bible": {
+            **ok_plan["bible"],
+            "full_story": "唐梨，一个穿蓝布衫的男人，推门走进暗房。",
+            "protagonist": {"name": "唐梨", "gender": "女", "drive": "她想弄清底片真相。"},
+        },
+    }
+    assert any("主角性别" in w and "男人" in w for w in validate_staged_consistency(misgendered_plan, req, 8))
+
+
+def test_apply_staged_patches_keeps_cast_role_over_repaired_roles():
+    from app.services.staged_outline import StagedBuildRequest, _apply_staged_patches, merge_staged_outline
+
+    s1 = {"title": "书", "premise": "p", "full_story": "全文"}
+    s2 = {"protagonist": {"name": "林晚"}, "supporting_cast": [{"name": "陈伯", "role": "旧店主", "intro_chapter": 1}]}
+    s3 = {"repaired_roles": {"陈伯": "旧店主"}, "world_rules": [], "foreshadowing_plan": []}
+    s4 = {"outline": [{"volume": "正文", "chapters": [{"name": "一", "summary": "s"}]}]}
+    ns1, ns2, ns3, ns4, applied = _apply_staged_patches(
+        s1, s2, s3, s4, [{"scope": "cast", "name": "陈伯", "field": "role", "before": "旧店主", "after": "退休摄影师"}],
+    )
+    assert applied == 1
+    merged = merge_staged_outline(ns1, ns2, ns3, ns4, StagedBuildRequest(prompt="p", genre="悬疑", length="短篇", total_chapters=1))
+    assert merged["bible"]["supporting_cast"][0]["role"] == "退休摄影师"
+
+
+def test_hygiene_name_check_skips_generic_kinship_suffix():
+    from app.services.chapter_v2_pipeline import hygiene_warnings_for_v2
+
+    text = "林小满攥紧钥匙，小声说：“这是我爷爷留给我的。”"
+    warns = hygiene_warnings_for_v2(text, canon_names=["林小满", "林爷爷", "陆明远"])
+    assert not any(w["code"] == "name_check" for w in warns)
+
+    typo_text = "明远把信封放回抽屉，没再说话。"
+    typo_warns = hygiene_warnings_for_v2(typo_text, canon_names=["陆明远"])
+    assert any(w["code"] == "name_check" and "陆明远" in w["message"] for w in typo_warns)
+
 
 def test_continuity_skips_person_as_object_and_keeps_moves_alongside_quotes():
     from app.services.continuity import state_evidence
@@ -548,32 +592,29 @@ def test_auto_review_and_repair_v2_single_pass_with_drift_guard(monkeypatch):
     )
 
     async def fake_review(ctx, text, cfg):
-        return {
-            "summary": "发现 2 处硬伤",
-            "findings": [
-                {
-                    "id": "e1",
-                    "category": "continuity",
-                    "severity": "error",
-                    "title": "钥匙口袋矛盾",
-                    "quote": "唐梨摸了摸外套内兜，钥匙还在。",
-                    "description": "钥匙之前在裤兜。",
-                    "suggestion": "改为裤兜。",
-                    "verified": True,
-                },
-                {
-                    "id": "w1",
-                    "category": "logic",
-                    "severity": "warning",
-                    "title": "仅提醒",
-                    "quote": "陈贵在柜台前敲了敲皮包",
-                    "description": "仅警告不应自动改。",
-                    "suggestion": "",
-                    "verified": True,
-                },
-            ],
-            "dropped_unverified": 0,
-        }
+        findings = []
+        if "外套内兜" in text:
+            findings.append({
+                "id": "e1",
+                "category": "continuity",
+                "severity": "error",
+                "title": "钥匙口袋矛盾",
+                "quote": "唐梨摸了摸外套内兜，钥匙还在。",
+                "description": "钥匙之前在裤兜。",
+                "suggestion": "改为裤兜。",
+                "verified": True,
+            })
+        findings.append({
+            "id": "w1",
+            "category": "logic",
+            "severity": "warning",
+            "title": "仅提醒",
+            "quote": "陈贵在柜台前敲了敲皮包",
+            "description": "仅警告不应自动改。",
+            "suggestion": "",
+            "verified": True,
+        })
+        return {"summary": "发现 2 处硬伤", "findings": findings, "dropped_unverified": 0}
 
     async def fake_refine(ctx, cur_text, *, quote, description, suggestion, cfg):
         assert quote == "唐梨摸了摸外套内兜，钥匙还在。"
@@ -626,3 +667,66 @@ def test_plan_outline_retries_once_when_core_tags_missing(monkeypatch):
     items = asyncio.run(p._plan_outline({"chapter_number": 3}, None, "", mat))
     assert calls["n"] == 2
     assert any(it["tag"] == "原目标" for it in items)
+
+
+def test_auto_review_and_repair_edits_quoted_followup_and_reports_unfixed(monkeypatch):
+    import asyncio
+    from app.services import chapter_v2_pipeline as p
+
+    filler = "照相馆里安静得只有旧挂钟在走。" * 10
+    body = (
+        f"纸袋还在柜台上，十万块，老周走后她没动过，码得整整齐齐。\n\n{filler}\n\n"
+        "她伸手把柜台上那捆现金抽了两扎，搁进包里，其余八万原样塞回纸袋。"
+    )
+    edited_quotes = []
+    review_calls = {"n": 0}
+
+    async def fake_review(ctx, cur_text, cfg):
+        review_calls["n"] += 1
+        findings = []
+        if "纸袋还在柜台上" in cur_text:
+            findings.append({
+                "id": "ev-1",
+                "category": "continuity",
+                "severity": "error",
+                "title": "老周已带走现金纸袋",
+                "quote": "纸袋还在柜台上，十万块，老周走后她没动过，码得整整齐齐。",
+                "description": "上章老周已带走十万。",
+                "suggestion": "删除“纸袋还在柜台上”及相关描述，并相应删除后文“抽了两扎现金”的动作。",
+                "verified": True,
+            })
+        elif "其余八万" in cur_text:
+            findings.append({
+                "id": "ev-1-recheck",
+                "category": "continuity",
+                "severity": "error",
+                "title": "仍残留八万现金",
+                "quote": "其余八万原样塞回纸袋",
+                "description": "后文仍未彻底清理现金。",
+                "suggestion": "删除残留现金动作。",
+                "verified": True,
+            })
+        return {"findings": findings, "dropped_unverified": 0}
+
+    async def fake_refine(ctx, cur_text, *, quote, description, suggestion, cfg):
+        edited_quotes.append(quote)
+        s = cur_text.index(quote)
+        if "纸袋还在柜台上" in quote:
+            after = "柜台角空着，昨晚被老周带走的牛皮纸袋再没回来。"
+        else:
+            after = "她伸手把包拉链拉上，只拎起了那只旧工具包，其余八万原样塞回纸袋。"
+        return {"start_offset": s, "end_offset": s + len(quote), "before": quote, "after": after}
+
+    monkeypatch.setattr(p, "review_chapter_evidence", fake_review)
+    monkeypatch.setattr(p, "refine_paragraph_for_finding", fake_refine)
+    monkeypatch.setenv("LAZILY_AUTO_REVIEW_REPAIR", "1")
+    new_body, rev, count = asyncio.run(
+        p.auto_review_and_repair_v2({"chapter_number": 3}, body, review_cfg=None, revise_cfg=None)
+    )
+    assert len(edited_quotes) == 2
+    assert any("纸袋还在柜台上" in q for q in edited_quotes)
+    assert any("现金抽了两扎" in q for q in edited_quotes)
+    assert count == 2
+    assert review_calls["n"] == 2
+    assert "仍有 1 处冲突待核对" in rev["summary"]
+    assert rev["findings"][0]["id"] == "ev-1-recheck"

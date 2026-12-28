@@ -441,9 +441,9 @@ def test_character_anchors_merge_profile_voices_and_fallback():
     }, ensure_ascii=False)
     profile_chars = v2._parse_profile_characters(raw_profiles)
     anchors = v2._character_anchors(bp, {}, profile_chars)
-    assert "林晚（主角）：值夜班" in anchors
+    assert "林晚（主角，女）：值夜班" in anchors
     assert "先问细节再给结论" in anchors
-    assert "老周（次要角色）：爱唠叨" in anchors
+    assert "老周（次要角色，男）：爱唠叨" in anchors
     assert "这年头哪有半夜修表的？" in anchors
 
 

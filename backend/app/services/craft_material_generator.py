@@ -102,19 +102,33 @@ async def generate_craft_materials(
     bible: dict,
     outline: list[dict],
     on_progress=None,
+    errors: list[str] | None = None,
 ) -> dict:
     """生成创作材料（dna/beats Markdown）。失败返回空 dict，不阻断建书。
 
     DNA 与节拍表互不依赖，**并发生成**：等待时间≈单次调用（省一半）。
     on_progress(done_count, label)：每完成一份材料回调一次（SSE 真实进度用）。
+    errors：可选列表，传入时追加单项失败/超时/过短原因，便于任务态如实提示。
     """
     import asyncio
 
-    from app.services.text_model import LONG_FORM_MAX_TOKENS, complete_chat
+    from app.services.text_model import (
+        LONG_FORM_MAX_TOKENS,
+        complete_chat,
+        reasoning_extra_for_effort,
+        reasoning_headroom,
+    )
 
     bible_text = str(bible)[:3000]
     outline_text = _outline_text(outline)
     base = f"书名：《{title}》\n\n故事圣经：\n{bible_text}\n\n大纲：\n{outline_text}"
+    extra_body = reasoning_extra_for_effort(cfg, "low")
+    call_kwargs = {"extra_body": extra_body} if extra_body else {}
+    max_tokens = (
+        min(LONG_FORM_MAX_TOKENS, 4096 + reasoning_headroom("low"))
+        if extra_body
+        else LONG_FORM_MAX_TOKENS
+    )
 
     done_count = 0
 
@@ -131,18 +145,29 @@ async def generate_craft_materials(
                     ],
                     cfg,
                     timeout=600,
-                    max_tokens=LONG_FORM_MAX_TOKENS,
-                    # 创作材料(DNA/节拍表)是创作构思(质量优先)：保留思考低强度预算，
-                    # 后台异步不阻塞用户(建书响应已过)。
+                    max_tokens=max_tokens,
+                    **call_kwargs,
                 ),
                 timeout=_MATERIAL_TIMEOUT_S,
             )
             done_count += 1
             if on_progress:
                 on_progress(done_count, label)
-            return (raw or "").strip()
+            text = (raw or "").strip()
+            if len(text) <= 100 and errors is not None:
+                errors.append(f"{label}生成内容过短（{len(text)} 字），已跳过")
+            return text
+        except TimeoutError:
+            msg = f"{label}生成超时（超过 {_MATERIAL_TIMEOUT_S} 秒）"
+            logger.warning(msg)
+            if errors is not None:
+                errors.append(msg)
+            return ""
         except Exception as exc:
-            logger.warning("%s生成失败: %s", label, exc)
+            msg = f"{label}生成失败：{exc}"
+            logger.warning(msg)
+            if errors is not None:
+                errors.append(msg)
             return ""
 
     dna, beats = await asyncio.gather(

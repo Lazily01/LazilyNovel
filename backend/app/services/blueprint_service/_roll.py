@@ -92,7 +92,11 @@ def roll_blueprint(db: Session, story_id: int, bp: dict) -> dict:
 
     # 全书目标与首批已规划章数不是一回事。长篇先规划 10 章、目标 100 章时，
     # 写后滚动不能把作者的 100 章目标悄悄改成 10 章。
-    planned = sum(bool(c.get("summary") or c.get("story")) for c in cards.values())
+    planned = sum(bool(c.get("summary") or c.get("story")) for c in cards.values()) or sum(
+        len((vol.get("chapters") or []))
+        for act in bp.get("acts") or []
+        for vol in (act.get("volumes") or [])
+    )
     spec = bp.setdefault("spec", {})
     if planned:
         spec["planned_chapters"] = planned

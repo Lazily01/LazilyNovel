@@ -42,6 +42,14 @@ _SIMILE_RE = re.compile(
     r"|([\u4e00-\u9fff]{2,8}般)"
 )
 
+# 三连以上同构排比（如「同一家人，同一扇门，同一个下午」「没有声音，没有光，没有回答」）
+_PARALLEL_TRIPLET_RE = re.compile(
+    r"([\u4e00-\u9fff]{2})[^，,。！？；\n“”]{1,14}[，,；;]\s*\1[^，,。！？；\n“”]{1,14}[，,；;]\s*\1[^，,。！？；\n“”]{1,14}[。！？!?]?"
+)
+_ORDINAL_TRIPLET_RE = re.compile(
+    r"第一[^，,。！？；\n“”]{1,16}[，,；;]\s*第二[^，,。！？；\n“”]{1,16}[，,；;]\s*第三[^，,。！？；\n“”]{1,16}[。！？!?]?"
+)
+
 # 停用虚词：提升跨章比喻重排检测的信噪比
 _STOP_CHARS = frozenset("的一了是在有和与就都而及着把被让给向从到上下来去个只这那她他它我你很更又也才却像仿佛宛如犹如好似里中什么没不能过样边头说做")
 
@@ -331,7 +339,54 @@ def scan_prose_slop(
                 f"与上一章收尾同时复用「{'、'.join(overlap[:4])}」，可尝试改用新动作、对话截断或具体变故收尾。",
             )
 
-    # 6. 样章零频套话黑名单命中（novel-refpack 思路：原作者/样章从不用的套话）
+    # 6. 结构排比与短促单句连排（零 LLM，复用原文精确引用）
+    for pat, label in (
+        (_PARALLEL_TRIPLET_RE, "三连同构排比"),
+        (_ORDINAL_TRIPLET_RE, "第一/第二/第三三连排比"),
+    ):
+        for m in list(pat.finditer(text))[:2]:
+            _add(
+                "parallel_triplet",
+                "info",
+                label,
+                m.group(0),
+                "连续三项同构表达偏模板感，建议保留两项或打散第三项说法。",
+            )
+
+    paras = [p.strip() for p in re.split(r"\n+", text) if p.strip()]
+    run: list[str] = []
+    for p in paras:
+        plain_len = len(re.sub(r"[^\u4e00-\u9fff]", "", p))
+        is_short_punch = (
+            1 <= plain_len <= 14
+            and not any(q in p for q in ("“", "”", '"', "「", "」", "？", "?"))
+            and p.count("。") <= 1
+        )
+        if is_short_punch:
+            run.append(p)
+        else:
+            if len(run) >= 4:
+                snippet = run[0]
+                _add(
+                    "short_punch_run",
+                    "info",
+                    "短促单句连排",
+                    snippet,
+                    f"从此处起连续 {len(run)} 段都是极短单句，检查是否在排队喊结论；可合并两句或插具体动作。",
+                    count=len(run),
+                )
+            run = []
+    if len(run) >= 4:
+        _add(
+            "short_punch_run",
+            "info",
+            "短促单句连排",
+            run[0],
+            f"从此处起连续 {len(run)} 段都是极短单句，检查是否在排队喊结论；可合并两句或插具体动作。",
+            count=len(run),
+        )
+
+    # 7. 样章零频套话黑名单命中（novel-refpack 思路：原作者/样章从不用的套话）
     for term in (avoid_terms or [])[:12]:
         t = str(term or "").strip()
         if not t or len(t) < 2:
