@@ -242,13 +242,13 @@ def scan_prose_slop(
                 prev_similes.append((phrase, bg))
 
     findings: list[dict[str, Any]] = []
-    seen_quotes: set[str] = set()
+    seen_quotes: set[tuple[str, str]] = set()
 
     def _add(category: str, severity: str, title: str, quote: str, reason: str, count: int = 1) -> None:
         q = (quote or "").strip()
-        if not q or q in seen_quotes or text.find(q) == -1:
+        if not q or (category, q) in seen_quotes or text.find(q) == -1:
             return
-        seen_quotes.add(q)
+        seen_quotes.add((category, q))
         findings.append({
             "id": f"pl-{len(findings) + 1}-{uuid.uuid4().hex[:6]}",
             "category": category,

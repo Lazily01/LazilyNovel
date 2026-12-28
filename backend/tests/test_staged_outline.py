@@ -316,3 +316,24 @@ def test_validate_staged_consistency_flags_missing_parent_in_recent_photo():
         },
     }
     assert not any("时间线待核" in w for w in so.validate_staged_consistency(ok_plan, req, 1))
+
+
+def test_validate_staged_consistency_strips_leading_particle_from_foreshadow_key():
+    req = so.StagedBuildRequest(prompt="悬疑医院", genre="悬疑", length="中篇", total_chapters=60)
+    plan_data = {
+        "style_note": "冷峻克制",
+        "bible": {
+            "platform": "",
+            "protagonist": {"name": "陆离", "gender": "女"},
+            "supporting_cast": [{"name": "宋岚", "intro_chapter": 1}],
+            "foreshadowing_plan": [{"seed": "异常的心电图", "setup_chapter": 7, "payoff_chapter": 12}],
+            "full_story": "医院空白病历。",
+        },
+        "outline": [{"chapters": [
+            {"name": "一", "summary": "开场"},
+            {"name": "二", "summary": "她看到一张异常心电图。"},
+        ]}],
+    }
+    warnings = so.validate_staged_consistency(plan_data, req, 2)
+    assert any("「心电图」" in w for w in warnings)
+    assert not any("「的心电图」" in w for w in warnings)

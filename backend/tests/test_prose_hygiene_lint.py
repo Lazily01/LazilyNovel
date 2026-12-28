@@ -76,3 +76,8 @@ def test_parallel_triplet_and_short_punch_run():
 
     dialogue = "“走吧。”\n\n“不行。”\n\n“为什么？”\n\n“太晚了。”"
     assert not any(f["category"] == "short_punch_run" for f in lint.scan_prose_slop(dialogue)["findings"])
+
+    # 同一首段同时命中三连排比与短促连排时，两种类别都应保留
+    both = "同一家人，同一扇门，同一个下午。\n\n灯灭了。\n\n门开了。\n\n风停了。"
+    both_cats = {f["category"] for f in lint.scan_prose_slop(both)["findings"]}
+    assert "parallel_triplet" in both_cats and "short_punch_run" in both_cats

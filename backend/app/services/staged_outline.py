@@ -390,7 +390,7 @@ def validate_staged_consistency(
             continue
         # 提取 3~6 字辨识度高的连续汉字名词片段
         chunks = [c for c in re.findall(r"[\u4e00-\u9fff]{2,8}", seed) if c not in stop_tokens]
-        keys = [c[-4:] if len(c) > 4 else c for c in chunks if len(c) >= 3]
+        keys = [(c[-4:] if len(c) > 4 else c).lstrip("的了之") for c in chunks if len(c) >= 3]
         if setup and setup > 1 and keys:
             for ch_idx in range(1, min(setup, len(flat_chapters) + 1)):
                 ch_txt = " ".join(str(flat_chapters[ch_idx - 1].get(k) or "") for k in ("name", "summary", "effect"))

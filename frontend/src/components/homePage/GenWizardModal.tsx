@@ -619,8 +619,6 @@ export function GenWizardModal({
     else void genOutline('');
   });
 
-  if (!open) return null;
-
   // 视图：点击生成后立刻进入结果页（转圈在结果页内，完成即填充）；
   // 重开时后台仍在跑（bgPoll）也直接进结果页——那里是接活的进度视图
   const view = outline || scriptOutline || generating || bgPoll ? 'result' : 'form';
@@ -848,6 +846,8 @@ export function GenWizardModal({
     }
     prevOutlineRef.current = outline;
   }, [outline, lastOutlineSnapshot]);
+
+  if (!open) return null;
 
   const tag = (label: string | number, on: boolean, onClick: () => void) => (
     <button key={label} type="button" onClick={onClick} aria-pressed={on} className={`hwz-tag${on ? ' on' : ''}`}>
