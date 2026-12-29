@@ -582,6 +582,67 @@ def test_auto_review_and_repair_reports_failure_instead_of_silent_none(monkeypat
     assert "自动审稿未完成" in review["summary"]
 
 
+def test_fast_auto_write_expands_before_trimming_similes_and_keeps_style_guard(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.services.conversation_tools.writing import tool_write
+    from app.services import chapter_v2_pipeline as v2
+    from app.services import text_model
+
+    events: list[str] = []
+    seen_prompt: list[str] = []
+
+    async def fake_draft(*_a, **_kw):
+        yield "林晚推开门，屋里很暗。" * 15
+
+    async def fake_expand(*, messages, **_kw):
+        events.append("expand")
+        seen_prompt.append(messages[0]["content"])
+        yield "林晚推开门，屋里很暗。陈伯抬眼看了她一下。" * 20
+
+    async def fake_trim(_ctx, body, _cfg):
+        events.append("trim")
+        return body, 2
+
+    async def fake_review(_ctx, body, **_kw):
+        events.append("review")
+        return body, None, 0
+
+    monkeypatch.setattr(v2, "stream_chapter_single_pass", fake_draft)
+    monkeypatch.setattr(text_model, "stream_with_system", fake_expand)
+    monkeypatch.setattr(v2, "auto_trim_excess_similes", fake_trim)
+    monkeypatch.setattr(v2, "auto_review_and_repair_v2", fake_review)
+    monkeypatch.setattr(
+        v2,
+        "load_v2_chapter_context_async",
+        lambda *_a, **_kw: asyncio.sleep(0, result={
+            "title": "旧表", "target_words": 1800, "canon_names": ["林晚"],
+            "style_note": "短段干脆，少比喻", "preserves_figurative": False,
+        }),
+    )
+    monkeypatch.setattr("app.services.chapter_v2_state.get_short_outline_state", lambda *_a, **_kw: {})
+    monkeypatch.setattr("app.services.conversation_tools.writing._commit._commit_chapter_html", lambda *_a, **_kw: None)
+    monkeypatch.setattr("app.services.conversation_tools.writing._commit._after_write_sync", lambda *_a, **_kw: None)
+    monkeypatch.setattr("app.services.chapter_run.start_run", lambda *_a, **_kw: {"run_id": "qa-run"})
+    monkeypatch.setattr("app.services.chapter_run.record_stage", lambda *_a, **_kw: None)
+    monkeypatch.setattr("app.services.chapter_run.finish_run", lambda *_a, **_kw: None)
+    monkeypatch.setattr(v2, "hygiene_warnings_for_v2", lambda *_a, **_kw: [])
+
+    deps = SimpleNamespace(
+        story_id=1, fast_auto_write=True, auto_sync=False, progress=None, chapter_run_id=None,
+        turn_retained_drafts={}, turn_draft_reasons={},
+        cfg_for=lambda _t: SimpleNamespace(model="m", reasoning_effort="off"),
+    )
+    ctx = SimpleNamespace(deps=deps)
+    info = {"title": "旧表", "target_words": 1800, "content_version": 1, "prev_content_version": 0}
+    asyncio.run(tool_write._write_prose_v2(ctx, deps.cfg_for("write"), 1, info, ""))
+
+    assert events == ["expand", "trim", "review"]
+    assert "短段干脆，少比喻" in seen_prompt[0]
+    assert "禁用装饰性比喻" in seen_prompt[0]
+    assert "严禁提前写后续章节情节" in seen_prompt[0]
+
+
 def test_continuity_skips_person_as_object_and_keeps_moves_alongside_quotes():
     from app.services.continuity import state_evidence
 

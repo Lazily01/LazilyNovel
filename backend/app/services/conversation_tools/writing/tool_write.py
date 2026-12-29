@@ -162,8 +162,7 @@ async def _write_prose_v2(
             chunks.append(delta)
 
     body = clean_v2_draft_output("".join(chunks))
-    body, trimmed_similes = await auto_trim_excess_similes(v2_ctx, body, cfg)
-    # 字数兜底（仅后台 fast_auto 路径）：低于目标 85% 时定向扩写一次，避免被标「未达标」
+    # 字数兜底（仅后台 fast_auto 路径）：先扩写补篇幅，再统一做比喻轻修，避免扩写引入堆砌比喻和砖头段
     if fast_auto and count_content_words(body) < int(target_w * 0.85):
         if ctx.deps.progress:
             try:
@@ -171,10 +170,15 @@ async def _write_prose_v2(
             except Exception:
                 pass
         from app.services.text_model import stream_with_system as _sws
+        style_hint = str(v2_ctx.get("style_note") or "").strip()[:240]
+        style_line = f"文风要求：{style_hint}\n" if style_hint else ""
         expand_prompt = (
-            f"把下面这章小说扩写到约 {target_w} 字（净字数不少于 {int(target_w * 0.92)} 字）。"
-            "要求：保留全部已有情节、人物名、对话核心和章末钩子，只在动作细节、场景氛围、人物心理与对手戏张力处加厚，"
-            "不要另起支线、不要改变结局走向，不要写任何说明或标题，直接输出扩写后的完整章节正文。\n\n" + body
+            f"把下面这章小说扩写到约 {target_w} 字（净字数不少于 {int(target_w * 0.92)} 字）。\n"
+            f"{style_line}"
+            "要求：保留全部已有情节、人物名、对话核心和章末落点；只在具体动作、面对面对话和对手戏细节处加厚；"
+            "禁用装饰性比喻（少用“像/仿佛/如同/……般”）和“指节泛白”等套话；"
+            "保持短段节奏（单段不超过 120 字，避免写成长砖头段）；"
+            "严禁另起支线、严禁提前写后续章节情节，直接输出扩写后的完整章节正文，不要任何说明或标题。\n\n" + body
         )
         exp_parts: list[str] = []
         async for delta in _sws(
@@ -186,6 +190,7 @@ async def _write_prose_v2(
         cand = clean_v2_draft_output("".join(exp_parts))
         if count_content_words(cand) >= count_content_words(body):
             body = cand
+    body, trimmed_similes = await auto_trim_excess_similes(v2_ctx, body, cfg)
     if len(body) < 200:
         raise RuntimeError("章节写作失败：生成内容过短")
 
