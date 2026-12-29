@@ -5,6 +5,9 @@ import type { Story } from './stories';
 export interface ScriptCreatePayload {
   title?: string;
   prompt: string;
+  viewpoint?: string;
+  audience?: string;
+  platform?: string;
   genre?: string;
   episodes?: number;
   minutes_per_episode?: number;
@@ -55,11 +58,15 @@ export interface ScriptStreamEvent {
 }
 
 /** 流式生成骨架五件套：stage 进度 / delta 原文 / outline 成品 / gates 质量门 / error。 */
-export async function* streamScriptOutline(storyId: number, signal?: AbortSignal) {
+export async function* streamScriptOutline(storyId: number, signal?: AbortSignal, adjust = '') {
   for await (const ev of streamSse(`/api/scripts/${storyId}/outline/stream`, {
-    body: {},
+    body: { adjust },
     signal,
   })) {
-    yield ev as ScriptStreamEvent;
+    if (ev.event === 'gates') {
+      yield { event: ev.event, data: JSON.parse(ev.data) } as ScriptStreamEvent;
+    } else {
+      yield ev as ScriptStreamEvent;
+    }
   }
 }

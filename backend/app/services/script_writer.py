@@ -57,6 +57,60 @@ def episode_minutes(outline: dict) -> int:
     return int(params.get("minutesPerEpisode") or 3)
 
 
+def _speakers(outline: dict) -> set[str]:
+    from app.services.script_quality import speaker_aliases
+
+    aliases: set[str] = set()
+    for c in outline.get("characters") or []:
+        if c.get("name"):
+            aliases |= speaker_aliases(str(c["name"]))
+    return aliases
+
+
+def episode_handoff(previous: str, outline: dict) -> str:
+    if not previous:
+        return ""
+    from app.services.continuity import state_evidence
+
+    from app.services.script_quality import _is_extra_or_role, _speaker_label
+
+    items = state_evidence(previous, sorted(_speakers(outline)))["items"]
+    evidence = "；".join(f"{it['holder']}持有/位置：{it['quote']}" for it in items if it.get("holder"))
+    # 收集上集已出场的具名配角（不在主角色卡里的，如「林慧兰」「周玉芬」），锁定下集不得换名
+    known = _speakers(outline)
+    prev_cast: list[str] = []
+    for ln in previous.splitlines():
+        s = ln.strip()
+        if not s or s.startswith(("△", "场")):
+            continue
+        lbl = _speaker_label(s).removeprefix("内").strip()
+        if lbl and lbl not in known and not _is_extra_or_role(lbl) and 2 <= len(lbl) <= 4 and lbl not in prev_cast:
+            prev_cast.append(lbl)
+    cast_line = "、".join(prev_cast[:12])
+    # 抽取上集最后两句台词作为「最后一句话头」，防止下集答非所问或重演问句
+    lines = [ln.strip() for ln in previous.splitlines() if ln.strip() and not ln.strip().startswith("场")]
+    dialogue_lines = [ln for ln in lines if re.search(r"[：:]", ln) and not ln.startswith("△")]
+    last_spoken = dialogue_lines[-2:] if dialogue_lines else lines[-2:]
+    spoken_txt = "\n".join(last_spoken)[:400]
+    parts = [
+        "【跨集交接硬约束】",
+        "1. 本集开场紧接上集最后一个动作/话头，不要换时间跳到几小时后，也不要把上集已经挑明的疑问原样再问一遍。",
+        "2. 道具位置必须连续：上集已收进衣兜/手包/工具箱的物件，本集要用必须先写出拿出/取出动作；上集交给别人的东西本集不得凭空回到主角手里。",
+        "3. 知情一致：上集已经明确回答过/知道的事，角色本集不得再表现成初次听说；刚得知的秘密才可以让角色追问。",
+    ]
+    if cast_line:
+        parts.append(
+            "4. 人物姓名锁定：上集已出场的具名配角（" + cast_line + "）本集若再登场，必须原样沿用该姓名，"
+            "禁止换成另一个名字或姓氏（例如上集叫林慧兰，本集就不能写成周玉芬）。"
+        )
+    if evidence:
+        parts.append("上集物件最后状态原句（优先以此为准）：" + evidence[:400])
+    if spoken_txt:
+        parts.append("上集结尾最后两句台词（本集开场须回应或承接）：\n" + spoken_txt)
+    parts.append("上集收尾原文：\n" + previous[-900:])
+    return "\n".join(parts)
+
+
 def build_episode_prompt(
     outline: dict,
     ep: int,
@@ -94,6 +148,7 @@ def build_episode_prompt(
     scene_ids = ep_data.get("sceneIds") or []
     scene_text = "、".join(scene_names.get(sid, sid) for sid in scene_ids)
 
+    params = outline.get("params") or {}
     user_prompt = (
         f"剧名：{outline.get('source', '')}\n"
         f"本集：第 {ep} 集（全剧 {len(episodes)} 集，单集 {minutes} 分钟预算）\n"
@@ -103,6 +158,12 @@ def build_episode_prompt(
         f"本集爽点：{beat_lines}\n"
         f"可用场景：{scene_text}\n"
         f"出场角色：{char_lines}\n"
+        f"平台：{params.get('platform', '')}，视角：{params.get('viewpoint', '')}，读者：{params.get('audience', '')}。\n"
+        "严格锁定人物姓氏与称呼：以上角色卡给出的名字（含括号内本名）是唯一标准，"
+        "同一角色禁止在剧本中换姓改名（例如卡叫苏念/顾明轩，就绝不能写成苏念/陆景琛或顾家/周家混用）；"
+        "台词署名也用角色卡本名或稳定称谓，不要一会儿用本名一会儿换未登记的姓。\n"
+        "禁止擅自引入未登记的具名角色。角色位置、动作和场景头须相符。"
+        "接续前集最后的持物人和知情范围，交接和新得知的信息必须演出来，不能重演已完成动作。\n"
         f"时长预算（硬要求）：总时长必须落在 {minutes} 分钟 ±15% 内。\n"
         f"折算公式：台词 {DURATION_PARAMS['chars_per_second']} 字/秒，"
         f"每个△动作节拍 {DURATION_PARAMS['action_seconds']} 秒。\n"
@@ -131,6 +192,30 @@ async def stream_script_episode(
     minutes = episode_minutes(outline)
     part_count = 3 if minutes >= 2 else 2
     messages = [{"role": "user", "content": user_prompt}]
+    from app.services.script_quality import SCENE_RE
+
+    scene = 0
+
+    def renumber(line: str) -> str:
+        nonlocal scene
+        match = SCENE_RE.match(line.lstrip())
+        if not match:
+            return line
+        scene += 1
+        pad = len(line) - len(line.lstrip())
+        return line[:pad + match.start(1)] + str(scene) + line[pad + match.end(1):]
+
+    from app.services.script_quality import polish_episode_beats
+
+    def clean_line(line: str) -> str:
+        stripped = line.strip().replace("**", "")
+        if not stripped or stripped.startswith("```"):
+            return ""
+        # 场次行交给全局 renumber 保证从场 1 连续；其余行走超长切分/格式兜底。
+        if SCENE_RE.match(stripped):
+            return renumber(stripped)
+        return polish_episode_beats(stripped)
+
     parts: list[str] = []
     for index in range(part_count):
         seconds = _draft_episode_seconds("\n".join(parts), minutes)
@@ -148,7 +233,7 @@ async def stream_script_episode(
                "继续本集尚未展开的冲突和证据攻防，集末悬念留给最后一部分。")
             + "不得复述已有节拍，不写下一集；只输出新增的场次、动作和台词，场次编号接续。"
         )})
-        accepted_lines: list[str] = []
+        accepted: list[str] = []
         pending = ""
         handed_off = False
         part_system = system_prompt + (
@@ -164,32 +249,43 @@ async def stream_script_episode(
             timeout=300, first_token_timeout=180, max_tokens=max(1600, part_seconds * 30),
             disable_reasoning=True,
         ):
-            if final:
-                accepted_lines.append(delta)
-                yield delta
-                continue
             if handed_off:
                 continue  # Drain for provider usage; unused candidates never become manuscript facts.
             pending += delta
             while "\n" in pending:
                 line, pending = pending.split("\n", 1)
-                accepted_lines.append(line + "\n")
-                yield line + "\n"
-                if (_draft_episode_seconds("".join(accepted_lines), minutes) >= part_seconds
-                        and line.strip() and not line.strip().startswith("场")):
+                cleaned = clean_line(line)
+                if not cleaned:
+                    continue
+                piece = cleaned + "\n"
+                accepted.append(piece)
+                yield piece
+                if (not final and _draft_episode_seconds("".join(accepted), minutes) >= part_seconds
+                        and not cleaned.startswith("场")):
                     handed_off = True
                     pending = ""
                     break
         if pending and not handed_off:
-            accepted_lines.append(pending)
-            yield pending
-        part = "".join(accepted_lines).strip()
+            cleaned = clean_line(pending)
+            if cleaned:
+                accepted.append(cleaned)
+                yield cleaned
+        part = "".join(accepted).strip()
         if not part:
             from app.exceptions import UpstreamError
 
             raise UpstreamError("短剧分段生成返回空内容，未提交不完整剧本")
         parts.append(part)
-        messages.append({"role": "assistant", "content": part})
+        # assistant 历史里场次编号重排为片段内 1..k，避免模型下段接着上一段场号或跳号。
+        seg_scene = 0
+        hist_lines = []
+        for l in part.splitlines():
+            m = SCENE_RE.match(l.strip())
+            if m:
+                seg_scene += 1
+                l = SCENE_RE.sub(f"场 {seg_scene}", l.strip(), count=1)
+            hist_lines.append(l)
+        messages.append({"role": "assistant", "content": "\n".join(hist_lines)})
 
 
 def _draft_episode_seconds(text: str, minutes: int) -> float:
@@ -243,14 +339,14 @@ def _safe_improvement(before: dict, after: dict) -> bool:
 
 
 async def _patch_episode_content(cfg, old_body: str, detail: str, *, minutes: int,
-                                 anchors: str = "", instruction: str = "") -> tuple[str, dict]:
+                                 anchors: str = "", instruction: str = "", speakers: set[str] | None = None) -> tuple[str, dict]:
     """自动修复只改登记节拍；原场次顺序和集末两拍受到保护。"""
     from app.services.chapter_writer import apply_chapter_patch
     from app.services.chapter_quality_controller import paragraph_preservation
     from app.services.script_quality import validate_episode_text
 
     lines = [line.strip() for line in old_body.splitlines() if line.strip()]
-    before = validate_episode_text(old_body, minutes)
+    before = validate_episode_text(old_body, minutes, speakers=speakers)
     numbered = "\n".join(
         f"[P{i}]（{validate_episode_text(line, minutes)['seconds']}秒）{line}"
         for i, line in enumerate(lines, 1)
@@ -275,7 +371,7 @@ async def _patch_episode_content(cfg, old_body: str, detail: str, *, minutes: in
     patch = apply_chapter_patch("\n".join(lines), raw)
     candidate = "\n".join(line.strip() for line in patch.text.splitlines() if line.strip())
     preserved = paragraph_preservation(old_body, candidate)
-    after = validate_episode_text(candidate, minutes)
+    after = validate_episode_text(candidate, minutes, speakers=speakers)
     reason = (
         patch.error or ("ending-changed" if not candidate.endswith("\n".join(lines[-2:])) else "")
         or ("too-much-change" if preserved < 0.55 else "")
@@ -342,10 +438,11 @@ async def revise_episode_with_quality(
         if lines and lines[-1].strip().startswith("```"):
             lines = lines[:-1]
         revised = "\n".join(lines).strip()
-    old_report = script_quality.validate_episode_text(old_body, minutes_per_episode=minutes)
+    old_report = script_quality.validate_episode_text(old_body, minutes_per_episode=minutes, speakers=_speakers(outline))
     if len(revised) < 60:
         return old_body, old_report, False
-    new_report = script_quality.validate_episode_text(revised, minutes_per_episode=minutes)
+    revised = script_quality.polish_episode_beats(revised)
+    new_report = script_quality.validate_episode_text(revised, minutes_per_episode=minutes, speakers=_speakers(outline))
     # A requested edit may leave the score unchanged, but cannot lose a passing gate.
     old_passed = {_gate_key(g) for g in old_report["gates"] if g["ok"]}
     new_passed = {_gate_key(g) for g in new_report["gates"] if g["ok"]}
@@ -416,7 +513,8 @@ async def _append_episode_content(
         expanded = "\n".join(lines[:-2] + insertion.splitlines() + lines[-2:])
     else:
         expanded = old_body + "\n" + insertion
-    new_report = script_quality.validate_episode_text(expanded, minutes_per_episode=minutes)
+    expanded = script_quality.polish_episode_beats(expanded)
+    new_report = script_quality.validate_episode_text(expanded, minutes_per_episode=minutes, speakers=_speakers(outline))
     if _safe_improvement(report, new_report):
         return expanded, new_report
     return old_body, report
@@ -447,9 +545,9 @@ async def generate_episode_with_quality(
                 on_delta(delta)
         return acc
 
-    body = (await collect(instruction)).strip()
+    body = script_quality.polish_episode_beats((await collect(instruction)).strip())
     minutes = episode_minutes(outline)
-    report = script_quality.validate_episode_text(body, minutes_per_episode=minutes)
+    report = script_quality.validate_episode_text(body, minutes_per_episode=minutes, speakers=_speakers(outline))
 
     fails = _gate_failures(report)
     if not fails or len(body) < 60:
@@ -472,7 +570,7 @@ async def generate_episode_with_quality(
         return body, report, False
 
     revised, report2 = await _patch_episode_content(
-        cfg, body, detail, minutes=minutes, anchors=anchors, instruction=instruction,
+        cfg, body, detail, minutes=minutes, anchors=anchors, instruction=instruction, speakers=_speakers(outline),
     )
     if len(revised) >= 60 and _safe_improvement(report, report2):
         return revised, report2, True

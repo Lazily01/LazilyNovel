@@ -786,14 +786,19 @@ class _ScriptMode:
                     .first()
                 )
                 if prev:
-                    prev_ending = _html_to_text(prev.novel_content or "")[-600:]
+                    prev_ending = _html_to_text(prev.novel_content or "")
         anchors = await _build_writing_anchors_text(
             ctx.deps.story_id,
             str(ep_current.get("synopsis") or ""),
-            prev_ending,
+            prev_ending[-600:],
             lead_names[0] if lead_names else "",
             chapter_number,
         )
+
+        if prev_ending:
+            from app.services.script_writer import episode_handoff
+
+            anchors += "\n" + episode_handoff(prev_ending, outline)
 
         def on_delta(delta: str) -> None:
             if ctx.deps.progress:
@@ -812,8 +817,17 @@ class _ScriptMode:
         except ValueError as exc:
             raise BadRequest(str(exc)) from exc
 
-        body = (body or "").strip()
+        from app.services import script_quality, script_writer as _sw
+
+        body = script_quality.polish_episode_beats(body or "")
+        report = script_quality.validate_episode_text(
+            body,
+            minutes_per_episode=_sw.episode_minutes(outline),
+            speakers=_sw._speakers(outline),
+        )
         if len(body) < 60:
+            ctx.deps.turn_retained_drafts[chapter_number] = body
+            ctx.deps.turn_draft_reasons[chapter_number] = f"第{chapter_number}集生成内容过短，未写入稿纸，已保留草稿"
             raise UpstreamError("短剧写作失败：生成内容过短")
 
         gates = report.get("gates") or []
@@ -823,12 +837,9 @@ class _ScriptMode:
         else:
             fails = [g for g in gates if not g.get("ok")]
             detail = "；".join(f"{g.get('name')}：{g.get('detail') or '不满足'}" for g in fails[:4])
-            gate_note = f"；剧本质量门 {len(passed)}/{len(gates)} 通过（未过：{detail}），需要可让我重写本集"
-            # 剧本的时长/场次/钩子是硬结构门，不能把 0/4 或 1/4 的结果
-            # 当成成功正文落库；保留可恢复草稿，交作者决定重写或继续。
-            ctx.deps.turn_retained_drafts[chapter_number] = body
-            ctx.deps.turn_draft_reasons[chapter_number] = gate_note.lstrip("；")
-            raise BadRequest(gate_note.lstrip("；"))
+            # 剧本时长/角色称谓等启发式质量项只作写前提示，不阻断已生成正文落库；
+            # 避免群演称谓或括号标签把整集拦在稿纸外（稿纸 0 字）。
+            gate_note = f"；剧本质量门 {len(passed)}/{len(gates)} 通过（提示：{detail}）"
         if revised:
             gate_note = "；初稿未过质量门，已自动定向修订一次" + gate_note
 

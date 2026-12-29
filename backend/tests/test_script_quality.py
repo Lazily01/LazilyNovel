@@ -165,7 +165,7 @@ async def test_script_generation_disables_reasoning_and_guards_first_token(monke
         }],
     }
     chunks = [chunk async for chunk in stream_script_episode(object(), outline, 1)]
-    assert "".join(chunks).count("场 1 · 屋内 · 夜 · 内") == 3
+    assert "".join(chunks).splitlines() == [f"场 {n} · 屋内 · 夜 · 内" for n in (1, 2, 3)]
     assert captured["disable_reasoning"] is True
     assert captured["first_token_timeout"] == 180
 
@@ -259,7 +259,7 @@ async def test_failed_append_uses_the_only_repair_budget(monkeypatch):
     from app.services import script_quality, script_writer
 
     calls = []
-    body = "场 1 · 屋内 · 夜 · 内\n苏念：别动报告。\n△苏念关门。\n" * 4
+    body = "".join(f"场 {i} · 屋内 · 夜 · 内\n苏念：别动报告。\n△苏念关门。\n" for i in range(1, 5))
     report = {"seconds": 70, "budget": 180, "gates": [{"name": "时长", "ok": False}]}
 
     async def stream(*_args, **_kwargs):
@@ -281,7 +281,7 @@ async def test_failed_append_uses_the_only_repair_budget(monkeypatch):
         object(), {"params": {"minutesPerEpisode": 3}}, 1,
     )
     assert calls == ["draft", "repair"]
-    assert result == body.strip() and actual == report and not repaired
+    assert result.strip() == script_quality.polish_episode_beats(body).strip() and actual == report and not repaired
 
 
 @pytest.mark.asyncio
@@ -344,3 +344,22 @@ async def test_middle_budget_handoffs_keep_the_final_cliffhanger_complete(monkey
     assert body.endswith("苏念：门外是谁？\n△门缝下推进一张署名收据。")
     assert body.count("苏念：先核对档案") < 40
     assert validate_episode_text(body, 3)["in_range"]
+
+
+def test_scene_header_glued_to_dialogue_is_split():
+    from app.services.script_quality import polish_episode_beats, split_beats
+
+    raw = "场 1 · 婚礼宴会厅 · 傍晚 · 内沈知微（冷笑）：您让我交出股权书？\n△沈知微拍桌。"
+    polished = polish_episode_beats(raw)
+    lines = polished.splitlines()
+    assert lines[0] == "场 1 · 婚礼宴会厅 · 傍晚 · 内"
+    assert lines[1] == "沈知微（冷笑）：您让我交出股权书？"
+    kinds = [k for k, _ in split_beats(polished)]
+    assert kinds[:2] == ["scene", "line"]
+
+
+def test_episode_handoff_locks_prior_supporting_cast_names():
+    from app.services.script_writer import episode_handoff
+
+    out = episode_handoff("林慧兰（哽咽）：那是沈家的案子。\n林慧兰放下钥匙。", {"characters": [{"name": "沈知微"}]})
+    assert "人物姓名锁定" in out and "林慧兰" in out

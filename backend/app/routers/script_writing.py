@@ -14,7 +14,8 @@ import json
 import re
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from app.services.writing_packs import pov_value
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -29,7 +30,7 @@ from app.routers._sse import sse_event, sse_response
 from app.services import script_quality
 from app.services import story_service
 from app.services.script_service import html_to_plain  # noqa: F401  (源小说摘录用,与script.py同源)
-from app.services.text_model import LONG_FORM_MAX_TOKENS, TextModelConfig, stream_with_system
+from app.services.text_model import TextModelConfig, stream_with_system
 
 logger = get_logger("routers.script_writing")
 
@@ -37,8 +38,9 @@ router = APIRouter(prefix="/api/scripts", tags=["script-writing"], dependencies=
 
 MAX_EPISODES = 120
 
-# 五件套 JSON 输出上限：30 集三栏全量可达 1.2 万 token，留足余量防截断
-OUTLINE_MAX_TOKENS = LONG_FORM_MAX_TOKENS
+# 五件套 JSON 输出上限：30 集三栏全量约 1–1.5 万 token，32k 足够 60 集紧凑输出；
+# 不用 262144 大上限，防止推理模型陷入超长思考。
+OUTLINE_MAX_TOKENS = 32768
 
 # 五件套顶层组件 key：进度按「已实际输出几个」推进（真实信号，非估算）
 OUTLINE_SECTIONS = ("characters", "scenes", "beats", "episodes", "adaptation")
@@ -133,7 +135,10 @@ def _user_prompt(prompt: str, genre: str, episodes: int, minutes: int, title: st
 # ─── 路由 ─────────────────────────────────────────
 
 class ScriptCreateIn(BaseModel):
-    title: str = ""
+    title: str = Field(default="", max_length=120)
+    audience: str = "all"
+    viewpoint: str = "第三人称"
+    platform: str = ""
     prompt: str
     genre: str = ""
     episodes: int = 30
@@ -171,7 +176,8 @@ def create_script(
         description=payload.prompt.strip()[:500],
         length_type="script",
         genre=(payload.genre or "").strip(),
-        audience="all",
+        audience={"男频": "male", "女频": "female", "male": "male", "female": "female"}.get(payload.audience, "all"),
+        perspective=pov_value(payload.viewpoint) or "third",
     )
     db.add(story)
     db.flush()
@@ -199,6 +205,9 @@ def create_script(
             "minutesPerEpisode": payload.minutes_per_episode,
             "genre": payload.genre.strip(),
             "prompt": payload.prompt.strip(),
+            "platform": payload.platform.strip(),
+            "viewpoint": payload.viewpoint,
+            "audience": payload.audience,
             "sourceStoryId": payload.source_story_id,
             "sourceTitle": source_title,
         },
@@ -353,6 +362,8 @@ async def _run_outline_generation(
     minutes: int,
     title_hint: str,
     source_desc: str = "",
+    previous: dict | None = None,
+    adjust: str = "",
     emit,
 ) -> None:
     """后台任务：生成骨架五件套 → 质量门 → 落盘。
@@ -360,6 +371,8 @@ async def _run_outline_generation(
     独立于 SSE 响应运行（客户端断开也不中断），事件经 emit(event, data) 输出。
     落盘用独立 Session：请求断开后请求级 db 已关闭。
     """
+
+    params = (previous or {}).get("params") or {}
 
     async def set_progress(value: int) -> None:
         """进度锚点落库（任务中心按此显示百分比）。失败不阻塞生成。
@@ -385,7 +398,11 @@ async def _run_outline_generation(
             cfg=cfg,
             system_prompt=OUTLINE_SYSTEM_PROMPT,
             max_tokens=OUTLINE_MAX_TOKENS,
-            # 骨架五件套=创作构思(质量优先)：保留思考低强度；后台任务不阻塞用户。
+            # 骨架五件套输出长，开思考会先闷头推理数分钟、前端 0 字卡 5%。
+            # 显式关思考并设首字/空闲超时，首字秒级到达。
+            disable_reasoning=True,
+            first_token_timeout=45,
+            timeout=180,
         ):
             acc += delta
             emit("delta", delta)
@@ -399,6 +416,8 @@ async def _run_outline_generation(
         """补 params/剧名 → 确定性自愈 → 质量门校验。"""
         raw.setdefault("params", {})
         raw["params"].update({
+            **params,
+            "prompt": prompt,
             "episodes": episodes,
             "minutesPerEpisode": minutes,
             "genre": genre,
@@ -414,6 +433,15 @@ async def _run_outline_generation(
 
     # 第一次生成；上游连接中断（长输出常见）就完整重试一次
     first_prompt = _user_prompt(prompt, genre, episodes, minutes, title_hint, source_desc)
+    for key, label in (("audience", "读者"), ("viewpoint", "视角"), ("platform", "目标平台")):
+        if params.get(key):
+            first_prompt += f"\n{label}：{params[key]}"
+    if adjust and previous and not previous.get("pending"):
+        base = {key: previous.get(key) for key in ("source", *OUTLINE_SECTIONS)}
+        first_prompt += (
+            "\n以下是原骨架。仅根据作者意见修改相关字段，其他人物、情节、集序和 ID 原样保留。"
+            f"\n{json.dumps(base, ensure_ascii=False)}\n作者微调意见：{adjust}"
+        )
     try:
         acc = await run_once(first_prompt)
     except Exception as exc:
@@ -428,7 +456,7 @@ async def _run_outline_generation(
     except BadRequest:
         emit("stage", {"stage": "retrying", "text": "输出 JSON 损坏或截断，正在紧凑重试…"})
         acc = await run_once(
-            "上一版输出的 JSON 损坏或被截断。请重新输出完整五件套 JSON："
+            first_prompt + "\n上一版输出的 JSON 损坏或被截断。请重新输出完整五件套 JSON："
             "内容紧凑、所有字段齐全，一个字段都不要省略。",
         )
         data, report = finalize(_extract_json(acc))
@@ -438,7 +466,7 @@ async def _run_outline_generation(
     if not report["passed"]:
         emit("stage", {"stage": "retrying", "text": "质量门未过，按违规逐条修复重试…"})
         acc = await run_once(
-            f"上一版大纲未过质量门，违规如下：{_violations_text(report)}。"
+            first_prompt + f"\n上一版大纲：{json.dumps(data, ensure_ascii=False)}\n上一版大纲未过质量门，违规如下：{_violations_text(report)}。"
             "请只修复这些问题并重新输出完整 JSON。",
         )
         data, report = finalize(_extract_json(acc))
@@ -455,8 +483,13 @@ async def _run_outline_generation(
     emit("done", "")
 
 
+class ScriptAdjustment(BaseModel):
+    adjust: str = Field(default="", max_length=2000)
+
+
 @router.post("/{story_id}/outline/stream")
 async def stream_outline(
+    payload: ScriptAdjustment | None = None,
     story: Story = Depends(get_owned_story),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -499,6 +532,8 @@ async def stream_outline(
                     minutes=minutes,
                     title_hint=title_hint,
                     source_desc=source_desc,
+                    previous=outline,
+                    adjust=payload.adjust.strip() if payload else "",
                     emit=emit,
                 )
             except BadRequest as exc:
@@ -543,7 +578,11 @@ async def stream_episode(
     if outline.get("pending"):
         raise BadRequest("骨架尚未生成")
 
-    from app.services.script_writer import generate_episode_with_quality, script_text_to_html
+    from app.services.script_writer import episode_handoff, generate_episode_with_quality, script_text_to_html
+    from shared.plain_text import html_to_plain
+
+    previous = db.query(Chapter.novel_content).filter_by(story_id=story_id, chapter_number=ep - 1).scalar() if ep > 1 else ""
+    handoff = episode_handoff(html_to_plain(previous or ""), outline)
 
     async def gen():
         holder: dict = {}
@@ -552,11 +591,15 @@ async def stream_episode(
         async def run():
             try:
                 body, report, revised = await generate_episode_with_quality(
-                    cfg, outline, ep, payload.instruction, on_delta=queue.put_nowait,
+                    cfg, outline, ep, payload.instruction, on_delta=queue.put_nowait, anchors=handoff,
                 )
                 holder["body"], holder["report"], holder["revised"] = body, report, revised
                 # 落盘用独立 Session：客户端断开后请求级 db 已关闭；正文转 HTML + 写库
                 # 是同步重活，放线程池（这一集几千字，转义与写库都不该占事件循环）
+                # 台词未登记等提示项不阻断本集落库，避免稿纸 0 字；仅正文为空才拦截。
+                if not body.strip():
+                    holder["error"] = "本集未保存：正文为空"
+                    return
                 if body.strip():
                     await asyncio.to_thread(
                         _save_episode_body, story_id, ep, body.strip(), script_text_to_html
