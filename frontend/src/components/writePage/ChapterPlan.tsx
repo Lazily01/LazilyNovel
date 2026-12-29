@@ -102,7 +102,8 @@ export function EmptyChapterPlan({
         </p>
       ) : (
         <p>
-          {count ? '已准备好 ' + count + ' 条细纲，可编辑后再写。' : '直接开写时，懒懒会先在后台安排本章情节。'}
+          {entry.stale?.length ? '旧细纲与当前章纲尚未核对。可在细纲中核对旧稿，直接生成将重新规划。' :
+            count ? '已准备好 ' + count + ' 条细纲，可编辑后再写。' : '直接开写时，懒懒会先在后台安排本章情节。'}
         </p>
       )}
       <button
@@ -235,6 +236,13 @@ export function ChapterPlanCard({
       )}
       {ready && (
         <fieldset disabled={!!busy}>
+          {!!entry.stale?.length && !edit && !branches && (
+            <p role="status">章纲已修改或旧细纲版本未知，请重新生成，或
+              <button type="button" onClick={() => patch({ edit: entry.stale, instruction: entry.staleGuidance ?? '' })}>
+                核对旧细纲
+              </button>
+            </p>
+          )}
           {edit ? (
             <>
               <div className="plan-editor">

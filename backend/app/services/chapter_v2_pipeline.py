@@ -2058,7 +2058,7 @@ async def review_chapter_evidence(
         "summary": (summary or "未发现客观矛盾")[:200],
         "findings": findings,
         "dropped_unverified": dropped_unverified,
-        "hygiene": hygiene_warnings_for_v2(
+        "hygiene": [] if ctx.get("length_type") == "script" else hygiene_warnings_for_v2(
             body,
             target_words=ctx["target_words"],
             canon_names=ctx["canon_names"],
@@ -2226,8 +2226,19 @@ async def generate_story_branches(
             continue
         label = " ".join(str(item.get("label") or "").split())[:20] or f"方案 {idx + 1}"
         summary = " ".join(str(item.get("summary") or "").split())[:90]
-        bullets = normalize_short_outline(item.get("bullets") or [])
-        if not summary and not bullets:
+        raw = item.get("bullets") or []
+        bullets = normalize_short_outline([
+            {"text": b} if isinstance(b, str) else
+            {**b, "text": b.get("text") or b.get("content") or b.get("point") or ""}
+            for b in raw if isinstance(b, (str, dict))
+        ] if isinstance(raw, list) else [])
+        if not bullets:
+            bullets = normalize_short_outline([
+                {"tag": tag, "text": item.get(key) or ""}
+                for tag, key in (("原目标", "summary"), ("行动转折", "twist"), ("结尾状态", "ending_hook"))
+                if isinstance(item.get(key), str)
+            ])
+        if not bullets:
             continue
         branches.append({
             "id": f"br-{idx + 1}-{uuid.uuid4().hex[:6]}",

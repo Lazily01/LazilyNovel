@@ -266,7 +266,7 @@ export function useBookIndex(id: string) {
 
 // 只提示计划原句与其他章节事件的直接文字重合，不推断剧情已兑现。
 export function similarChapter(current: BookChapter, rows: BookChapter[]) {
-  const tokens = (s: string) => new Set([...s.matchAll(/(?=([\p{L}\p{N}]{5}))/gu)].map((m) => m[1]))
+  const tokens = (s: string) => new Set([...s.matchAll(/(?=([\p{L}\p{N}]{8}))/gu)].map((m) => m[1]))
   const contains = (p: string, e: string) => [...tokens(p)].find((t) => e.includes(t))
   for (const other of rows) {
     if (current === other) continue

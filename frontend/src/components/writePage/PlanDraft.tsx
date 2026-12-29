@@ -34,21 +34,22 @@ export default function PlanDraft({
   const planned = useRef(false);
   const rewrite = !!original.trim();
   useEffect(() => {
+    if (entry.revision !== revision) return;
     if (!entry.items.length && !entry.busy && !entry.error && entry.revision && !planned.current) {
       planned.current = true;
       void generate();
     }
-  }, [entry, generate]);
+  }, [entry, generate, revision]);
   // 试读期间即使后台刷新了作品记忆，也沿用点击时的细纲，不重启流。
   const [source, setSource] = useState<ReturnType<typeof draftPlan>>();
   useEffect(() => {
-    if (source || !entry.items.length || entry.busy || entry.error) return;
+    if (source || entry.revision !== revision || !entry.items.length || entry.busy || entry.error) return;
     try {
       setSource(draftPlan(storyId, n));
     } catch (err) {
       setError(errorMessage(err, '请先确认本章细纲'));
     }
-  }, [source, entry, storyId, n]);
+  }, [source, entry, storyId, n, revision]);
   useEffect(() => {
     if (!source) return;
     const controller = new AbortController();
@@ -60,6 +61,7 @@ export default function PlanDraft({
         const plan = source;
         const result = await streamV2Draft(storyId, n, {
           shortOutline: plan.items,
+          planSignature: plan.planSignature,
           guidance: plan.guidance,
           signal,
           onDelta: (delta) => {

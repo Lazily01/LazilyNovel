@@ -120,6 +120,9 @@ export interface V2StateResponse {
   source_digest?: string;
   canon_names?: string[];
   short_outline: ShortOutlineItem[];
+  plan_signature?: string;
+  stale_items?: ShortOutlineItem[];
+  stale_guidance?: string;
   guidance: string;
   upcoming_preview: string;
   review: EvidenceReviewResponse | null;
@@ -145,7 +148,7 @@ export function getV2ChapterState(
 export function saveShortOutline(
   storyId: number,
   chapterNumber: number,
-  payload: { items: ShortOutlineItem[]; guidance?: string; upcoming_preview?: string },
+  payload: { plan_signature?: string; items: ShortOutlineItem[]; guidance?: string; upcoming_preview?: string },
 ): Promise<{ ok: boolean; chapter: number; items: ShortOutlineItem[]; guidance: string; upcoming_preview: string }> {
   return request(`/api/stories/${storyId}/chapters/${chapterNumber}/short-outline`, {
     method: 'PUT',
@@ -185,6 +188,7 @@ export async function streamV2Draft(
   chapterNumber: number,
   opts: {
     shortOutline?: ShortOutlineItem[];
+    planSignature?: string;
     guidance?: string;
     targetWords?: number;
     signal?: AbortSignal;
@@ -196,6 +200,7 @@ export async function streamV2Draft(
   for await (const ev of streamSse(`/api/stories/${storyId}/chapters/${chapterNumber}/v2-draft`, {
     method: 'POST',
     body: {
+      plan_signature: opts.planSignature,
       short_outline: opts.shortOutline ?? [],
       guidance: opts.guidance ?? '',
       target_words: opts.targetWords,

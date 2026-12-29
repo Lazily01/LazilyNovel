@@ -216,3 +216,25 @@ def test_get_story_characters_falls_back_to_blueprint_when_profiles_empty():
         assert parsed["characters"][0]["speechHabit"] == "句短"
         # 只读兜底，不应偷偷写回数据库
         assert not (story.character_profiles or "").strip()
+
+
+def test_outline_change_keeps_prior_items_for_manual_review_only():
+    from app.services.blueprint_service import get_story_blueprint, save_story_blueprint
+
+    sid = _mk_user_and_story()
+    with SessionLocal() as db:
+        bp = {"length_type": "short", "acts": [{"chapters": [
+            {"number": 1, "summary": "相遇"}, {"number": 2, "summary": "灵堂"},
+        ]}]}
+        save_story_blueprint(db, sid, bp)
+        state.save_short_outline_state(db, sid, 2, [{"text": "走入灵堂"}])
+        db.commit()
+        bp = get_story_blueprint(db, sid)
+        bp["acts"][0]["chapters"][0]["summary"] = "换一个开头"
+        save_story_blueprint(db, sid, bp)
+        assert state.get_short_outline_state(db, sid, 2)["items"]
+        bp["acts"][0]["chapters"][1]["summary"] = "便利店"
+        save_story_blueprint(db, sid, bp)
+        db.commit()
+        result = state.get_short_outline_state(db, sid, 2)
+        assert not result["items"] and result["stale_items"][0]["text"] == "走入灵堂"

@@ -190,6 +190,23 @@ def annotate_findings_with_exemptions(
     return annotated
 
 
+def chapter_plan_signature(db: Session, story_id: int, chapter_number: int) -> str:
+    """只比较本章章纲。滚动游标、其他章改动都不应令本章失效。"""
+    from app.services.blueprint_service import get_story_blueprint
+    from app.services.chapter_v2_pipeline import _extract_outline_leaf, _find_blueprint_neighbors
+    from shared.models.story import Story
+
+    story = db.get(Story, story_id)
+    bp = get_story_blueprint(db, story_id) or {}
+    node, _, _ = _find_blueprint_neighbors(bp, chapter_number, bp.get("length_type") or story.length_type or "long")
+    fields = ("name", "summary", "story", "cause", "goal", "choice", "cost", "effect", "complication",
+              "purpose", "role", "pov_character", "key_events", "start_state", "end_state", "must_avoid", "suspense_hook")
+    source = {k: node[k] for k in fields if node.get(k)}
+    if not (node.get("story") or node.get("summary")):
+        source["leaf"] = _extract_outline_leaf(story, chapter_number)
+    return compute_prose_sha256(json.dumps(source, ensure_ascii=False, sort_keys=True))
+
+
 def get_short_outline_state(db: Session, story_id: int, chapter_number: int) -> dict[str, Any]:
     from app.services.chapter_v2_pipeline import normalize_short_outline
 
@@ -197,6 +214,10 @@ def get_short_outline_state(db: Session, story_id: int, chapter_number: int) -> 
     if row is None:
         return {"items": [], "guidance": "", "upcoming_preview": ""}
     payload = _safe_load_payload(row.payload)
+    if payload.get("items") and payload.get("plan_signature") != chapter_plan_signature(db, story_id, chapter_number):
+        # 旧版未附章纲的记录也保留，让作者核对后显式重用，不能直接拿来写章。
+        return {"items": [], "guidance": "", "upcoming_preview": "",
+                "stale_items": normalize_short_outline(payload["items"]), "stale_guidance": payload.get("guidance", "")}
     return {
         "items": normalize_short_outline(payload.get("items") or []),
         "guidance": str(payload.get("guidance") or "")[:800],
@@ -221,6 +242,7 @@ def save_short_outline_state(
     next_preview = prev["upcoming_preview"] if upcoming_preview is None else str(upcoming_preview or "")[:1200]
     payload = {
         "items": cleaned,
+        "plan_signature": chapter_plan_signature(db, story_id, chapter_number),
         "guidance": next_guidance,
         "upcoming_preview": next_preview,
     }
@@ -394,7 +416,10 @@ def get_v2_chapter_state(db: Session, story_id: int, chapter_number: int) -> dic
         "chapter_id": ch.id if ch is not None else None,
         "source_digest": source_digest,
         "canon_names": canon_names,
+        "plan_signature": chapter_plan_signature(db, story_id, chapter_number),
         "short_outline": outline["items"],
+        "stale_items": outline.get("stale_items", []),
+        "stale_guidance": outline.get("stale_guidance", ""),
         "guidance": outline["guidance"],
         "upcoming_preview": outline["upcoming_preview"],
         "review": review,

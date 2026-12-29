@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { MoreVerticalIcon, AlertTriangleIcon, PencilIcon } from "lucide-react"
 import type { EntityProfile, EntityType, EntitySummary, PersonProfile } from "@/api/types"
 import {
@@ -54,6 +54,8 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
   const [mergeOpen, setMergeOpen] = useState(false)
   const [splitOpen, setSplitOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
+  const [addAliasOpen, setAddAliasOpen] = useState(false)
+  const [aliasInput, setAliasInput] = useState("")
   const [newName, setNewName] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -69,7 +71,9 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [splitDest, setSplitDest] = useState<string>("") // "" => new independent entity
 
+  const selection = useRef(0)
   const reset = useCallback(() => {
+    selection.current++
     setError(null)
     setBusy(false)
     setTarget(null)
@@ -80,6 +84,29 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
     setSplitDest("")
     setNewName("")
   }, [profile.name])
+
+  async function doAddAlias() {
+    const alias = aliasInput.trim()
+    if (!alias || alias === profile.name) return
+    setBusy(true)
+    setError(null)
+    try {
+      // 读已有手工合并成员，与新别名取并集后 upsert，避免多次添加互相覆盖
+      const { overrides } = await listEntityOverrides(novelId)
+      const priorMembers = overrides
+        .filter((o) => o.override_type === "alias_merge" && (o.override_json?.canonical === profile.name || (o.override_json?.members as string[] | undefined)?.includes(profile.name)))
+        .flatMap((o) => (o.override_json?.members as string[] | undefined) ?? [])
+      const members = Array.from(new Set([profile.name, ...priorMembers, ...personAliases.map((a) => a.name), alias]))
+      await mergeAliases(novelId, members, profile.name)
+      setAddAliasOpen(false)
+      setAliasInput("")
+      reset()
+      onChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "添加别名失败")
+      setBusy(false)
+    }
+  }
 
   async function doRename() {
     const to = newName.trim()
@@ -114,17 +141,20 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
   // On target selection, pull the target's aliases so the merge member set is
   // complete (the alias map is flat — every name must be listed explicitly).
   async function selectTarget(t: EntitySummary) {
+    const token = ++selection.current
+    setMergeMembers([])
     setTarget(t)
     setError(null)
     try {
       const tp = (await fetchEntityProfile(novelId, t.name, t.type)) as unknown as EntityProfile
+      if (token !== selection.current) return
       const members = Array.from(
         new Set([profile.name, ...aliasNames(profile), t.name, ...aliasNames(tp)]),
       )
       setMergeMembers(members)
       setCanonical(profile.name)
     } catch {
-      setMergeMembers([profile.name, ...aliasNames(profile), t.name])
+      if (token === selection.current) setError("未能读取目标档案，请返回重试")
     }
   }
 
@@ -206,11 +236,14 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-xs" aria-label="编辑实体">
+          <Button variant="ghost" size="icon-xs" aria-label="编辑实体" title="改名、合并或拆分别名">
             <MoreVerticalIcon className="size-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="z-[130]">
+          <DropdownMenuItem onClick={() => { reset(); setAliasInput(""); setAddAliasOpen(true) }}>
+            添加别名…
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => { reset(); setNewName(profile.name); setRenameOpen(true) }}>
             改名…
           </DropdownMenuItem>
@@ -235,7 +268,7 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
 
       {/* ── Merge dialog ── */}
       <Dialog open={mergeOpen} onOpenChange={(o) => { setMergeOpen(o); if (!o) reset() }}>
-        <DialogContent>
+        <DialogContent aboveDrawer>
           <DialogHeader>
             <DialogTitle>合并「{profile.name}」到另一个实体</DialogTitle>
           </DialogHeader>
@@ -267,7 +300,7 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
           ) : (
             <div className="space-y-3 text-sm">
               <p>
-                把 <b>{profile.name}</b> 与 <b>{target.name}</b> 合并，共 {mergeMembers.length} 个别名：
+                把 <b>{profile.name}</b> 与 <b>{target.name}</b> 合并，{mergeMembers.length ? "共 " + mergeMembers.length + " 个名称" : "正在读取别名…"}
               </p>
               <p className="text-muted-foreground max-h-20 overflow-y-auto">
                 {mergeMembers.join(" · ")}
@@ -296,12 +329,39 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
 
           <DialogFooter>
             {target && (
-              <Button variant="ghost" size="sm" onClick={() => setTarget(null)} disabled={busy}>
+              <Button variant="ghost" size="sm" onClick={reset} disabled={busy}>
                 返回
               </Button>
             )}
-            <Button size="sm" onClick={doMerge} disabled={!target || busy}>
+            <Button size="sm" onClick={doMerge} disabled={!target || mergeMembers.length < 2 || busy}>
               {busy ? "合并中…" : "确认合并"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Add alias dialog ── */}
+      <Dialog open={addAliasOpen} onOpenChange={(o) => { setAddAliasOpen(o); if (!o) setAliasInput("") }}>
+        <DialogContent aboveDrawer>
+          <DialogHeader>
+            <DialogTitle>给「{profile.name}」添加别名</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 text-sm">
+            <p className="text-muted-foreground text-xs">
+              例如正文里常叫「老程」「小秋」，添加后人物档案、关系图与一致性检查都会认得这个名字。
+            </p>
+            <Input
+              value={aliasInput}
+              onChange={(e) => setAliasInput(e.target.value)}
+              placeholder="输入别名，如：老程"
+              autoFocus
+              onKeyDown={(e) => { if (e.key === "Enter" && aliasInput.trim()) void doAddAlias() }}
+            />
+          </div>
+          {error && <p className="text-destructive text-sm">{error}</p>}
+          <DialogFooter>
+            <Button size="sm" onClick={doAddAlias} disabled={busy || !aliasInput.trim() || aliasInput.trim() === profile.name}>
+              {busy ? "添加中…" : "确认添加"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -309,7 +369,7 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
 
       {/* ── Rename dialog ── */}
       <Dialog open={renameOpen} onOpenChange={(o) => { setRenameOpen(o); if (!o) reset() }}>
-        <DialogContent>
+        <DialogContent aboveDrawer>
           <DialogHeader>
             <DialogTitle>给「{profile.name}」改名</DialogTitle>
           </DialogHeader>
@@ -340,7 +400,7 @@ export function AliasEditControls({ novelId, profile, onChanged, onNavigate }: P
 
       {/* ── Split dialog ── */}
       <Dialog open={splitOpen} onOpenChange={(o) => { setSplitOpen(o); if (!o) reset() }}>
-        <DialogContent>
+        <DialogContent aboveDrawer>
           <DialogHeader>
             <DialogTitle>管理「{profile.name}」的别名</DialogTitle>
           </DialogHeader>

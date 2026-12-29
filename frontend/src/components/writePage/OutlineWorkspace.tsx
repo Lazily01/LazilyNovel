@@ -1,3 +1,4 @@
+import { useAssistantStore } from './assistantStore';
 import { ChapterPlanCard } from './ChapterPlan';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -113,6 +114,7 @@ export default function OutlineWorkspace({startChapter,storyId,title,bp,bible,to
       if (result.version==null) throw new Error('保存未返回版本，请重新打开大纲核对');
       setUndo(restoring?undefined:bp);
       onChange({...candidate,version:result.version});
+      useAssistantStore.getState().bumpBlueprintRevision();
       toast.success(restoring?'已撤销上次大纲修改':'大纲已保存，正文未改动');
       return true;
     } catch (err) {

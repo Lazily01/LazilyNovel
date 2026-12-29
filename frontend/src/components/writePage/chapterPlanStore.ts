@@ -17,6 +17,9 @@ type Plan = {
 };
 type Entry = Plan & {
   revision?: string;
+  planSignature?: string;
+  stale?: ShortOutlineItem[];
+  staleGuidance?: string;
   busy?: '读取' | '保存' | '生成' | '推演';
   error?: string;
   branches?: BranchCard[];
@@ -52,6 +55,10 @@ export function useChapterPlan(storyId: number, n: number, revision: string) {
       const state = await getV2ChapterState(storyId, n);
       return {
         revision,
+        branches: undefined,
+        planSignature: state.plan_signature,
+        stale: state.stale_items,
+        staleGuidance: state.stale_guidance,
         items: state.short_outline?.slice(0, 6) ?? [],
         guidance: state.guidance || '',
         upcoming_preview: state.upcoming_preview || '',
@@ -73,11 +80,13 @@ export function useChapterPlan(storyId: number, n: number, revision: string) {
   const save = (items: ShortOutlineItem[]) =>
     run('保存', async () => {
       const result = await saveShortOutline(storyId, n, {
+        plan_signature: entry.planSignature,
         items: items.map((it) => ({ ...it, text: it.text.trim() })).filter((it) => it.text),
         guidance,
       });
       if (!result.ok) throw new Error('保存失败，请重试');
       return {
+        stale: undefined,
         items: result.items,
         guidance: result.guidance,
         upcoming_preview: result.upcoming_preview,
@@ -91,6 +100,7 @@ export function useChapterPlan(storyId: number, n: number, revision: string) {
       const result = await generateShortOutline(storyId, n, guidance.trim());
       if (!result.items?.length) throw new Error('没有生成有效细纲，请重试');
       return {
+        stale: undefined,
         items: result.items.slice(0, 6),
         guidance: guidance.trim(),
         upcoming_preview: result.upcoming_preview || '',
@@ -115,5 +125,5 @@ export function draftPlan(storyId: number, n: number) {
   if (!entry?.revision || entry.busy || entry.error) throw new Error('请先打开细纲，确认已加载并保存成功');
   if (entry.edit || entry.instruction !== undefined || entry.branches)
     throw new Error('请先完成细纲编辑或确认走向');
-  return { items: entry.items, guidance: entry.guidance };
+  return { items: entry.items, guidance: entry.guidance, planSignature: entry.planSignature };
 }

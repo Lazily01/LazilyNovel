@@ -72,7 +72,36 @@ def _seed_key(seed: str, text: str) -> str:
     return ""
 
 
-def _character_matches(bp: dict, chapters: list[dict], texts: dict[int, str]):
+def _manual_aliases(db: Session, story_id: int) -> dict[str, list[str]]:
+    """按照档案的操作顺序应用手动合并、拆分和改名，不猜测同名人物。"""
+    from shared.models.analyzer import AnalyzerEntityOverride as Edit
+
+    mapping = {}
+    edits = db.query(Edit).filter(Edit.novel_id == str(story_id), Edit.override_type.in_(
+        ("alias_merge", "alias_split", "entity_rename"))).order_by(Edit.created_at, Edit.id)
+    for row in edits.all():
+        data = row.override_json or {}
+        if row.override_type == "alias_merge":
+            target = data.get("canonical")
+            members = data.get("members") or []
+        elif row.override_type == "alias_split":
+            target = data.get("to")
+            members = data.get("aliases") or []
+        else:
+            target = data.get("to")
+            members = [row.override_key, *(k for k, v in mapping.items() if v == row.override_key)]
+        for member in members:
+            if target and member != target:
+                mapping[member] = target
+            else:
+                mapping.pop(member, None)
+    result = {}
+    for alias, target in mapping.items():
+        result.setdefault(target, []).append(alias)
+    return result
+
+
+def _character_matches(bp: dict, chapters: list[dict], texts: dict[int, str], manual=None):
     aliases = bp.get("aliases") or {}
     roster = {}
     for c in bp.get("characters_state") or []:
@@ -80,7 +109,7 @@ def _character_matches(bp: dict, chapters: list[dict], texts: dict[int, str]):
         if not name:
             continue
         names = roster.setdefault(name, {name})
-        for source in (c.get("aliases"), aliases.get(name) if isinstance(aliases, dict) else None):
+        for source in ((manual or {}).get(name), c.get("aliases"), aliases.get(name) if isinstance(aliases, dict) else None):
             if isinstance(source, list):
                 names.update(a.strip() for a in source if isinstance(a, str) and a.strip())
 
@@ -100,9 +129,13 @@ def _character_matches(bp: dict, chapters: list[dict], texts: dict[int, str]):
 
         evidence = matches(pattern)
         candidate = ""
-        if not evidence and len(name) >= 4:
-            for size in (3, 2):
-                short = name[-size:]
+        if not evidence and len(name) >= 2:
+            options = [name[-3:], name[-2:]] if len(name) >= 4 else []
+            if len(name) in (2, 3):
+                options += [prefix + name[-1] for prefix in ("小", "阿")]
+            for short in options:
+                if short == name:
+                    continue
                 if not re.fullmatch(r"[一-鿿]+", short) or short in _SEED_STOP_BIGRAMS:
                     continue
                 if any(short in a for other, terms in roster.items() if other != name for a in terms):
@@ -194,11 +227,18 @@ def build_health_report(db: Session, story_id: int) -> dict:
 
     # ── 角色消失：蓝图人物名 × 章节正文文本匹配最近出场 ──
     characters: list[dict] = []
-    for name, candidate, evidence in _character_matches(bp, chapters_with_text, texts):
+    bible = story_service.get_story_bible(db, story_id) or {}
+    introductions = {c.get("name"): int(c["intro_chapter"])
+                     for c in [*(bible.get("supporting_cast") or []), *(bp.get("characters_state") or [])]
+                     if isinstance(c, dict) and str(c.get("intro_chapter") or "").isdigit()}
+    manual = _manual_aliases(db, story_id)
+    for name, candidate, evidence in _character_matches(bp, chapters_with_text, texts, manual):
         last = evidence[-1]["number"] if evidence and not candidate else 0
         # “未出场 N 章”只数实际已写的章节；编号缺口另在 gaps 分区报告。
         gap = sum(number > last for number in written_numbers)
-        if candidate:
+        if not last and introductions.get(name, 0) > latest_written_number:
+            level, label = "blue", f"计划第{introductions[name]}章出场"
+        elif candidate:
             level, label = "yellow", f"可能使用了简称 · {len(evidence)} 章提及"
         elif not written:
             level, label = "blue", "暂无正文可核对"

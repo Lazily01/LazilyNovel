@@ -149,7 +149,7 @@ function PersonDetail({
             onClick={() => (idx < 0 ? open(r.other_person, "person") : select(r.other_person))}
           >
             <span className="avatar" style={tone(idx)}>
-              {r.other_person.slice(-1)}
+              {r.other_person.slice(0, 1)}
             </span>
             <span className="grow">
               <b>{r.other_person}</b>
@@ -191,7 +191,7 @@ function PersonDetail({
     <div className="pbody">
       <div className="hero-person">
         <div className="seal" style={tone(persons.indexOf(summary))}>
-          {name.slice(-1)}
+          {name.slice(0, 1)}
         </div>
         <div>
           <h1>
@@ -415,7 +415,7 @@ export default function PersonHubPage() {
                 {list.map((p) => (
                   <button key={p.name} className={p === current ? "active" : ""} onClick={() => select(p.name)}>
                     <span className="avatar" style={tone(persons.indexOf(p))}>
-                      {p.name.slice(-1)}
+                      {p.name.slice(0, 1)}
                     </span>
                     <span className="grow">
                       <b>{p.name}</b>

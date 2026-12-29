@@ -182,12 +182,13 @@ export function useStoryNavigation(): StoryNavigation {
 
   // state→URL：当前章变化时在渲染后同步 URL（可分享/刷新不丢）。
   // 幂等（同章不重复写），与 URL→state 的同步 effect 互不触发。
-  const lastPersistedIdRef = useRef<number | null>(null);
+  const lastPersistedChapter = useRef<string | null>(null);
   useEffect(() => {
     const ch = chapters[currentIdx];
     if (!ch) return;
-    if (lastPersistedIdRef.current === ch.id) return;
-    lastPersistedIdRef.current = ch.id;
+    const key = String(ch.id) + ':' + ch.chapter_number;
+    if (lastPersistedChapter.current === key) return;
+    lastPersistedChapter.current = key;
     persistSelectedChapter(ch);
   }, [chapters, currentIdx, persistSelectedChapter]);
 

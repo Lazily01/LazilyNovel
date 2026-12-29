@@ -29,6 +29,7 @@ from app.services.chapter_v2_pipeline import (
 from app.services.prose_hygiene_lint import scan_prose_slop
 from app.services.chapter_v2_state import (
     add_chapter_exemption,
+    chapter_plan_signature,
     compute_prose_sha256,
     get_v2_chapter_state,
     remove_chapter_exemption,
@@ -43,6 +44,7 @@ class ShortOutlineIn(BaseModel):
 
 
 class ShortOutlineSaveIn(BaseModel):
+    plan_signature: str | None = None
     items: list[dict] = Field(default_factory=list)
     guidance: str | None = None
     upcoming_preview: str | None = None
@@ -87,6 +89,7 @@ class CharacterVoicesSaveIn(BaseModel):
 
 
 class V2DraftIn(BaseModel):
+    plan_signature: str | None = None
     short_outline: list[dict] = Field(default_factory=list)
     guidance: str = ""
     target_words: int | None = Field(default=None, ge=500, le=20_000)
@@ -122,6 +125,10 @@ def save_short_outline_endpoint(
     db: Session = Depends(get_db),
 ):
     """持久化作者编辑后的写前短细纲（复用 analysis_results，零迁移）。"""
+    if body.plan_signature and body.plan_signature != chapter_plan_signature(db, story.id, chapter_number):
+        from app.exceptions import Conflict
+
+        raise Conflict("章纲已变化，请重新打开本章核对细纲")
     saved = save_short_outline_state(
         db,
         story.id,
@@ -144,8 +151,14 @@ async def generate_short_outline_endpoint(
 ):
     """生成 3~6 条可编辑写前短细纲并持久化（优先走「节拍规划」任务模型路由）。"""
     cfg = get_text_config_for_task(user, db, task=TASK_BEATS)
+    signature = chapter_plan_signature(db, story.id, chapter_number)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
     items = await generate_short_outline(ctx, cfg, guidance=body.guidance)
+    db.expire_all()
+    if signature != chapter_plan_signature(db, story.id, chapter_number):
+        from app.exceptions import Conflict
+
+        raise Conflict("章纲已经修改，请按最新章纲重新生成细纲")
     save_short_outline_state(
         db,
         story.id,
@@ -195,6 +208,10 @@ async def stream_v2_draft_endpoint(
     """精简规则单次流式直出整章正文（优先走「正文写作」任务模型路由，携带该模型专属避坑备忘）。"""
     cfg = get_text_config_for_task(user, db, task=TASK_WRITE)
     ctx = await load_v2_chapter_context_async(db, story.id, chapter_number)
+    if body.plan_signature and body.plan_signature != chapter_plan_signature(db, story.id, chapter_number):
+        from app.exceptions import Conflict
+
+        raise Conflict("章纲已变化，请重新打开本章核对细纲")
     target_words = body.target_words or ctx["target_words"]
     planner = None
     if scene_draft.enabled(ctx) and not body.short_outline:

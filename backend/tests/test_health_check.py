@@ -53,7 +53,9 @@ class _FakeDb:
         self._wc = word_count
 
     def query(self, model):
-        return _FakeQuery(self._chapters)
+        if model is health_check.Chapter:
+            return _FakeQuery(self._chapters)
+        return _FakeQuery([])
 
 
 def _bp_with(story: str | None = None) -> dict:

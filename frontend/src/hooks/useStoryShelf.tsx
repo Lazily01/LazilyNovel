@@ -244,6 +244,7 @@ export function useStoryShelf(
     onExportTxt: handleExportTxt,
     onCover: (id: number) => {
       setUploadingCover(id);
+      toast.info("请选择封面图片，取消选择会保留原封面");
       coverFileRef.current?.click();
     },
   };

@@ -176,7 +176,7 @@ export function OverviewDesk({
                     key={p.name}
                     onClick={() => nav("/persons/" + id + "?person=" + encodeURIComponent(p.name))}
                   >
-                    <span className="avatar">{p.name.slice(-1)}</span>
+                    <span className="avatar">{p.name.slice(0, 1)}</span>
                     <span className="grow">
                       <span className="meta">
                         <b>{p.name}</b>

@@ -326,6 +326,7 @@ export interface GenOutlinePayload {
   viewpoint: string;
   word_count: number;
   adjust: string;
+  previous_plan?: object;
   platform: string;
   golden_finger: string;
   reference_work: string;

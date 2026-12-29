@@ -122,13 +122,28 @@ async def search_character(ctx: RunContext[_ConvDeps], name: str = "") -> str:
         )
         if not profile:
             return f"作品记忆中未找到角色「{name}」。"
-        props = profile.get("properties", {}) or {}
+        props = dict(profile.get("properties") or {})
+        if not props.get("personality") or not props.get("motivation"):
+            from app.core.database import SessionLocal
+            from app.services.story_service import get_story_bible
+
+            with SessionLocal() as db:
+                bible = get_story_bible(db, ctx.deps.story_id) or {}
+            cards = [bible.get("protagonist"), *(bible.get("supporting_cast") or [])]
+            card = next((c for c in cards if isinstance(c, dict) and c.get("name") == match["name"]), {})
+            for field in ("personality", "motivation"):
+                value = card.get(field) or (card.get("desire") if field == "motivation" else None)
+                if not props.get(field) and value:
+                    props[field] = f"{str(value)[:200]}（人物卡设定，并非已发生事件）"
         lines = [
             f"角色：{profile.get('name', name)}",
             f"性格：{props.get('personality') or '未知'}",
             f"动机：{props.get('motivation') or '未知'}",
             f"当前状态：{props.get('current_state') or '未知'}",
         ]
+        if profile.get("author_settings"):
+            lines.insert(1, "作者全书永久设定（与旧记录冲突时优先，不可推断先后变化）：" +
+                         "；".join(str(v) for v in profile["author_settings"])[:600])
         rels = profile.get("relationships") or []
         if rels:
             lines.append("关系：")
