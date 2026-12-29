@@ -418,7 +418,7 @@ export default function WritePage({
     onDisable: () => setInlineCompleteEnabled(false),
   });
 
-  const aiCard = useAICard({ editorRef, lastPMSelectionRef, aiWriter, storyId: story.id, onMissingKey });
+  const aiCard = useAICard({ editorRef, lastPMSelectionRef, aiWriter, storyId: story.id, chapterId: currentId, onMissingKey });
 
   const { recall: writingRecall, loading: recallLoading, reset: resetRecall } = useWritingRecall({
     editor: editorInstance,
@@ -433,7 +433,7 @@ export default function WritePage({
     resetRecall();
   }, [inlineCleanup, aiCard.resetAIState, resetRecall]);
 
-  const { debouncedSave, restoreDraft, switchChapter, saveNow, adoptPreview } = useChapterSwitch({
+  const { debouncedSave, restoreDraft, switchChapter, saveNow, adoptPreview, acceptRestoredVersion } = useChapterSwitch({
     editorRef, currentIdRef, editorContentChapterIdRef, editorScrollRef,
     setCurrentId, setChapters,
     chapters,
@@ -942,6 +942,20 @@ export default function WritePage({
     setHighlightQuote({ text: quote, nonce: highlightNonceRef.current });
   }, []);
 
+  const handleInsertReplyRef = useRef<((text: string) => void) | null>(null);
+  handleInsertReplyRef.current = (text: string) => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed || !text.trim()) return;
+    const paras = text.trim().split(/\n+/).map((p) => p.trim()
+      .replace(/^#{1,6}\s+/, '').replace(/^>\s*/, '').replace(/^[-*•]\s+/, '').replace(/^\d+[.、)]\s+/, '')
+      .replace(/\*\*/g, '').replace(/`/g, ''))
+      .filter((p) => p && !/^(原理|分析|说明|核心|小[结结]|综上)/.test(p) || p.length > 25)
+      .map((p) => p.replace(/([。！？!?])\1+/g, '$1'));
+    ed.chain().focus().insertContentAt(ed.state.doc.content.size, paras.map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`).join('')).run();
+    void saveNow();
+    toast.success('已插入到当前正文末尾并保存');
+  };
+
   const handleApplyParagraphDiff = useCallback((before: string, after: string): boolean => {
     const ed = editorRef.current;
     if (!ed || ed.isDestroyed) return false;
@@ -1016,6 +1030,7 @@ export default function WritePage({
       },
       onLocateQuote: handleLocateQuote,
       onApplyParagraphDiff: handleApplyParagraphDiff,
+      onInsertReply: (text) => { handleInsertReplyRef.current?.(text); },
       onOpenCharacters: characterCRUD.handleOpenCharacterList,
       onMemoryCorrected: () => setGraphRefreshKey((k) => k + 1),
       onStyleTemplateChanged: (id: number | null) => setStyleTemplateId(id),
@@ -1144,7 +1159,7 @@ export default function WritePage({
               inlineWaitText={inlineWaitText}
               batchStatus={batchStatus}
               vibeVisible={
-                !vibeConfirmed
+                unit === '章' && !vibeConfirmed
                 && !aiCard.aiBusy
                 && writtenChaptersCount <= 3
                 && currentChapter.chapter_number === 1
@@ -1164,6 +1179,21 @@ export default function WritePage({
               onEditorReady={handleEditorReady}
               onEditorUpdate={handleEditorUpdate}
               onContentSwitched={handleContentSwitched}
+              beforeRestore={async () => {
+                if (aiCard.aiBusy || blocked || currentIdRef.current !== currentChapter.id) {
+                  toast.info('请先完成本章编辑或处理未保存内容');
+                  return false;
+                }
+                return saveState === 'saved' && !debouncedSave.isPending() || await saveNow();
+              }}
+              onHistoryRestored={(id, html) => {
+                const words = acceptRestoredVersion(id, html);
+                if (words !== undefined) {
+                  setWordCount(words);
+                  setEditorReloadKey(k => k + 1);
+                  setGraphRefreshKey(k => k + 1);
+                }
+              }}
               onAiCardReplace={aiCard.handleAiCardReplace}
               onAiCardInsertAfter={aiCard.handleAiCardInsertAfter}
               onAiCardClose={aiCard.closeAiCard}

@@ -22,15 +22,19 @@ import {
 import {
   createNextChapter,
   deleteChapter,
+  getChapter,
   listChapterRevisions,
+  listChapters,
   restoreChapterRevision,
   saveChapterContent,
 } from '../../../lib/api/chapters';
 import { errorMessage } from '../../../lib/errors';
 import { getVersion, observeVersion } from '../contentVersions';
+import { useAssistantStore } from '../assistantStore';
 import type { AiWriteInfo, ChatArtifact, ChatQuote, ToolStep } from './types';
-import { stripMarkdownHeadings, textToHtml } from './utils';
+import { looksLikeProseDraft, stripMarkdownHeadings, textToHtml } from './utils';
 import { createSmoothStreamRevealer, type SmoothStreamRevealer } from './smoothStream';
+import { dedupeRepeatedQuestion } from './MessageBubble';
 
 interface UseChatSendOptions {
   getEndpointId?: () => number | undefined;
@@ -73,6 +77,20 @@ export interface UseChatSendResult {
   handleUndoWrite: () => Promise<void>;
   handleSaveNew: (artifactId: number) => Promise<void>;
   handleAppendToCurrent: (artifactId: number) => Promise<void>;
+  handleWriteToChapter: (artifactId: number) => Promise<void>;
+}
+
+function draftKey(chapterNumber: number | undefined, text: string): string {
+  return `${chapterNumber ?? 'none'}:${text.length}:${text.slice(0, 40)}`;
+}
+
+/** 剧本节拍（场次/△动作/台词）每行独立成 <p>，不能像小说散文那样按空行并段。 */
+export function draftBodyToHtml(text: string, unit: string): string {
+  const clean = stripMarkdownHeadings(text);
+  if (unit !== '集') return textToHtml(clean);
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const lines = clean.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lines.length ? lines.map((l) => `<p>${esc(l)}</p>`).join('') : '<p></p>';
 }
 
 export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
@@ -94,15 +112,20 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     onMessageAccepted,
     getEndpointId,
   } = opts;
+  const unit = useAssistantStore.getState().session.storyId === storyId && useAssistantStore.getState().session.isScript
+    ? '集' : '章';
 
   const [sending, setSending] = useState(false);
   const [toolStatus, setToolStatus] = useState('');
   const [toolSteps, setToolSteps] = useState<ToolStep[]>([]);
   const [artifacts, setArtifacts] = useState<ChatArtifact[]>([]);
+  // 已被采纳写入/追加/丢弃过的草稿指纹：刷新或 resume 重新扫描 tool_events 时不再冒回来
+  const settledDraftsRef = useRef<Set<string>>(new Set());
   const retainToolDrafts = useCallback((tools: ConversationTurn['tool_events']) => {
     for (const tool of tools) {
       const draft = tool.draft;
       if (!draft?.text.trim()) continue;
+      if (settledDraftsRef.current.has(draftKey(draft.chapter_number, draft.text))) continue;
       setArtifacts((prev) => prev.some((artifact) => artifact.kind === 'draft'
         && artifact.targetChapterNumber === draft.chapter_number && artifact.text === draft.text)
         ? prev : [...prev, { id: Date.now() + Math.random(), kind: 'draft', text: draft.text, targetChapterNumber: draft.chapter_number, reason: draft.reason }]);
@@ -130,7 +153,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
 
   const send = useCallback(
     async (override?: string) => {
-      const trimmed = (override ?? '').trim();
+      const trimmed = dedupeRepeatedQuestion(override ?? '');
       if (!trimmed || sendingRef.current) return false;
       const requestToken = ++requestTokenRef.current;
       const requestStoryId = storyIdRef.current;
@@ -167,6 +190,11 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
         }
       }
       if (!isCurrentRequest()) return false;
+      if (stopRequestedRef.current) {
+        sendingRef.current = false;
+        setSending(false);
+        return false;
+      }
       const userMsg: ConversationMessage = {
         id: -Date.now(),
         role: 'user',
@@ -230,7 +258,10 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
         activeTurnRef.current = turn.id;
         onQuoteSent();
         onMessageAccepted?.(trimmed);
-        if (stopRequestedRef.current) await stopConversationTurn(turn.id);
+        if (stopRequestedRef.current) {
+          ctrl.abort();
+          void stopConversationTurn(turn.id).catch((err) => toast.error(errorMessage(err, '停止任务失败')));
+        }
         for await (const ev of streamConversationTurnLive(turn, ctrl.signal, (reconnecting) => {
           if (isCurrentRequest()) setToolStatus(reconnecting ? '连接中断，正在重新连接…' : '');
         })) {
@@ -337,7 +368,8 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
             setToolStatus('');
             collected = ev.data || collected;
             revealer.setTarget(collected);
-            if (ev.suggestSave && collected.trim()) {
+            // 排除模型写给作者的「未落库说明/操作建议」等非正文长文本，避免误生成可入库草稿卡
+            if (ev.suggestSave && looksLikeProseDraft(collected)) {
               setArtifacts((prev) => [
                 ...prev,
                 { id: Date.now() + Math.random(), kind: 'draft', text: collected.trim() },
@@ -555,7 +587,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
         } else if (ev.event === 'reply_snapshot' || ev.event === 'done') {
           collected = ev.data;
           revealer.setTarget(collected);
-          if (ev.event === 'done' && ev.suggestSave && collected.trim()) {
+          if (ev.event === 'done' && ev.suggestSave && looksLikeProseDraft(collected)) {
             setArtifacts((prev) => [...prev, { id: Date.now() + Math.random(), kind: 'draft', text: collected.trim() }]);
           }
         } else if (ev.event === 'cancelled') {
@@ -566,7 +598,8 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
         }
       }
     } catch (err) {
-      if (!ctrl.signal.aborted) {
+      if (ctrl.signal.aborted) cancelled = true;
+      else {
         failed = true;
         toast.error(errorMessage(err, '恢复对话失败'));
       }
@@ -582,6 +615,7 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
       revealer.cancel();
       return;
     }
+    cancelled ||= ctrl.signal.aborted;
     await revealer.finish(
       collected || (cancelled ? '（已停止生成）' : failed ? '（AI 回复失败）' : turn.reply),
     );
@@ -604,8 +638,11 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
 
   const stop = () => {
     stopRequestedRef.current = true;
+    revealRef.current?.cancel();
     const turnId = activeTurnRef.current;
+    // 创建请求完成前仍需取得 turnId，避免留下无法停止的后台任务。
     if (turnId != null) {
+      streamCtrlRef.current?.abort();
       void stopConversationTurn(turnId).catch((err) => toast.error(errorMessage(err, '停止任务失败')));
     }
   };
@@ -629,7 +666,11 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
   }, []);
 
   const dismissDraft = useCallback((id: number) => {
-    setArtifacts((prev) => prev.filter((a) => a.id !== id));
+    setArtifacts((prev) => {
+      const target = prev.find((a) => a.id === id && a.kind === 'draft');
+      if (target && target.kind === 'draft') settledDraftsRef.current.add(draftKey(target.targetChapterNumber, target.text));
+      return prev.filter((a) => a.id !== id);
+    });
   }, []);
 
   // ── 撤销最近一次 AI 写入（最新章节工件）──
@@ -666,10 +707,19 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     onChaptersChanged?.(info);
   };
 
-  // ── 草稿工件：保存为新章节 ──
+  const markDraftSettled = (id: number, targetChapterNumber: number | undefined, text: string) => {
+    settledDraftsRef.current.add(draftKey(targetChapterNumber, text));
+    setArtifacts((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  // ── 草稿工件：保存为新章节（仅无明确目标章号的通用草稿可用，防短剧错存成第61集） ──
   const handleSaveNew = async (artifactId: number) => {
     const draft = artifacts.find((a) => a.id === artifactId && a.kind === 'draft');
     if (!draft || draft.kind !== 'draft') return;
+    if (draft.targetChapterNumber != null) {
+      toast.info(`这份草稿属于第${draft.targetChapterNumber}${unit}，请点「写入第${draft.targetChapterNumber}${unit}」`);
+      return;
+    }
     const reply = stripMarkdownHeadings(draft.text);
     let createdId: number | null = null;
     try {
@@ -684,8 +734,8 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
         )
         : await saveChapterContent(ch.id, textToHtml(reply));
       observeVersion(ch.id, saved.content_version);
-      setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
-      toast.success(`已保存为第${ch.chapter_number}章`);
+      markDraftSettled(artifactId, draft.targetChapterNumber, draft.text);
+      toast.success(`已保存为第${ch.chapter_number}${unit}`);
     } catch (err) {
       // 建章成功但写入正文失败：清理孤儿章，避免空章节残留
       if (createdId != null) {
@@ -696,43 +746,78 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     onChaptersChanged?.();
   };
 
+  // ── 草稿工件：写入草稿原本对应的第 N 章 / 第 N 集 ──
+  const handleWriteToChapter = async (artifactId: number) => {
+    const draft = artifacts.find((a) => a.id === artifactId && a.kind === 'draft');
+    if (!draft || draft.kind !== 'draft') return;
+    const targetNum = draft.targetChapterNumber ?? currentChapterNumber;
+    if (targetNum == null) {
+      toast.error('无法确定要写入的章节号');
+      return;
+    }
+    try {
+      const chapters = await listChapters(storyId);
+      const target = chapters.find((c) => c.chapter_number === targetNum);
+      if (!target) {
+        toast.error(`找不到第${targetNum}${unit}`);
+        return;
+      }
+      const fresh = await getChapter(target.id);
+      observeVersion(fresh.id, fresh.content_version);
+      const serverPlain = (fresh.novel_content ?? '').replace(/<[^>]+>/g, '').trim();
+      const editorText = currentChapterId === fresh.id ? (getChapterContent?.() ?? '').replace(/<[^>]+>/g, '').trim() : '';
+      const hasExisting = Boolean(serverPlain || editorText);
+      const nextHtml = draftBodyToHtml(draft.text, unit);
+      if (hasExisting && !window.confirm(`第 ${targetNum} ${unit}已有正文。点「确定」用这份草稿覆盖原正文（原稿会自动保留历史版本），点「取消」放弃本次写入。`)) {
+        return;
+      }
+      const saved = await saveChapterContent(fresh.id, nextHtml, undefined, { baseVersion: fresh.content_version });
+      observeVersion(fresh.id, saved.content_version);
+      markDraftSettled(artifactId, draft.targetChapterNumber, draft.text);
+      toast.success(`已写入第 ${targetNum} ${unit}`);
+      onChaptersChanged?.({
+        action: 'rewrite',
+        chapterId: fresh.id,
+        chapterNumber: fresh.chapter_number,
+      });
+    } catch (err) {
+      toast.error(errorMessage(err, `写入第${targetNum}${unit}失败`));
+    }
+  };
+
   // ── 草稿工件：追加到当前章节 ──
   const handleAppendToCurrent = async (artifactId: number) => {
     const draft = artifacts.find((a) => a.id === artifactId && a.kind === 'draft');
     if (!draft || draft.kind !== 'draft') return;
     if (!currentChapterId) {
-      toast.error('当前没有打开的章节');
+      toast.error(`当前没有打开的${unit === '集' ? '剧集' : '章节'}`);
       return;
     }
     if (draft.targetChapterNumber != null && currentChapterNumber !== draft.targetChapterNumber) {
-      toast.error(`草稿属于第${draft.targetChapterNumber}章，不能追加到当前章节；草稿仍保留`);
+      toast.error(`草稿属于第${draft.targetChapterNumber}${unit}，不能追加到当前第${currentChapterNumber ?? '–'}${unit}；草稿仍保留`);
       return;
     }
-    const reply = draft.text;
     try {
-      const existing = (getChapterContent?.() ?? '').trim();
-      const merged = existing ? `${existing}\n\n${reply}` : reply;
-      // 参与合并的正文是编辑器里那一版 → 带上它的服务端版本做乐观锁：
-      // 期间别处改过这一章就别覆盖，宁可报错让用户决定（正文一个字不丢，工件也留着）。
-      const saved = await saveChapterContent(currentChapterId, textToHtml(stripMarkdownHeadings(merged)), undefined, {
-        baseVersion: getVersion(currentChapterId),
+      const fresh = await getChapter(currentChapterId);
+      observeVersion(fresh.id, fresh.content_version);
+      // 追加保留原 HTML 标签，仅在末尾拼接草稿段落；避免把编辑器富文本再剥成纯文本
+      const currentHtml = fresh.novel_content || '<p></p>';
+      const additionHtml = draftBodyToHtml(draft.text, unit);
+      const mergedHtml = `${currentHtml}${additionHtml}`;
+      const saved = await saveChapterContent(currentChapterId, mergedHtml, undefined, {
+        baseVersion: fresh.content_version ?? getVersion(currentChapterId),
       });
       observeVersion(currentChapterId, saved.content_version);
-      setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
-      toast.success('已追加到当前章节');
-      if (currentChapterNumber != null) {
-        // 当前章节内容已变：通知父级刷新编辑器（避免旧缓冲覆盖）
-        onChaptersChanged?.({
-          action: 'append',
-          chapterId: currentChapterId,
-          chapterNumber: currentChapterNumber,
-        });
-        return;
-      }
+      markDraftSettled(artifactId, draft.targetChapterNumber, draft.text);
+      toast.success(`已追加到第 ${fresh.chapter_number} ${unit}`);
+      onChaptersChanged?.({
+        action: 'append',
+        chapterId: currentChapterId,
+        chapterNumber: fresh.chapter_number,
+      });
     } catch (err) {
       toast.error(errorMessage(err, '追加失败'));
     }
-    onChaptersChanged?.();
   };
 
   return {
@@ -748,5 +833,6 @@ export function useChatSend(opts: UseChatSendOptions): UseChatSendResult {
     handleUndoWrite,
     handleSaveNew,
     handleAppendToCurrent,
+    handleWriteToChapter,
   };
 }

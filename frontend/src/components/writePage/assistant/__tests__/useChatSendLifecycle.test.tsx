@@ -16,8 +16,8 @@ vi.mock('../../../../lib/api/conversations', () => ({
   isActiveConversationTurn: (turn: ConversationTurn) => turn.status === 'running',
 }));
 vi.mock('../../../../lib/api/chapters', () => ({
-  createNextChapter: vi.fn(), deleteChapter: vi.fn(), listChapterRevisions: vi.fn(),
-  restoreChapterRevision: vi.fn(), saveChapterContent: vi.fn(),
+  createNextChapter: vi.fn(), deleteChapter: vi.fn(), getChapter: vi.fn(), listChapters: vi.fn(),
+  listChapterRevisions: vi.fn(), restoreChapterRevision: vi.fn(), saveChapterContent: vi.fn(),
 }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
@@ -200,5 +200,27 @@ describe('useChatSend 章节与异步请求归属', () => {
     await act(async () => { accepted.resolve(turn); expect(await sending).toBe(false); });
     expect(stopConversationTurn).toHaveBeenCalledExactlyOnceWith(7);
     expect(result.current.sending).toBe(false);
+  });
+
+  it('收到任务号后停止，立刻终止本地流并释放输入框', async () => {
+    const opened = deferred<AbortSignal>();
+    vi.mocked(startConversationTurn).mockResolvedValue(turn);
+    vi.mocked(stopConversationTurn).mockResolvedValue({ ...turn, status: 'cancelled' });
+    vi.mocked(streamConversationTurnLive).mockImplementationOnce(async function* (_, signal) {
+      opened.resolve(signal);
+      yield { event: 'delta', data: '正在回复' };
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once: true}));
+    });
+    const { result } = renderHook(() => useChatSend(options()));
+    let sending!: Promise<boolean>;
+    await act(async () => { sending = result.current.send('检查最新稿'); });
+    const signal = await opened.promise;
+    await act(async () => {
+      result.current.stop();
+      expect(signal.aborted).toBe(true);
+      expect(await sending).toBe(false);
+    });
+    expect(result.current.sending).toBe(false);
+    expect(stopConversationTurn).toHaveBeenCalledWith(turn.id);
   });
 });

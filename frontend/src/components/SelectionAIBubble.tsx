@@ -139,13 +139,14 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
         VIEWPORT_GUTTER + halfWidth,
         Math.min(window.innerWidth - VIEWPORT_GUTTER - halfWidth, center),
       );
+      const topEdge = Math.max(VIEWPORT_GUTTER, editorDom?.closest('.wp2-paper')?.getBoundingClientRect().top ?? 0);
       const placeAbove =
-        rect.top >= BUBBLE_HEIGHT + BUBBLE_GAP + VIEWPORT_GUTTER ||
-        rect.top >= window.innerHeight - rect.bottom;
+        rect.top >= BUBBLE_HEIGHT + BUBBLE_GAP + topEdge ||
+        rect.top - topEdge >= window.innerHeight - rect.bottom;
       const placement = placeAbove ? 'above' : 'below';
       const rawTop = placeAbove ? rect.top - BUBBLE_GAP : rect.bottom + BUBBLE_GAP;
       const top = placeAbove
-        ? Math.max(VIEWPORT_GUTTER + BUBBLE_HEIGHT, rawTop)
+        ? Math.max(topEdge + BUBBLE_HEIGHT, rawTop)
         : Math.min(rawTop, window.innerHeight - VIEWPORT_GUTTER - BUBBLE_HEIGHT);
       setPos({ top, left, placement });
     };
@@ -188,12 +189,22 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
    * 点击 AI 动作前，先把当前 DOM 选区同步到 ProseMirror state，
    * 否则 handleAI 读到的 selection 可能是过期的 {1,1,empty}。
    */
+  function currentSelection(): SelectionSnapshot | null {
+    const sel = window.getSelection();
+    if (!editor || !sel?.rangeCount || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    if (!editor.view.dom.contains(range.commonAncestorContainer)) return null;
+    const from = editor.view.posAtDOM(range.startContainer, range.startOffset);
+    const to = editor.view.posAtDOM(range.endContainer, range.endOffset);
+    return from >= 0 && to > from ? { text: sel.toString(), from, to } : null;
+  }
   const handleClick = (action: AIAction, minLen: number, shortHint: string) => {
+    const selection = currentSelection();
     if (!selection) {
       toast.info('请先选中要处理的文字');
       return;
     }
-    if (selLen < minLen) {
+    if (selection.text.trim().length < minLen) {
       toast.info(shortHint);
       return;
     }
@@ -238,6 +249,7 @@ export function SelectionAIBubble({ editor, busy, onAction, onAsk, onCheckCharac
           <button
             type="button"
             onClick={() => {
+              const selection = currentSelection();
               if (!selection) {
                 toast.info('请先选中要询问的文字');
                 return;

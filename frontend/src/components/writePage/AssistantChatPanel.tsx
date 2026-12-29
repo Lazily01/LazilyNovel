@@ -145,8 +145,10 @@ export default function AssistantChatPanel({
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingConversationId, setDeletingConversationId] = useState<number | null>(null);
   const [resumeNonce, setResumeNonce] = useState(0);
+  const unit = useAssistantStore(s => s.session.isScript ? '集' : '章');
   const chatSubTab = useAssistantStore((s) => s.chatSubTab);
   const setChatSubTab = useAssistantStore((s) => s.setChatSubTab);
+  const onInsertReply = useAssistantStore((s) => s.actions.onInsertReply);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [input, setInput] = useState('');
   const [activeQuote, setActiveQuote] = useState<ChatQuote | null>(null);
@@ -380,6 +382,8 @@ export default function AssistantChatPanel({
     if (sending) setConvListOpen(false);
   }, [sending]);
 
+  useEffect(() => { setActiveQuote(null); }, [currentChapterId]);
+
   // 接收来自 SelectionAIBubble 的"询问"事件（capturedAt 去重）
   useEffect(() => {
     if (!pendingQuote) return;
@@ -509,7 +513,7 @@ export default function AssistantChatPanel({
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       <div className="wp2-chat-context">
-        <span>{currentChapterNumber != null ? `当前章节：第 ${currentChapterNumber} 章` : '当前作品对话'}</span>
+        <span>{currentChapterNumber != null ? `当前${unit === '章' ? '章节' : unit}：第 ${currentChapterNumber} ${unit}` : '当前作品对话'}</span>
         <div className="wp2-chat-conversations" ref={convMenuRef}>
           <button
             type="button"
@@ -633,7 +637,7 @@ export default function AssistantChatPanel({
             <div className="wp2-pin sticky top-0 z-10 mb-1">
               <span className="wp2-art-seal">稿</span>
               <span className="min-w-0 flex-1 truncate text-[11px] font-bold text-[var(--c-text)]">
-                最新产物 · 第{pinned.chapterNumber}章已入库
+                最新产物 · 第{pinned.chapterNumber}{unit}已入库
               </span>
               <button type="button" onClick={() => onWriteStart?.(pinned.chapterNumber)} className="wp2-art-btn">
                 打开
@@ -655,7 +659,7 @@ export default function AssistantChatPanel({
               <img src="/icons/lazily-panda-brown-full.png" alt="" className="wp2-chat-empty-panda" />
               <div className="wp2-chat-empty-title">把稿子交给我，你去躺会儿</div>
               <div className="wp2-chat-empty-description">
-                可以讨论剧情，或选中正文提问{currentChapterNumber != null ? `。当前是第 ${currentChapterNumber} 章` : ''}。
+                可以讨论剧情，或选中正文提问{currentChapterNumber != null ? `。当前是第 ${currentChapterNumber} ${unit}` : ''}。
               </div>
               <div className="wp2-chat-quick-actions" aria-label="快捷动作">
                 <button
@@ -693,6 +697,7 @@ export default function AssistantChatPanel({
                 msg={m}
                 sending={sending}
                 toolStatus={sending && m.role === 'assistant' && m.id < 0 ? toolStatus : undefined}
+                onInsertReply={onInsertReply}
               />
             ))}
             {/* 本轮工件：章节产物 → 检测报告 → 未入库草稿（对话是手段，工件是产物） */}
@@ -710,7 +715,7 @@ export default function AssistantChatPanel({
                     <span className="wp2-art-seal">稿</span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[11px] font-bold text-[var(--c-text)]">
-                        已{verb}第{a.chapterNumber}章
+                        已{verb}第{a.chapterNumber}{unit}
                         <span className="ml-1.5 text-[11px] font-semibold text-success-600">✓ 已入库</span>
                       </span>
                       <span className="block text-[11px] leading-4 text-[var(--c-text-mute)]">正文在左侧编辑器，误写入可撤销</span>
@@ -765,39 +770,52 @@ export default function AssistantChatPanel({
                   </div>
                 );
               }
-              return (
-                <div key={a.id} className="wp2-art draft animate-message-in">
-                  <span className="wp2-art-seal draft">
-                    <FilePlus size={12} />
+            const targetNum = a.targetChapterNumber ?? currentChapterNumber;
+            return (
+              <div key={a.id} className="wp2-art draft animate-message-in">
+                <span className="wp2-art-seal draft">
+                  <FilePlus size={12} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-bold text-[var(--c-text)]">
+                    生成了 {a.text.length} 字正文，还没有入库
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[11px] font-bold text-[var(--c-text)]">
-                      生成了 {a.text.length} 字正文，还没有入库
-                    </span>
-                    <span className="mt-0.5 block line-clamp-2 text-[11px] leading-5 text-[var(--c-text-mute)]">
-                      {a.reason ? `${a.reason} ` : ''}
-                      {a.text.slice(0, 120)}…
-                    </span>
-                    <span className="mt-1.5 flex flex-wrap gap-1.5">
-                      <button type="button" onClick={() => void chat.handleSaveNew(a.id)} className="wp2-art-btn solid">
-                        保存为新章节
+                  <span className="mt-0.5 block line-clamp-2 text-[11px] leading-5 text-[var(--c-text-mute)]">
+                    {a.reason ? `${a.reason} ` : ''}
+                    {a.text.slice(0, 120)}…
+                  </span>
+                  <span className="mt-1.5 flex flex-wrap gap-1.5">
+                    {targetNum != null ? (
+                      <button
+                        type="button"
+                        onClick={() => void chat.handleWriteToChapter(a.id)}
+                        className="wp2-art-btn solid"
+                      >
+                        写入第 {targetNum} {unit}
                       </button>
+                    ) : (
+                      <button type="button" onClick={() => void chat.handleSaveNew(a.id)} className="wp2-art-btn solid">
+                        保存为新{unit}
+                      </button>
+                    )}
+                    {currentChapterNumber != null && (a.targetChapterNumber == null || a.targetChapterNumber === currentChapterNumber) && (
                       <button
                         type="button"
                         onClick={() => void chat.handleAppendToCurrent(a.id)}
                         disabled={!currentChapterId}
-                        title={currentChapterId ? undefined : '当前没有打开的章节'}
+                        title={currentChapterId ? `追加到第 ${currentChapterNumber} ${unit}末尾` : `当前没有打开的${unit}`}
                         className="wp2-art-btn disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        追加到当前章
+                        追加到本{unit}
                       </button>
-                      <button type="button" onClick={() => chat.dismissDraft(a.id)} className="wp2-art-btn ghost">
-                        丢弃
-                      </button>
-                    </span>
+                    )}
+                    <button type="button" onClick={() => chat.dismissDraft(a.id)} className="wp2-art-btn ghost">
+                      丢弃
+                    </button>
                   </span>
-                </div>
-              );
+                </span>
+              </div>
+            );
             })}
             {/* 工具过程：默认折叠成一行，点开看全部（过程是细节，结论在上面） */}
             {toolSteps.length > 0 && (

@@ -31,7 +31,7 @@ export interface SmoothStreamRevealer {
 
 /**
  * 数据层平滑器：SSE/轮询可以一次给一大段，界面仍按 2 字起步、连续追赶。
- * finish 会加速吃完剩余缓冲，再允许上层把消息切到最终态。
+ * 完成时一次对齐服务端最终文本，后台标签页无动画帧时也能解锁。
  */
 export function createSmoothStreamRevealer(
   onRender: (text: string) => void,
@@ -42,19 +42,6 @@ export function createSmoothStreamRevealer(
   let raf: number | null = null;
   let startedAt: number | null = null;
   let lastTick: number | null = null;
-  let finishing = false;
-  let finishResolve: (() => void) | null = null;
-
-  function resolveIfFinished() {
-    if (!finishing || visible.length < target.length) return;
-    const resolve = finishResolve;
-    finishResolve = null;
-    finishing = false;
-    startedAt = null;
-    lastTick = null;
-    resolve?.();
-  }
-
   function schedule() {
     if (raf === null) raf = requestAnimationFrame(tick);
   }
@@ -67,10 +54,7 @@ export function createSmoothStreamRevealer(
       lastTick = null;
       onRender('');
     }
-    if (visible.length >= target.length) {
-      resolveIfFinished();
-      return;
-    }
+    if (visible.length >= target.length) return;
 
     if (startedAt === null) {
       startedAt = now;
@@ -83,15 +67,11 @@ export function createSmoothStreamRevealer(
     }
     lastTick = now;
 
-    const backlog = target.length - visible.length;
-    const nextCount = finishing
-      ? Math.min(target.length, visible.length + Math.max(2, Math.min(6, Math.ceil(backlog / 30))))
-      : nextRevealCount(visible.length, target.length, now - startedAt, deltaMs);
+    const nextCount = nextRevealCount(visible.length, target.length, now - startedAt, deltaMs);
     visible = target.slice(0, nextCount);
     onRender(visible);
 
     if (visible.length < target.length) schedule();
-    else resolveIfFinished();
   }
 
   return {
@@ -106,33 +86,15 @@ export function createSmoothStreamRevealer(
       schedule();
     },
     finish(text = target) {
-      target = text;
-      finishing = true;
-      if (!target.startsWith(visible)) {
-        visible = '';
-        startedAt = null;
-        lastTick = null;
-        onRender('');
-      }
-      if (visible.length >= target.length) {
-        onRender(target);
-        finishing = false;
-        return Promise.resolve();
-      }
-      return new Promise<void>((resolve) => {
-        finishResolve = resolve;
-        schedule();
-      });
+      if (raf !== null) cancelAnimationFrame(raf);
+      raf = startedAt = lastTick = null;
+      target = visible = text;
+      onRender(text);
+      return Promise.resolve();
     },
     cancel() {
       if (raf !== null) cancelAnimationFrame(raf);
-      raf = null;
-      finishing = false;
-      startedAt = null;
-      lastTick = null;
-      const resolve = finishResolve;
-      finishResolve = null;
-      resolve?.();
+      raf = startedAt = lastTick = null;
     },
   };
 }

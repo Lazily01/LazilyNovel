@@ -909,15 +909,35 @@ _WRITE_INTENT_KEYWORDS = (
 _DRAFT_MARKERS = ("草稿", "示例", "示范", "仅供参考", "脑洞", "试写")
 
 
+_NON_PROSE_REPLY_PREFIXES = (
+    "写入失败", "抱歉", "这次没有", "当前我没有", "我无法", "很抱歉",
+    "未能完成", "没有写入", "本次没有",
+)
+_NON_PROSE_REPLY_MARKERS = ("未落库", "可选的下一步", "你倾向哪种", "write_chapter", "chapter_number")
+
+
 def _should_suggest_save(user_input: str, reply: str, wrote_ok: bool) -> bool:
-    """判断是否提示「内容未保存」：有写作意图 + 长正文回复 + 本轮未成功落库。"""
+    """判断是否提示「内容未保存」：有写作意图 + 长正文回复 + 本轮未成功落库。
+
+    只兜底「模型把正文直接写进聊天」的情况；模型写给作者的失败说明、操作建议、
+    Markdown 列表分析绝不能被当成正文草稿入库。
+    """
     if wrote_ok:
+        return False
+    text = (reply or "").strip()
+    if len(text) <= 300:
         return False
     if not any(k in user_input for k in _WRITE_INTENT_KEYWORDS):
         return False
-    if any(m in reply for m in _DRAFT_MARKERS):
+    if any(m in text for m in _DRAFT_MARKERS):
         return False
-    return len(reply) > 300
+    if text.startswith(_NON_PROSE_REPLY_PREFIXES) or any(m in text for m in _NON_PROSE_REPLY_MARKERS):
+        return False
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    md_lines = sum(1 for ln in lines if re.match(r"^(?:#{1,6}\s|[-*•]\s|\d+[.、)]\s|\*\*|>)", ln))
+    if lines and md_lines / len(lines) > 0.2:
+        return False
+    return True
 
 
 def _tool_start_message(name: str, script: bool = False) -> str:

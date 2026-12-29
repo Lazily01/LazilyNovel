@@ -1070,6 +1070,87 @@ async def stream_ai_assist(
         user_content = text
 
     max_tokens = _AI_ASSIST_MAX_TOKENS.get(action, 800)
+    if action in ("longer", "shorter"):
+        size = len("".join(text.split()))
+        if size < (30 if action == "shorter" else 10):
+            yield text
+            return
+        # 扩写允许 1.2x–3x，缩写允许 0.25x–0.95x；超上限先压缩/精简重试，再超限只截断交付。
+        if action == "longer":
+            low_chars, limit, goal = round(size * 1.2), round(size * 3.0), size * 2
+            range_label = f"扩写后字数必须在 {low_chars}–{limit} 字之间"
+        else:
+            low_chars, limit, goal = max(8, round(size * 0.25)), max(10, round(size * 0.95)), max(8, size // 2)
+            range_label = f"精简后字数必须在 {low_chars}–{limit} 字之间，且明显短于原文 {size} 字"
+        # 中文 1 字约 0.7–1.5 token，给 3 倍上限并留最小 512，避免 max_tokens 截断或模型余量不足。
+        max_tokens = min(_output_cap(cfg), max(512, limit * 3 + 128))
+        base_sys = (
+            system_prompt
+            + f"\n仅处理选区原文这一段：{range_label}，目标约 {goal} 字。"
+            "不得续写后文、不得引入新桥段或复制相邻段落，保留分段，只输出处理后的文本，不要解释。"
+        )
+        base_user = f"【选区原文】\n{text}"
+        if context:
+            base_user += f"\n【相邻段落，仅用于衔接，不得输出】\n{context}"
+
+        async def _collect(user_msg: str, sys_prompt: str) -> str:
+            buf: list[str] = []
+            async for delta in stream_with_system(
+                [{"role": "user", "content": user_msg}],
+                cfg,
+                system_prompt=sys_prompt,
+                max_tokens=max_tokens,
+                disable_reasoning=True,
+                first_token_timeout=45,
+                timeout=120,
+            ):
+                buf.append(delta)
+            return "".join(buf).strip()
+
+        def in_bounds(value: str) -> bool:
+            c = len("".join(value.split()))
+            if action == "longer":
+                return low_chars <= c <= limit
+            return max(4, round(size * 0.15)) <= c <= limit and c < size
+
+        candidate = await _collect(base_user, base_sys)
+        if candidate and not in_bounds(candidate):
+            prev_count = len("".join(candidate.split()))
+            retry_sys = base_sys + f"\n上次输出了 {prev_count} 字，篇幅不合格。这次务必把字数严格控制在要求区间内。"
+            retry_user = (
+                f"【需要{('扩写' if action == 'longer' else '压缩精简')}的原文】\n{candidate}\n\n"
+                f"参考原选区（不要超出其情节范围）：\n{text}"
+            )
+            retried = await _collect(retry_user, retry_sys)
+            # 采用更接近目标区间的结果
+            def distance(value: str) -> float:
+                c = len("".join(value.split()))
+                if c < low_chars:
+                    return low_chars - c + 100
+                if action == "longer" and c > limit:
+                    return c - limit + 100
+                if action == "shorter" and c >= size:
+                    return size - low_chars + 100
+                return 0
+
+            if retried and len("".join(retried.split())) >= 4 and (
+                distance(retried) <= distance(candidate)
+            ):
+                candidate = retried
+
+        # 仍超上限：按句末标点截断到 ≤limit，交付可用文本而不报错
+        if len("".join(candidate.split())) > limit:
+            candidate = _truncate_at_sentence(candidate, limit)
+
+        final_count = len("".join(candidate.split()))
+        if final_count < 4:
+            raise BadRequest("模型返回的篇幅不符合选区要求，已保留原文，请重试")
+        if action == "longer" and final_count <= size:
+            raise BadRequest("模型返回的篇幅不符合选区要求，已保留原文，请重试")
+        if action == "shorter" and final_count >= size:
+            raise BadRequest("模型返回的篇幅不符合选区要求，已保留原文，请重试")
+        yield candidate
+        return
     if action == "continue" and target_words:
         # 中文实际约 0.7–0.8 字/token；给足 2.2 倍再按端点输出上限钳制。
         max_tokens = min(_output_cap(cfg), max(600, int(target_words * 2.2)))
@@ -1082,6 +1163,28 @@ async def stream_ai_assist(
         disable_reasoning=True,
     ):
         yield delta
+
+
+def _truncate_at_sentence(text: str, limit: int) -> str:
+    """在非空白字符数不超过 limit 的前提下，尽量在句末标点处截断。"""
+    cut = 0
+    nonspace = 0
+    last_punct_end = 0
+    for i, ch in enumerate(text):
+        if not ch.isspace():
+            nonspace += 1
+        cut = i + 1
+        if ch in "。！？；.!?":
+            last_punct_end = i + 1
+        if nonspace > limit:
+            cut = i
+            break
+    head = text[:cut].rstrip()
+    if last_punct_end and last_punct_end <= cut:
+        punct_head = text[:last_punct_end].rstrip()
+        if len("".join(punct_head.split())) >= limit * 0.5:
+            return punct_head
+    return head
 
 
 async def stream_inline_complete(

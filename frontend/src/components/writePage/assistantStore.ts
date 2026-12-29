@@ -40,6 +40,7 @@ export interface AssistantActions {
   onViewMemoryChapter?: (chapterNumber: number) => void;
   onLocateQuote?: (quote: string) => void;
   onApplyParagraphDiff?: (before: string, after: string) => boolean;
+  onInsertReply?: (text: string) => void;
   onOpenCharacters?: () => void;
   onMemoryCorrected?: () => void;
   onStyleTemplateChanged?: (templateId: number | null) => void;

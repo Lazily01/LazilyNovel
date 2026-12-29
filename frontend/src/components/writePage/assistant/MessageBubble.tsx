@@ -2,7 +2,8 @@
  * 消息气泡：用户纸签 / 懒懒正文回复。
  * 从 AssistantChatPanel 拆出：纯渲染组件，不含业务状态。
  */
-import { Loader2, Quote } from 'lucide-react';
+import { toast } from 'sonner';
+import { CornerDownLeft, Copy, Loader2, Quote } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ConversationMessage } from '../../../lib/api/conversations';
@@ -13,9 +14,28 @@ interface MessageBubbleProps {
   sending?: boolean;
   /** 工具执行进度（仅流式中的占位气泡展示） */
   toolStatus?: string;
+  /** 把回复内容追加到当前正文末尾（带作者确认） */
+  onInsertReply?: (text: string) => void;
 }
 
-export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbleProps) {
+/** 若问题文本被上游/引用拼接重复了整整一次（A+A 或 A\n\nA），折叠回单份 A。 */
+export function dedupeRepeatedQuestion(text: string): string {
+  const t = text.trim();
+  if (t.length < 8) return text;
+  for (const sep of ['\n\n', '\n', ' ']) {
+    const parts = t.split(sep);
+    if (parts.length === 2 && parts[0].trim() && parts[0].trim() === parts[1].trim()) {
+      return parts[0].trim();
+    }
+  }
+  if (t.length % 2 === 0) {
+    const half = t.slice(0, t.length / 2);
+    if (half === t.slice(t.length / 2)) return half;
+  }
+  return text;
+}
+
+export default function MessageBubble({ msg, sending, toolStatus, onInsertReply }: MessageBubbleProps) {
   const isUser = msg.role === 'user';
   const streaming = Boolean(sending && msg.id < 0);
   return (
@@ -40,7 +60,7 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
         )}
         <div className={isUser ? 'wp2-msg-user-text whitespace-pre-wrap' : undefined}>
           {isUser ? (
-            msg.content
+            dedupeRepeatedQuestion(msg.content)
           ) : !streaming || msg.content.trim() ? (
             <RichContent text={msg.content} />
           ) : (
@@ -59,6 +79,30 @@ export default function MessageBubble({ msg, sending, toolStatus }: MessageBubbl
             )
           )}
         </div>
+        {!isUser && !streaming && msg.content.trim() && (
+          <button type="button" className="mt-2 inline-flex items-center gap-1 text-xs text-[var(--c-text-soft)]"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(msg.content);
+                toast.success('已复制回复');
+              } catch { toast.error('无法访问剪贴板，请选中回复复制'); }
+            }}>
+            <Copy size={12} />复制回复
+          </button>
+        )}
+        {!isUser && !streaming && msg.content.trim() && onInsertReply && (
+          <button
+            type="button"
+            className="mt-2 ml-3 inline-flex items-center gap-1 text-xs text-[var(--c-text-soft)] hover:text-[var(--c-brand)]"
+            onClick={() => {
+              if (window.confirm('把这段回复追加到当前章节正文末尾？\n提示：若回复含分析说明，建议先用「复制回复」挑选段落。')) {
+                onInsertReply(msg.content);
+              }
+            }}
+          >
+            <CornerDownLeft size={12} />插入到正文末尾
+          </button>
+        )}
       </div>
       {/* 已有正文后又开始工具调用（如写完落库）：卡片下方追加状态行 */}
       {!isUser && streaming && toolStatus && msg.content.trim() && (

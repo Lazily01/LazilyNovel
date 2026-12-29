@@ -18,10 +18,11 @@ interface Props {
   chapterId: number;
   chapterTitle: string;
   onClose: () => void;
+  beforeRestore?: () => Promise<boolean>;
   onRestore: (html: string) => void;
 }
 
-export default function RevisionHistoryPanel({ chapterId, chapterTitle, onClose, onRestore }: Props) {
+export default function RevisionHistoryPanel({ chapterId, chapterTitle, onClose, beforeRestore, onRestore }: Props) {
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<RevisionDetail | null>(null);
@@ -66,6 +67,7 @@ export default function RevisionHistoryPanel({ chapterId, chapterTitle, onClose,
     if (!preview || restoring || previewLoading) return;
     setRestoring(true);
     try {
+      if (beforeRestore && !(await beforeRestore())) return;
       const res = await restoreChapterRevision(chapterId, preview.id);
       // 恢复是服务端写入：把新版本记进账本，否则恢复后的第一次自动保存会拿旧令牌误报冲突
       observeVersion(chapterId, res.content_version);

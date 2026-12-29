@@ -447,5 +447,23 @@ export function useChapterSwitch({
     return pending;
   }, [currentIdRef, editorContentChapterIdRef, editorRef, hasAIEditorPreview, debouncedSave, setChapters, onDraftChange, onSaveStateChange]);
 
-  return { debouncedSave, restoreDraft, switchChapter, saveNow, adoptPreview };
+  // 服务端已写入本版本。同步编辑缓冲、目录、退出保存基线，不能再发一次 PUT。
+  function acceptRestoredVersion(id: number, html: string) {
+    const editor = editorRef.current;
+    const active = editor && !editor.isDestroyed && currentIdRef.current === id && editorContentChapterIdRef.current === id;
+    if (active) {
+      debouncedSave.cancel();
+      editor.commands.setContent(html || '<p></p>', false);
+      html = editor.getHTML();
+      lastPersistedRef.current = { chapterId: id, html, status: 'saved' };
+      onSaveStateChange?.('saved');
+    }
+    const words = active ? editor.getText().replace(/\s+/g, '').length : undefined;
+    setChapters(prev => prev.map(c => c.id === id
+      ? { ...c, novel_content: html, word_count: words ?? c.word_count, content_version: getVersion(id) } : c));
+    onDraftChange?.(id, html);
+    return words;
+  }
+
+  return { debouncedSave, restoreDraft, switchChapter, saveNow, adoptPreview, acceptRestoredVersion };
 }

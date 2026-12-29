@@ -71,6 +71,8 @@ export interface WritePageEditorProps {
   onEditorUpdate: ({ editor }: { editor: EditorInstance }) => void;
   /** 切章 setContent 成功（emitUpdate=false 不触发 onUpdate）：
    *  父级借此重算字数，避免字数停留在上一章。 */
+  beforeRestore?: () => Promise<boolean>;
+  onHistoryRestored?: (id: number, html: string) => void;
   onContentSwitched?: (chapterId: number) => void;
   onAiCardReplace: (text: string, range: { from: number; to: number }) => void;
   onAiCardInsertAfter: (text: string, range: { from: number; to: number }) => void;
@@ -122,6 +124,8 @@ export default function WritePageEditor({
   onEditorReady,
   onEditorUpdate,
   onContentSwitched,
+  beforeRestore,
+  onHistoryRestored,
   onAiCardReplace,
   onAiCardInsertAfter,
   onAiCardClose,
@@ -344,9 +348,8 @@ export default function WritePageEditor({
           chapterId={currentChapter.id}
           chapterTitle={currentChapter.title ?? `第${currentChapter.chapter_number}章`}
           onClose={() => setShowHistory(false)}
-          onRestore={(html) => {
-            editorInstance?.commands.setContent(html || '<p></p>', false);
-          }}
+          beforeRestore={beforeRestore}
+          onRestore={(html) => onHistoryRestored?.(currentChapter.id, html)}
         />
       )}
     </div>

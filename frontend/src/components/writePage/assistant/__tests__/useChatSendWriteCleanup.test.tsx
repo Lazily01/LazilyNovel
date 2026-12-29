@@ -11,7 +11,7 @@ import {
   streamConversationTurnLive,
   type ConversationTurn,
 } from '../../../../lib/api/conversations';
-import { createNextChapter, deleteChapter, saveChapterContent } from '../../../../lib/api/chapters';
+import { createNextChapter, deleteChapter, getChapter, listChapters, saveChapterContent } from '../../../../lib/api/chapters';
 
 vi.mock('../../../../lib/api/conversations', () => ({
   createConversation: vi.fn(),
@@ -27,11 +27,12 @@ vi.mock('../../../../lib/api/conversations', () => ({
 vi.mock('../../../../lib/api/chapters', () => ({
   createNextChapter: vi.fn(),
   deleteChapter: vi.fn(),
+  getChapter: vi.fn(), listChapters: vi.fn(),
   listChapterRevisions: vi.fn(),
   restoreChapterRevision: vi.fn(),
   saveChapterContent: vi.fn(),
 }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
 const runningTurn = {
   id: 7, conversation_id: 5, request_id: 'req', content: '写第2章',
@@ -153,17 +154,31 @@ describe('useChatSend write-preview cleanup', () => {
     expect(streamConversationTurn).not.toHaveBeenCalled();
   });
 
-  it('keeps a retained draft when the author explicitly saves it as a new chapter but save fails', async () => {
+  it('writes a targeted draft to its own chapter instead of creating a new chapter', async () => {
+    vi.mocked(getLatestConversationTurn).mockResolvedValue({ ...runningTurn, status: 'failed', tool_events: [
+      { name: 'write_chapter', status: 'failed', draft: { chapter_number: 4, text: '第4集正文' } },
+    ] } as never);
+    const { result } = renderHook(() => useChatSend(options()));
+    await act(async () => { await result.current.resume(5, []); });
+    const id = result.current.artifacts[0].id;
+    vi.mocked(listChapters).mockResolvedValue([{ id: 44, chapter_number: 4, novel_content: '' }] as never);
+    vi.mocked(getChapter).mockResolvedValue({ id: 44, chapter_number: 4, novel_content: '<p></p>', content_version: 1 } as never);
+    vi.mocked(saveChapterContent).mockResolvedValue({ content_version: 2 } as never);
+    await act(async () => { await result.current.handleWriteToChapter(id); });
+    expect(createNextChapter).not.toHaveBeenCalled();
+    expect(saveChapterContent).toHaveBeenCalledWith(44, '<p>第4集正文</p>', undefined, { baseVersion: 1 });
+    expect(result.current.artifacts).toHaveLength(0);
+  });
+
+  it('blocks handleSaveNew for drafts that belong to an existing chapter', async () => {
     vi.mocked(getLatestConversationTurn).mockResolvedValue({ ...runningTurn, status: 'failed', tool_events: [
       { name: 'write_chapter', status: 'failed', draft: { chapter_number: 4, text: '不可丢失' } },
     ] } as never);
     const { result } = renderHook(() => useChatSend(options()));
     await act(async () => { await result.current.resume(5, []); });
     const id = result.current.artifacts[0].id;
-    vi.mocked(createNextChapter).mockResolvedValue({ id: 45, chapter_number: 5 } as never);
-    vi.mocked(saveChapterContent).mockRejectedValue(new Error('保存失败'));
     await act(async () => { await result.current.handleSaveNew(id); });
-    expect(saveChapterContent).toHaveBeenCalledWith(45, '<p>不可丢失</p>');
+    expect(createNextChapter).not.toHaveBeenCalled();
     expect(result.current.artifacts).toHaveLength(1);
   });
 });
