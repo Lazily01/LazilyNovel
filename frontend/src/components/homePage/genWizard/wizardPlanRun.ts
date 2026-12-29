@@ -7,10 +7,10 @@
  */
 import { genMaterialsStream, genOutlineStream, type GenOutlinePayload } from '../../../lib/api/chapters';
 import { parseSseError } from '../../../lib/api/client';
-import { saveStoryDraft } from '../../../lib/api/storyDrafts';
+import { saveStoryDraft, updateStoryDraft } from '../../../lib/api/storyDrafts';
 import { extractJsonLoose } from '../../../lib/jsonRepair';
 import { mergeInterviewBible } from '../../../lib/plan/bible';
-import { LS_KEYS, lsSetString } from '../../../lib/persist';
+import { LS_KEYS, lsGetString, lsSetString } from '../../../lib/persist';
 import type { WizardOutline } from './types';
 
 export type WizardRunPhase = 'idle' | 'running' | 'done' | 'error';
@@ -320,21 +320,22 @@ export async function startWizardPlanRun({
     if (data.bible) data.bible.platform = payload.platform?.trim() || '';
     patch({ progress: 95 });
     persistDraft({ outline: data, generating: false });
-    patch({ outline: data, progress: 100, phase: 'done' });
-    onDraftReady?.();
 
     try {
-      const saved = await saveStoryDraft({
-        kind: 'gen_wizard',
+      const id = payload.previous_plan ? Number(lsGetString(LS_KEYS.genWizardDraftId)) : 0;
+      const draft = {
         title: data.title || payload.prompt.slice(0, 12),
         payload: { ...draftMeta, outline: data },
-      });
-      lsSetString(LS_KEYS.genWizardDraftId, String(saved.id));
+      };
+      const saved = id ? await updateStoryDraft(id, draft) : await saveStoryDraft({ kind: 'gen_wizard', ...draft });
+      if (!ctrl.signal.aborted) lsSetString(LS_KEYS.genWizardDraftId, String(saved.id));
     } catch {
       /* 云存档失败不阻塞建书 */
     }
 
     if (ctrl.signal.aborted) return;
+    patch({ outline: data, progress: 100, phase: 'done' });
+    onDraftReady?.();
     if (!isModalMounted()) {
       onSuccessToast?.(data);
     } else {

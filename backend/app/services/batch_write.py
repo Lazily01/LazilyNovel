@@ -143,6 +143,8 @@ async def _run_batch_write(
             resume_fact_catchup=True,
             progress=_on_sub_progress,
         )
+        # 后台连写使用快速直出管线（关思考 + 字数不足兜底），避免整章思考导致数分钟慢写
+        deps.fast_auto_write = True  # type: ignore[attr-defined]
 
         async for event in stream_write_through(deps, count):
             if _is_cancelled():

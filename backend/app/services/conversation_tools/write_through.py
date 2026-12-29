@@ -307,6 +307,10 @@ async def stream_write_through(
             break
 
     total = len(plan)
+    # 多章连写（≥2 章）统一走快速直出管线（关思考 + 字数兜底），避免懒懒对话连写每章思考 2 分钟；
+    # 单章精写（plan 只有 1 章）保持原有 planner/思考管线不变。
+    if total >= 2:
+        deps.fast_auto_write = True  # type: ignore[attr-defined]
     for index, chapter_number in enumerate(plan, 1):
         # 扫描后到真正落笔前可能已有别的任务写进这一章；再查一次，宁可少写也不覆盖。
         current_state = await asyncio.to_thread(_chapter_state, deps.story_id, chapter_number)

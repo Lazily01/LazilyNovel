@@ -399,6 +399,7 @@ export default function PlanResultView({
               书名
               <input
                 type="text"
+                maxLength={120}
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 aria-label="书名"

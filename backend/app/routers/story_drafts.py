@@ -113,9 +113,11 @@ def mark_draft(draft_id: int, body: StoryDraftMarkIn, db: Session = Depends(get_
     """标记建书完成（status=created + story_id）、废弃，或补充/覆盖 payload（云端补规划）。"""
     d = db.query(StoryDraft).filter(
         StoryDraft.id == draft_id, StoryDraft.user_id == user.id
-    ).first()
+    ).with_for_update().first()
     if d is None:
         raise NotFound("快照不存在")
+    if d.kind == "gen_wizard" and d.status == "created" and body.status == "pending":
+        raise BadRequest("该方案已建书，不能再覆盖为候选草稿")
     d.status = body.status
     if body.story_id is not None:
         d.story_id = body.story_id

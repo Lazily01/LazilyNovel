@@ -21,6 +21,7 @@ import { createScript, getScriptOutline, streamScriptOutline } from '../../lib/a
 import { listWritingPacks, type WritingPack } from '../../lib/api/writingPacks';
 import { getGenerationJob } from '../../lib/api/generationJobs';
 import { recommendStylePack } from '../../lib/api/planParams';
+import { updateStoryDraft } from '../../lib/api/storyDrafts';
 import { LS_KEYS } from '../../lib/persist';
 import '../home/v2/home-v2.css';
 import AppModal from '../shared/AppModal';
@@ -322,6 +323,7 @@ export function GenWizardModal({
         const keepLiveRunning = wizardRun.phase === 'running' && !hasExplicitSeed;
         if (!keepLiveRunning) {
           resetWizardPlanRun();
+          localStorage.removeItem(LS_KEYS.genWizardDraftId);
           return;
         }
       }
@@ -629,8 +631,10 @@ export function GenWizardModal({
   const run = bgPoll ? recovered : wizardRun;
 
   // ── 短剧：秒建作品 → 流式生成骨架五件套 → 填充预览 ──
-  const genScriptOutline = async () => {
+  const genScriptOutline = async (feedback = '') => {
     setScriptGenerating(true);
+    setScriptChars(0);
+    setScriptProgress(0);
     // 取消可能仍在后台跑的旧流，避免双流互覆
     abortRef.current?.abort();
     const ctrl = new AbortController();
@@ -645,12 +649,14 @@ export function GenWizardModal({
           genre: genre || '',
           episodes: scriptEpisodes,
           minutes_per_episode: scriptDuration,
+          audience, viewpoint, platform: scriptPlatform,
         });
         storyId = res.story.id;
         setScriptStoryId(storyId);
       }
       let acc = '';
-      for await (const ev of streamScriptOutline(storyId, ctrl.signal)) {
+      for await (const ev of streamScriptOutline(storyId, ctrl.signal, feedback)) {
+        if (ev.event === 'error') throw new Error(String(ev.data || '骨架生成失败'));
         if (ev.event === 'delta' && ev.data) {
           acc += String(ev.data);
           setScriptChars(acc.length);
@@ -658,13 +664,16 @@ export function GenWizardModal({
           const p = Number(ev.data);
           if (Number.isFinite(p)) setScriptProgress((prev) => Math.max(prev, Math.min(95, p)));
         } else if (ev.event === 'gates') {
-          setScriptGates(Array.isArray(ev.data) ? (ev.data as { name: string; ok: boolean; detail: string }[]) : []);
+          const gates = Array.isArray(ev.data) ? ev.data : (ev.data as { gates?: typeof scriptGates })?.gates;
+          setScriptGates(gates ?? []);
         }
       }
       setScriptProgress(85);
       for (let i = 0; i < 40; i++) {
         const so = await getScriptOutline(storyId);
+        if (so.failed) throw new Error(so.error || "骨架生成失败");
         if (!so.pending) {
+          if (so.gates?.length) setScriptGates(so.gates);
           setScriptOutline(so.outline as unknown as WizardScriptOutline);
           setScriptProgress(100);
           setAdjust('');
@@ -711,6 +720,7 @@ export function GenWizardModal({
         viewpoint,
         word_count: wordCount,
         adjust: adjustText,
+        previous_plan: adjustText && outline ? outline : undefined,
         platform,
         golden_finger: goldenFinger,
         reference_work: referenceWork,
@@ -752,8 +762,7 @@ export function GenWizardModal({
   const onAdjust = () => {
     if (!adjust.trim()) return;
     if (isScript && scriptOutline) {
-      // 短剧：重新生成骨架
-      void genScriptOutline();
+      void genScriptOutline(adjust.trim());
       return;
     }
     const label = adjust.trim();
@@ -966,6 +975,7 @@ export function GenWizardModal({
             <button
               className="hv2-cta hwz-cta"
               style={{ marginLeft: 'auto' }}
+              disabled={generating}
               onClick={() => {
                 if (scriptStoryId == null) {
                   toast.error('短剧作品尚未创建');
@@ -1279,7 +1289,7 @@ export function GenWizardModal({
                     }}
                   />
                 ) : (
-                  <div className="hwz-two-col">
+                  <div className="hwz-cols hwz-script" aria-busy={generating}>
                     {/* 左：剧眼 + 人物 / 场景 / 爽点 */}
                     <div className="hwz-col">
                       <h3 className="hwz-title">{scriptOutline.source || '未命名短剧'}</h3>
@@ -1307,7 +1317,7 @@ export function GenWizardModal({
                           <div key={i} className="hwz-card">
                             <div className="cl">
                               {c.name}
-                              {c.tier && <span className="hwz-note"> · {c.tier}</span>}
+                              {c.tier && <span className="hwz-note"> · {({ lead: '主角', support: '重要配角', functional: '功能角色' } as Record<string, string>)[c.tier] || c.tier}</span>}
                             </div>
                             {c.role && <p>{c.role}</p>}
                             {c.arc && <p className="hwz-note">弧：{c.arc}</p>}
@@ -1335,6 +1345,7 @@ export function GenWizardModal({
 
                     {/* 右：分集梗概（三栏，可折叠） */}
                     <div className="hwz-col">
+                      {generating && <p role="status">正在重新生成骨架，已收到 {scriptChars} 字…</p>}
                       <div className="hwz-sec">分集梗概（三栏：梗概 / 钩子 / 悬念）</div>
                       <div className="hwz-cards">
                         {(scriptOutline.episodes ?? []).map((e, ei) => {
@@ -1375,7 +1386,7 @@ export function GenWizardModal({
                           placeholder="想调整的地方，如：男主角改成女主，开头改成雨夜退婚"
                           className="hwz-input"
                         />
-                        <button className="hv2-ghost" onClick={onAdjust} disabled={!adjust.trim() || generating}>
+                        <button type="button" className="hv2-ghost" onClick={onAdjust} disabled={!adjust.trim() || generating}>
                           {generating ? <Loader2 size={13} className="animate-spin" /> : '重新生成骨架'}
                         </button>
                       </div>
@@ -1620,7 +1631,11 @@ export function GenWizardModal({
                                   try {
                                     const raw = localStorage.getItem(DRAFT_KEY);
                                     const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-                                    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...parsed, outline: lastOutlineSnapshot.outline }));
+                                    const restored = { ...parsed, outline: lastOutlineSnapshot.outline };
+                                    localStorage.setItem(DRAFT_KEY, JSON.stringify(restored));
+                                    const id = Number(localStorage.getItem(LS_KEYS.genWizardDraftId));
+                                    if (id) void updateStoryDraft(id, { title: restored.outline.title, payload: restored })
+                                      .catch(() => toast.warning('本地已撤销，云端草稿未能同步'));
                                   } catch { /* ignore */ }
                                   setRefineReceipt(null);
                                   setLastOutlineSnapshot(null);

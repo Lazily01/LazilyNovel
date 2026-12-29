@@ -658,3 +658,10 @@
   line-height: 1.68;
   color: var(--c-text);
 }
+
+.popup-wizard .hwz-script .hwz-title { font: 600 22px var(--font-display); }
+.popup-wizard .hwz-script .hwz-premise { margin: 14px 0; line-height: 1.8; }
+.popup-wizard .hwz-script .hwz-cards { max-height: 42vh; overflow-y: auto; }
+.popup-wizard .hwz-script .hwz-adjust { position: sticky; bottom: 0; padding: 12px 0; background: var(--c-surface); }
+.popup-wizard .hwz-script .hwz-adjust input { min-width: 0; flex: 1; }
+.popup-wizard .hwz-script .hwz-adjust button { flex: none; white-space: nowrap; }

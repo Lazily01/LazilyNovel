@@ -507,6 +507,7 @@ class GenOutlineIn(BaseModel):
     viewpoint: str = ""     # 第一人称/第三人称
     word_count: int = 0     # 每章字数
     adjust: str = ""        # 用户对上一版概要的调整意见
+    previous_plan: dict | None = None
     platform: str = ""      # 目标平台/赛道：番茄/七猫/起点/掌阅/纯文学/征文
     golden_finger: str = ""  # 金手指机制/限制/代价（商业网文必问）
     reference_work: str = ""  # 参考作品（写法/气质参照）
@@ -698,6 +699,8 @@ def gen_outline(
     )
     if pack_block:
         parts.append(f"【建书时必须遵守的写作包】\n{pack_block}")
+    if payload.previous_plan and payload.adjust.strip():
+        parts.append("原方案（未要求修改的内容保持不变）：" + json.dumps(payload.previous_plan, ensure_ascii=False))
     if payload.adjust.strip():
         parts.append(f"用户调整意见（必须遵循）：{payload.adjust.strip()}")
     interview_block = _interview_prompt_block(payload.interview)
@@ -712,7 +715,13 @@ def gen_outline(
                 yield sse_event("job", str(job_id))
             from app.services import llm_gateway, staged_outline
 
-            if staged_outline.outline_engine_name() == "staged":
+            if payload.previous_plan and payload.adjust.strip():
+                yield sse_event("stage", "outline")
+                edited = await staged_outline.adjust_existing_plan(payload.previous_plan, payload.adjust, cfg)
+                raw_json = json.dumps(edited, ensure_ascii=False)
+                job_chars = len(raw_json)
+                yield sse_event("delta", raw_json)
+            elif staged_outline.outline_engine_name() == "staged":
                 stage_queue: asyncio.Queue[dict] = asyncio.Queue()
                 staged_req = staged_outline.StagedBuildRequest(
                     prompt=prompt,
@@ -1107,7 +1116,7 @@ async def parse_blueprint(
 
 # ─── /api/ai/apply-outline ────────────────────────
 class ApplyOutlineIn(BaseModel):
-    title: str = ""
+    title: str = Field(default="", max_length=120)
     style_note: str = ""
     # 文风/平台包 id（app/data/writing_packs 下 styles/、platforms/ 的 id）。
     # 传了就落成 story.style_constraint 的可核对参数；只传中文 style_note 时由

@@ -43,23 +43,123 @@ async function suggest(action: Action, value: string, context: string, signal: A
   // 流式接口可能合并换行，按题头划分，避免把后续方向并进第一条。
   raw = raw.split('</think>').pop()!.trim();
   if (raw.includes('<think>')) throw new Error('没有收到完整的构想，请重试。');
-  const lines = raw.trim().split(/\r?\n/).filter(line => line.trim());
-  let ideas: Direction[] = [];
-  if (raw.includes('【')) {
-    for (const match of raw.matchAll(/【([^【】\n]{1,16})】([^【]*)/g)) {
-      const idea = match[2].trim().replace(/\n\s*\d+[.、)]\s*$/, '').trim();
-      ideas.push({ label: match[1].trim(), idea });
+  try {
+    return parseIdeas(raw, count);
+  } catch {
+    throw new Error('返回的创意格式不完整，原文已保留。模型返回内容如下。\n' + raw.slice(0, 1200));
+  }
+}
+
+export function parseIdeas(raw: string, count: number): Direction[] {
+  function clean(value: string) {
+    let result = String(value ?? '').trim()
+      .replace(/<\/?br\s*\/?>/gi, ' ')
+      .replace(/<\/?(?:p|div|span)[^>]*>/gi, ' ')
+      .replace(/\*\*/g, '').replace(/\s{2,}/g, ' ').trim();
+    while (result.endsWith('】') && result.split('】').length > result.split('【').length)
+      result = result.slice(0, -1).trim();
+    // 循环剥离模型可能重复输出的「完整构想。」/「完整构想：」等字面提示前缀
+    while (/^完整构想/.test(result)) {
+      const next = result.replace(/^完整构想(?=$|[\s。：:．.、，,])(?:\s*[。：:．.、，,]*\s*)/, '').trim();
+      if (next === result) break;
+      result = next;
     }
-  } else if (/^[[{]/.test(raw.trim()) || raw.trim().startsWith('```json')) {
+    result = result.replace(/^【?方向短名】?\s*[：:｜|]\s*/, '').trim();
+    result = result.replace(/\s*【\s*】\s*$/, '').trim();
+    // 剥离模型在构想末尾附带的提示词回声注释（仅剥明确的「短名用：XX」「短名：XX」「（短名：XX）」或孤零零的「短名用」尾注，不误伤正文）
+    const prev = result;
+    result = result.replace(/\s*[（(]\s*(?:短名|标题)(?:\s*用)?\s*[：:][^）)]*[）)]\s*$/, '').trim();
+    result = result.replace(/[，,。\s]*短名用(?:[：:][^。！？\s]{0,10})?\s*$/, '').trim();
+    if (result.length < 15) result = prev;
+    return result;
+  }
+  function cleanLabel(label: string, idea: string, index: number) {
+    const text = clean(label).replace(/^【|】$/g, '').trim();
+    if (!text || text === '方向短名' || text === '短名') {
+      const derived = idea.split(/[，。！？、；：,!?;:]/)[0]?.slice(0, 6).trim();
+      return derived || `方向 ${index + 1}`;
+    }
+    return text;
+  }
+  let ideas: Direction[] = [];
+  if (/^(?:\[|\{|\x60\x60\x60)/.test(raw.trim())) {
     try {
-      const data = extractJsonLoose(raw) as Direction[] | { ideas?: Direction[] };
-      const items = Array.isArray(data) ? data : data.ideas;
-      if (Array.isArray(items)) ideas = items.map(({ label, idea }) => ({ label: label.trim(), idea: idea.trim() }));
-    } catch { /* 不把解析失败的 JSON 误写进创意。 */ }
+      const data = extractJsonLoose(raw) as Direction[] | { ideas?: Direction[]; directions?: Direction[] };
+      const items = Array.isArray(data) ? data : data.ideas ?? data.directions;
+      if (Array.isArray(items)) ideas = items.map(({ label, idea }, i) => {
+        const cIdea = clean(idea);
+        return { label: cleanLabel(label, cIdea, i), idea: cIdea };
+      });
+    } catch { /* 损坏的 JSON 不能写入创意。 */ }
   } else {
-    for (const line of lines) {
-      const match = line.trim().replace(/^\d+[.、)]\s*/, '').match(/^([^｜|]{1,16})[｜|](.+)$/);
-      if (match) ideas.push({ label: match[1].trim(), idea: match[2].trim() });
+    const source = raw.replace(/\*\*/g, '').replace(/^(?:#+\s*|[-•]\s*)/gm, '').trim();
+    // 过滤模型把提示词里的说明文字原样抄回形成的伪标签（如「【开头，标题后用】」「【格式】」）
+    const PROMPT_ECHO_LABELS = new Set(['开头，标题后用', '方向短名完整构想', '格式', '输出格式', '格式要求']);
+    const allHeadings = [...source.matchAll(/【([^【】\n]{1,24})】/g)];
+    const headings = allHeadings.filter(m => !PROMPT_ECHO_LABELS.has(m[1].trim()) && !m[1].includes('标题后用'));
+    if (headings.length) {
+      const mapped = headings.map((m, i) => {
+        const rawLabel = m[1].trim();
+        let rest = source.slice(m.index! + m[0].length, headings[i + 1]?.index)
+          .replace(/^\s*[：:｜|】]+/, '')
+          .replace(/\s*(?:方向|方案)?[一二三123][.、)）:：]\s*$/, '')
+          .replace(/(?:【[^【】]*标题后用[^【】]*】)?\s*结束[。！!.]?\s*$/g, '')
+          .trim();
+        let label = rawLabel;
+        // 模型输出「【方向短名】克隆替身\n完整构想：…」时，真实短名在括号后面第一短行
+        if (rawLabel === '方向短名' || rawLabel === '短名') {
+          const lines = rest.split('\n');
+          const first = lines[0]?.trim() || '';
+          if (first && first.length <= 12 && !first.includes('完整构想') && !/[。！？]/.test(first)) {
+            label = first;
+            rest = lines.slice(1).join('\n').trim();
+          }
+        }
+        const idea = clean(rest);
+        return { label: cleanLabel(label, idea, i), rawLabel: label, idea };
+      });
+      // 模型常把【短名】当成 XML 闭合标签在段尾再写一次（如「…悬念【镜中人】」），
+      // 那种闭合标签后面没有正文（或紧跟下一题头），直接过滤掉，避免多切出空段。
+      const filtered = mapped.filter((it, i) => {
+        const isClosingTag = it.rawLabel === mapped[i - 1]?.rawLabel
+          || (it.idea.length < 8 && /^完整构想$/.test(it.idea)) // 已被 clean 剥空的情况 idea 为 ''
+          || it.idea.length === 0;
+        return !isClosingTag;
+      });
+      ideas = filtered.slice(0, Math.max(count, filtered.length));
+      if (filtered.length === count) ideas = filtered;
+    } else {
+      const segments = source.split(/(?:^|\n)\s*(?:方向|方案)?[一二三123][.、)）:：]\s*/).filter(v => v.trim());
+      // 检测「裸短标题行（2–10字无句读）+ 正文段」模式（模型可能不用【】而直接换行写标题）
+      const rawLines = source.split(/\n+/).map(v => v.trim()).filter(Boolean);
+      const bareHeaderLines = rawLines.map((l, i) => ({
+        l, i,
+        isHeader: l.length >= 2 && l.length <= 10 && !/[。！？，、：:；]/.test(l) && !/^(?:方向|方案)[一二三123]?$/.test(l),
+      })).filter(x => x.isHeader);
+      let built: { label: string; idea: string }[] | null = null;
+      if (bareHeaderLines.length === count) {
+        const grouped = bareHeaderLines.map((h, idx) => {
+          const endLine = bareHeaderLines[idx + 1]?.i ?? rawLines.length;
+          const bodyText = rawLines.slice(h.i + 1, endLine).join(' ');
+          const idea = clean(bodyText);
+          return { label: cleanLabel(h.l, idea, idx), idea };
+        });
+        if (grouped.every(g => g.idea.length >= 15)) built = grouped;
+      }
+      if (built) {
+        ideas = built;
+      } else {
+        const lines = segments.length === count ? segments : rawLines;
+        ideas = lines.map((v, i) => {
+          const m = v.trim().match(/^([^｜|：:\n]{1,20})[｜|：:]([\s\S]+)$/);
+          if (m) {
+            const idea = clean(m[2]);
+            return { label: cleanLabel(m[1], idea, i), idea };
+          }
+          const idea = v.trim().length >= 15 ? clean(v) : '';
+          return { label: cleanLabel(`方向 ${i + 1}`, idea, i), idea };
+        });
+      }
     }
   }
   if (ideas.length === count && ideas.every(item => item.label && item.idea) &&
@@ -151,7 +251,7 @@ export default function StoryIdeaInput({ value, context, disabled, onChange, onB
           </>}
         </div>}
       </div>
-      {error && <p role="alert" className="popup-field-error">{error}</p>}
+      {error && <p role="alert" className="popup-field-error whitespace-pre-wrap break-words">{error}</p>}
       {directions.length > 0 && <div className="hwz-directions" role="group" aria-label="选择故事方向">
         {directions.map(item => <button type="button" key={item.idea} onClick={() => accept(item.idea)}>
           <strong>{item.label}</strong><span>{item.idea}</span><ChevronRight size={15} />

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class StoryCreate(BaseModel):
-    title: str = "未命名故事"
+    title: str = Field(default="未命名故事", max_length=120)
     description: str = ""
     length_type: str | None = "long"
     perspective: str | None = "third"
@@ -27,7 +27,7 @@ class StoryCreate(BaseModel):
 
 
 class StoryUpdate(BaseModel):
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=120)
     description: str | None = None
     length_type: str | None = None
     perspective: str | None = None

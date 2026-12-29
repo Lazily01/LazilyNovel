@@ -701,6 +701,72 @@ def _apply_staged_patches(
     return s1, s2, s3, s4, applied
 
 
+async def adjust_existing_plan(previous: dict, instruction: str, cfg: TextModelConfig) -> dict:
+    """向导微调只提议修改现有字段。限定章节时不接受章外补丁。"""
+    from shared.chinese_numbers import parse_integer
+
+    chapters = [c for v in previous.get("outline") or [] for c in v.get("chapters") or []]
+    if not chapters or not isinstance(previous.get("bible"), dict):
+        raise UpstreamError("没有可调整的完整规划，请重新打开方案")
+    numbers = r"[一二三四五六七八九十百零〇两\d]+"
+    targets = set()
+    for first, last in re.findall(rf"第\s*({numbers})\s*(?:章?\s*[-~—到至]\s*第?\s*({numbers})\s*)?章", instruction):
+        start = parse_integer(first) or 0
+        end = parse_integer(last) if last else start
+        if not end or not 1 <= start <= end <= len(chapters):
+            raise UpstreamError("指定章号超出当前章纲，已保留原方案")
+        targets.update(range(start, end + 1))
+    if not targets and re.search(r"最后一章|末章|大结局", instruction):
+        targets.add(len(chapters))
+    bible = previous["bible"]
+    material = {"title": previous.get("title"), "premise": previous.get("premise"), "bible": bible,
+                "chapters": [{**c, "number": i} for i, c in enumerate(chapters, 1)
+                             if not targets or any(abs(t - i) <= 1 for t in targets)]}
+    result = await _call_stage_json(
+        '仅输出 {"patches":[...]}。每项提供 scope, field, before, after。before 必须与原字段或原文片段逐字一致。'
+        '修改单章用 scope=chapter，chapter 为整数章号，field 为 name/summary/cause/goal/choice/cost/effect/complication。'
+        '若未指定章节，还可以使用 protagonist，cast（提供 name），foreshadowing（提供 seed_contains），full_story，'
+        '以及 book（field 为 title/premise/style_note）。不要改动作者没有提到的内容。',
+        f"要求：{instruction}\n允许调整的章节：{sorted(targets) or '按要求'}\n原方案：{_dump(material)}",
+        cfg, "微调现有规划", max_tokens=2400, thinking_mode="off",
+    )
+    if not isinstance(result.get("patches"), list):
+        raise UpstreamError("未返回可用的调整，已保留原方案")
+    patches = []
+    edited = dict(previous)
+    for item in (result.get("patches") or [])[:12]:
+        if not isinstance(item, dict):
+            continue
+        scope, field = item.get("scope"), item.get("field")
+        before, after = item.get("before"), item.get("after")
+        if not isinstance(scope, str) or (not isinstance(field, str) and scope != "full_story"):
+            continue
+        if not isinstance(before, (str, int)) or not isinstance(after, type(before)) or not str(after).strip():
+            continue
+        if targets and (scope != "chapter" or str(item.get("chapter")) not in map(str, targets)):
+            continue
+        if scope == "chapter" and field not in ("name", "summary", "cause", "goal", "choice", "cost", "effect", "complication"):
+            continue
+        if scope == "book":
+            if field in ("title", "premise", "style_note") and edited.get(field) == before and isinstance(after, str):
+                edited[field] = after
+        else:
+            patches.append(item)
+    _, people, rules, detail, applied = _apply_staged_patches(
+        {}, {"protagonist": bible.get("protagonist"), "supporting_cast": bible.get("supporting_cast")},
+        {"repaired_full_story": bible.get("full_story"), "foreshadowing_plan": bible.get("foreshadowing_plan")},
+        {"outline": previous["outline"]}, patches,
+    )
+    if not applied and edited == previous:
+        raise UpstreamError("未找到符合调整范围的改动，已保留原方案")
+    edited["outline"] = detail["outline"]
+    edited["bible"] = {**bible, **{k: v for k, v in people.items() if k in bible}}
+    for key, source in (("full_story", "repaired_full_story"), ("foreshadowing_plan", "foreshadowing_plan")):
+        if key in bible:
+            edited["bible"][key] = rules[source]
+    return edited
+
+
 async def generate_staged_outline(
     req: StagedBuildRequest,
     cfg: TextModelConfig,

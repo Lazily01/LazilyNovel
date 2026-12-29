@@ -48,11 +48,6 @@ async def write_chapter(
     except Exception:  # noqa: BLE001 归属失败不影响写作
         pass
 
-    if ctx.deps.progress:
-        try:
-            ctx.deps.progress(f"正在组装第{chapter_number}章上下文（大纲/人物状态/未收伏笔/上一章结尾）…")
-        except Exception:  # noqa: BLE001 进度推送失败不影响写作
-            pass
     try:
         cfg = ctx.deps.cfg_for(TASK_WRITE)
         if cfg is None:
@@ -61,6 +56,11 @@ async def write_chapter(
         info = await _load_chapter_context(ctx, chapter_number)
         story = info.get("story")
         is_script = story is not None and getattr(story, "length_type", None) == "script"
+        if not is_script and ctx.deps.progress:
+            try:
+                ctx.deps.progress(f"正在组装第{chapter_number}章上下文（大纲/人物状态/未收伏笔/上一章结尾）…")
+            except Exception:  # noqa: BLE001 进度推送失败不影响写作
+                pass
         if not is_script and scene_draft.engine_name() in ("v2", "scene"):
             return await _write_prose_v2(
                 ctx, cfg, chapter_number, info, (guidance or "").strip(),
@@ -142,20 +142,50 @@ async def _write_prose_v2(
 
     short_outline = saved_outline.get("items") or []
     merged_guidance = guidance or str(saved_outline.get("guidance") or "").strip()
+    target_w = int(info.get("target_words") or v2_ctx["target_words"] or 2000)
+    fast_auto = bool(getattr(ctx.deps, "fast_auto_write", False))
     chunks: list[str] = []
-    async for delta in stream_chapter_single_pass(
-        v2_ctx,
-        cfg,
-        short_outline=short_outline,
-        guidance=merged_guidance,
-        target_words=info.get("target_words") or v2_ctx["target_words"],
-        planner=ctx.deps.cfg_for(TASK_BEATS) if scene_draft.enabled(v2_ctx) else None,
-        reasoning_effort=getattr(cfg, "reasoning_effort", None),
-    ):
-        chunks.append(delta)
+    if fast_auto:
+        # 后台自动建书写章路径关思考直出，跳过额外 planner 调用（开 low 思考先闷头想 1–2 分钟才出字）
+        async for delta in stream_chapter_single_pass(
+            v2_ctx, cfg, short_outline=short_outline, guidance=merged_guidance,
+            target_words=target_w, disable_reasoning=True, planner=None, reasoning_effort="off",
+        ):
+            chunks.append(delta)
+    else:
+        async for delta in stream_chapter_single_pass(
+            v2_ctx, cfg, short_outline=short_outline, guidance=merged_guidance,
+            target_words=info.get("target_words") or v2_ctx["target_words"],
+            planner=ctx.deps.cfg_for(TASK_BEATS) if scene_draft.enabled(v2_ctx) else None,
+            reasoning_effort=getattr(cfg, "reasoning_effort", None),
+        ):
+            chunks.append(delta)
 
     body = clean_v2_draft_output("".join(chunks))
     body, trimmed_similes = await auto_trim_excess_similes(v2_ctx, body, cfg)
+    # 字数兜底（仅后台 fast_auto 路径）：低于目标 85% 时定向扩写一次，避免被标「未达标」
+    if fast_auto and count_content_words(body) < int(target_w * 0.85):
+        if ctx.deps.progress:
+            try:
+                ctx.deps.progress(f"正在把第{chapter_number}章篇幅补足到目标字数…")
+            except Exception:
+                pass
+        from app.services.text_model import stream_with_system as _sws
+        expand_prompt = (
+            f"把下面这章小说扩写到约 {target_w} 字（净字数不少于 {int(target_w * 0.92)} 字）。"
+            "要求：保留全部已有情节、人物名、对话核心和章末钩子，只在动作细节、场景氛围、人物心理与对手戏张力处加厚，"
+            "不要另起支线、不要改变结局走向，不要写任何说明或标题，直接输出扩写后的完整章节正文。\n\n" + body
+        )
+        exp_parts: list[str] = []
+        async for delta in _sws(
+            messages=[{"role": "user", "content": expand_prompt}],
+            cfg=cfg, system_prompt="你是小说扩写助手，只输出扩写后的正文。",
+            timeout=180, first_token_timeout=45, max_tokens=12000, disable_reasoning=True,
+        ):
+            exp_parts.append(delta)
+        cand = clean_v2_draft_output("".join(exp_parts))
+        if count_content_words(cand) >= count_content_words(body):
+            body = cand
     if len(body) < 200:
         raise RuntimeError("章节写作失败：生成内容过短")
 
