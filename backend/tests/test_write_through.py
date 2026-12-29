@@ -627,3 +627,27 @@ async def test_resume_fact_catchup_blocks_next_chapter_until_prior_facts_sync(mo
     assert synced == [(1, 1)]
     assert written_calls == []
     assert "事实同步尚未完成" in events[-1]["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "expected_fast"), [(1, False), (2, True)])
+async def test_fast_auto_only_enabled_for_multi_chapter_plan(monkeypatch, count, expected_fast):
+    states = {number: "planned" for number in range(1, count + 1)}
+
+    def fake_state(_story_id, chapter_number):
+        return states.get(chapter_number, "unplanned")
+
+    seen_flags: list[bool] = []
+
+    async def fake_write(ctx, chapter_number):
+        seen_flags.append(bool(getattr(ctx.deps, "fast_auto_write", False)))
+        states[chapter_number] = "written"
+        ctx.deps.turn_committed_chapters.add(chapter_number)
+        return f"第{chapter_number}章已写入"
+
+    _patch_states(monkeypatch, fake_state)
+    monkeypatch.setattr(write_through, "write_chapter", fake_write)
+    deps = _ConvDeps(story_id=1)
+    _ = [ev async for ev in write_through.stream_write_through(deps, 0, count=count)]
+
+    assert seen_flags == [expected_fast] * count
