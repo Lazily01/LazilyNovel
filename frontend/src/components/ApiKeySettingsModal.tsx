@@ -1,4 +1,5 @@
 /** Service connections own credentials; child endpoint IDs remain stable for task/chat routing. */
+import { Fragment } from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Select } from 'radix-ui';
 import {
@@ -411,7 +412,7 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
     if (caps?.reasoning_budget_supported === true) pills.push({ label: '预算思考', tone: 'muted' });
     if (caps?.disable_thinking === true) pills.push({ label: '可关思考', tone: 'muted' });
     return (
-      <div className="mt-1 space-y-1">
+      <div className="flex items-center gap-3">
         {pills.length > 0 && (
           <div className="flex flex-wrap gap-1" aria-label="模型推理能力">
             {pills.map((p) => (
@@ -868,7 +869,8 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                       </thead>
                       <tbody>
                         {draft.models.map((m, i) => (
-                          <tr key={m.id ?? `new-${i}`}>
+                          <Fragment key={m.id ?? `new-${i}`}>
+                          <tr>
                             <td>
                               <input
                                 aria-label="模型显示名称"
@@ -898,7 +900,6 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                             </td>
                             <td className="svc-result" role="status">
                               <div>{renderResult(results[i])}</div>
-                              {draft.kind === 'text' && renderCapBadges(m.id)}
                             </td>
                             <td className="text-right">
                               <div className="flex items-center justify-end gap-1.5">
@@ -955,6 +956,10 @@ function ServiceManager({ onClose }: { onClose: () => void }) {
                               </div>
                             </td>
                           </tr>
+                          {draft.kind === 'text' && m.id && (
+                            <tr><td colSpan={4}>{renderCapBadges(m.id)}</td></tr>
+                          )}
+                          </Fragment>
                         ))}
                       </tbody>
                     </table>

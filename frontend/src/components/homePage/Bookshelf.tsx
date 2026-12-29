@@ -128,7 +128,7 @@ function ManuscriptFile({ story, index, onClick, onAction, exporting, showWorld 
             {/* 油墨小字：章节 · 字数 · 动笔时间 */}
             <div className="wr2-inkrow">
               <span>
-                <b>{story.chapter_count ?? 0}</b> 章
+                <b>{story.chapter_count ?? 0}</b> {story.length_type === 'script' ? '集' : '章'}
               </span>
               <span className="dot">·</span>
               <span>{formatWords(story.total_words)}</span>
@@ -211,9 +211,10 @@ export function EditTitleModal({
         <div className="hwz-body">
           <div className="wr2-fields">
             <div>
-              <label htmlFor="edit-story-title" className="hwz-label">书名</label>
+              <label htmlFor="edit-story-title" className="hwz-label">书名（最多 120 字）</label>
               <input
                 id="edit-story-title"
+                maxLength={120}
                 className="wr2-input"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}

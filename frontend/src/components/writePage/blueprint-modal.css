@@ -360,3 +360,23 @@
 @media (max-width: 680px) {
   .bp-modal-card .bp-card-grid { grid-template-columns: 1fr; }
 }
+
+/* 独立「导入创作材料 / 大纲设定」弹窗（替代旧的悬浮 settings-pop） */
+.bp-settings-modal .bp-import-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 20px 26px 6px; }
+.bp-settings-modal .bp-import-field { display: flex; flex-direction: column; gap: 6px; }
+.bp-settings-modal .bp-import-field span { font-size: 12.5px; font-weight: 600; color: var(--c-text-soft); letter-spacing: .02em; }
+.bp-settings-modal .bp-import-field textarea {
+  resize: vertical; min-height: 96px; border: 1px solid var(--c-border); border-radius: 10px;
+  padding: 10px 12px; font-size: 13px; line-height: 1.65; color: var(--c-text); background: var(--c-bg); outline: none;
+}
+.bp-settings-modal .bp-import-field textarea:focus { border-color: var(--c-brand); }
+.bp-settings-modal .bp-import-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 26px 22px; }
+.bp-import-preview { padding: 24px 28px 8px; }
+.bp-import-preview .pop-msg { font-size: 14px; font-weight: 600; color: var(--c-text); margin: 0 0 10px; }
+.bp-import-preview .pop-stats { font-size: 13px; color: var(--c-text-soft); margin: 0 0 20px; }
+.bp-ops-panel { padding: 24px 28px 26px; }
+.bp-ops-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+.bp-ops-label { font-size: 13px; font-weight: 600; color: var(--c-text-soft); margin-right: 6px; }
+.bp-ops-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.bp-ops-grid .popup-secondary { justify-content: flex-start; }
+.bp-modal-card .split:has(> .content:only-child) { grid-template-columns: 1fr; }

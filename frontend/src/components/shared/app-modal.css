@@ -237,7 +237,7 @@
 .popup-toolbox .popup-companion { background: transparent; border: 0; padding: 12px; }
 
 /* 浮层菜单使用原生键盘导航，Portal 避免被作品卡片截断。 */
-.popup-skin-menu, .popup-export-menu { z-index: 110; min-width: 180px; padding: 6px; border: 1px solid var(--c-border); border-radius: 12px; color: var(--c-text); background: var(--c-surface); box-shadow: 0 10px 30px rgb(42 36 26 / 15%); transform-origin: var(--radix-dropdown-menu-content-transform-origin, top right); animation: popup-panel-in 180ms var(--motion-out); }
+.popup-skin-menu, .popup-export-menu { z-index: 300; isolation: isolate; background-color: var(--c-surface); min-width: 180px; padding: 6px; border: 1px solid var(--c-border); border-radius: 12px; color: var(--c-text); background: var(--c-surface); box-shadow: 0 10px 30px rgb(42 36 26 / 15%); transform-origin: var(--radix-dropdown-menu-content-transform-origin, top right); animation: popup-panel-in 180ms var(--motion-out); }
 .popup-menu-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 7px; font-size: 13px; outline: none; cursor: pointer; }
 .popup-skin-menu .popup-menu-item { justify-content: space-between; }
 .popup-menu-item[data-highlighted] { background: var(--c-brand-brown-soft); color: var(--c-brand-brown); }

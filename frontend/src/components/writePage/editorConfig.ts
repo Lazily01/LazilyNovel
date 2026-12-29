@@ -20,6 +20,7 @@ import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import CharacterCount from '@tiptap/extension-character-count';
 import InlineSuggestion from '../inlineSuggestion';
+import { SlashMenuExtension } from './slashMenu';
 
 /** 编辑器扩展配置：模块级常量保持引用稳定，避免 EditorProvider 因 props 变化重建实例。 */
 export const editorExtensions = [
@@ -37,11 +38,12 @@ export const editorExtensions = [
   }),
   Placeholder.configure({
     placeholder: ({ node }) =>
-      node.type.name === 'heading' ? '章节标题…' : '从这里开始你的故事,输入 / 召唤命令菜单…',
+      node.type.name === 'heading' ? '章节标题…' : '从这里开始你的故事…',
     emptyEditorClass: 'is-editor-empty',
   }),
   CharacterCount.configure({}),
   InlineSuggestion,
+  SlashMenuExtension,
 ];
 
 /** 编辑器 DOM 配置：模块级常量保持引用稳定。 */

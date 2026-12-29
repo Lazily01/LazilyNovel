@@ -111,7 +111,14 @@ export default function BlueprintModal({ planStart, open, storyId, storyTitle, c
 
   const [importView, setImportView] = useState<ImportView>('ops');
   const [parsing, setParsing] = useState(false);
+  const [parseElapsed, setParseElapsed] = useState(0);
   const [materials, setMaterials] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!parsing) { setParseElapsed(0); return; }
+    const t0 = Date.now();
+    const timer = window.setInterval(() => setParseElapsed(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [parsing]);
   const [pendingBp, setPendingBp] = useState<Blueprint | null>(null);
   const [absorbDraft, setAbsorbDraft] = useState<Blueprint | null>(null);
   const [absorbDrifts, setAbsorbDrifts] = useState<Blueprint['drifts']>([]);
@@ -282,6 +289,7 @@ export default function BlueprintModal({ planStart, open, storyId, storyTitle, c
       const res = await parseBlueprintMaterials(filled, lengthType);
       setPendingBp(res.blueprint);
       setImportView('preview');
+      setShowSettings(true); // 若作者中途收起弹窗，解析完自动弹回确认预览
     } catch (err: unknown) {
       toast.error('解析失败', { description: err instanceof Error ? err.message : '请重试' });
     } finally {
@@ -379,19 +387,21 @@ export default function BlueprintModal({ planStart, open, storyId, storyTitle, c
       </>}
     >
       <div className="split">
-        <aside className="side">
-          {Object.entries(groups).map(([group, keys]) => (
-            <div key={group}>
-              <div className="group-label">{group}</div>
-              {keys.map((k) => (
-                <button key={k} className={`nav-item ${activeTab === k ? 'on' : ''}`} onClick={() => setActiveTab(k)}>
-                  {ICONS[k]}<span>{TABS.find((t) => t.key === k)!.label}</span>
-                  {tabCount(bp, k) > 0 && <span className="count">{tabCount(bp, k)}</span>}
-                </button>
-              ))}
-            </div>
-          ))}
-        </aside>
+        {hasContent && (
+          <aside className="side">
+            {Object.entries(groups).map(([group, keys]) => (
+              <div key={group}>
+                <div className="group-label">{group}</div>
+                {keys.map((k) => (
+                  <button key={k} className={`nav-item ${activeTab === k ? 'on' : ''}`} onClick={() => setActiveTab(k)}>
+                    {ICONS[k]}<span>{TABS.find((t) => t.key === k)!.label}</span>
+                    {tabCount(bp, k) > 0 && <span className="count">{tabCount(bp, k)}</span>}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </aside>
+        )}
 
         <div className="content">
           {/* 本场戏预览浮层：写下一章将注入的锚点（可解释注入） */}
@@ -405,89 +415,6 @@ export default function BlueprintModal({ planStart, open, storyId, storyTitle, c
                 </button>
               </div>
               <pre className="anchor-pre">{previewData.anchors}</pre>
-            </div>
-          )}
-          {/* 设定浮层：锚在卡头右下方（v6 设计预览落地） */}
-          {showSettings && (
-            <div className="settings-pop">
-              <div className="pop-head">
-                <Settings size={14} />
-                <span className="pop-title">大纲设定</span>
-              </div>
-              {importView === 'preview' && pendingBp ? (
-                <>
-                  <p className="pop-msg">解析完成 · 预览确认</p>
-                  <p className="pop-stats">
-                    篇纲 {pendingBp.acts?.length ?? 0} 卷 · 节拍 {pendingBp.beats?.length ?? 0} 段 ·
-                    伏笔 {pendingBp.foreshadowing?.length ?? 0} · 人物 {pendingBp.characters_state?.length ?? 0} ·
-                    规则 {pendingBp.rules?.length ?? 0} · 纪律 {pendingBp.discipline?.length ?? 0}
-                  </p>
-                  <div className="row">
-                    <button className="btn" onClick={() => { setPendingBp(null); setImportView('form'); }}>返回修改</button>
-                    <button className="btn primary" onClick={() => void commitPending()}>确认导入大纲</button>
-                  </div>
-                </>
-              ) : importView === 'form' ? (
-                <>
-                  <p className="pop-msg">粘贴创作材料（可只填部分）</p>
-                  <div className="import-grid">
-                    {IMPORT_FIELDS.map(([key, ph]) => (
-                      <label key={key} className="field">
-                        <span>{key}</span>
-                        <textarea rows={4} placeholder={ph} value={materials[key] ?? ''}
-                          onChange={(e) => setMaterials((m) => ({ ...m, [key]: e.target.value }))} />
-                      </label>
-                    ))}
-                  </div>
-                  <div className="row">
-                    <button className="btn" onClick={() => setImportView('ops')}>取消</button>
-                    <button className="btn primary" onClick={() => void handleParseMaterials()}>
-                      {parsing && <Loader2 size={13} className="animate-spin" />}
-                      {parsing ? '解析中（约1分钟）…' : '懒懒解析为创作大纲'}
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="row">
-                    <span className="label">每章字数</span>
-                    {WORD_COUNT_PRESETS.map((w) => (
-                      <button key={w} onClick={() => void saveWord(w)} disabled={savingWord}
-                        className={`word-btn ${wordCount === w ? 'on' : ''}`}>{w}</button>
-                    ))}
-                    <input type="number" min={500} max={20000} step={100} value={customWord}
-                      onChange={(e) => setCustomWord(e.target.value)} placeholder="自定义" className="word-input" />
-                    <button className="btn" onClick={() => void saveWord(Number(customWord))}
-                      disabled={savingWord || !customWord}>应用</button>
-                  </div>
-                  <div className="row">
-                    <button className="btn" onClick={() => void handlePreviewAnchors()} disabled={previewLoading}>
-                      {previewLoading ? <Loader2 size={13} className="animate-spin" /> : <Compass size={13} />}
-                      {previewLoading ? '读取中…' : '本场戏预览'}
-                    </button>
-                    <button className="btn" onClick={() => { setImportView('form'); }}>
-                      <FileUp size={13} /> 导入材料
-                    </button>
-                    <button className="btn" onClick={() => void handleGenerate()} disabled={generating}>
-                      {generating && <Loader2 size={13} className="animate-spin" />}
-                      {generating ? '生成中…' : '懒懒生成创作大纲'}
-                    </button>
-                    <button className="btn" onClick={() => void handleAbsorb()} disabled={absorbing}>
-                      {absorbing ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />}
-                      {absorbing ? '回填中…' : '卷末回填'}
-                    </button>
-                    {openPostInterview && (
-                      <button
-                        className="btn"
-                        onClick={() => { onClose(); openPostInterview(); }}
-                      >
-                        <MessageSquareText size={13} />
-                        读正文访谈调纲
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
             </div>
           )}
           {loading ? (
@@ -548,6 +475,87 @@ export default function BlueprintModal({ planStart, open, storyId, storyTitle, c
         </div>
       </div>
 
+      {showSettings && (
+        <AppModal
+          title={importView === 'preview' && pendingBp ? '确认导入大纲' : importView === 'form' ? '导入创作材料' : '大纲设定'}
+          description={importView === 'form' ? '把已有的设定、章纲或人物资料粘贴到下方任意一栏，懒懒会整理成结构化创作大纲，确认后才会覆盖写入。' : undefined}
+          onClose={() => {
+            setShowSettings(false);
+            setImportView('ops');
+          }}
+          size="xl"
+          className="bp-settings-modal"
+        >
+          {importView === 'preview' && pendingBp ? (
+            <div className="bp-import-preview">
+              <p className="pop-msg">解析完成 · 请核对规模后再导入</p>
+              <p className="pop-stats">
+                篇纲 {pendingBp.acts?.length ?? 0} 卷 · 节拍 {pendingBp.beats?.length ?? 0} 段 ·
+                伏笔 {pendingBp.foreshadowing?.length ?? 0} · 人物 {pendingBp.characters_state?.length ?? 0} ·
+                规则 {pendingBp.rules?.length ?? 0} · 纪律 {pendingBp.discipline?.length ?? 0}
+              </p>
+              <div className="bp-import-actions">
+                <button type="button" className="popup-secondary" onClick={() => { setPendingBp(null); setImportView('form'); }}>返回修改</button>
+                <button type="button" className="popup-primary" onClick={() => void commitPending()}>确认导入大纲</button>
+              </div>
+            </div>
+          ) : importView === 'form' ? (
+            <>
+              <div className="bp-import-grid">
+                {IMPORT_FIELDS.map(([key, ph]) => (
+                  <label key={key} className="bp-import-field">
+                    <span>{key}</span>
+                    <textarea rows={4} placeholder={ph} value={materials[key] ?? ''}
+                      onChange={(e) => setMaterials((m) => ({ ...m, [key]: e.target.value }))} />
+                  </label>
+                ))}
+              </div>
+              <div className="bp-import-actions">
+                <button type="button" className="popup-secondary" onClick={() => { setShowSettings(false); setImportView('ops'); }}>{parsing ? '先收起，后台继续' : '取消'}</button>
+                <button type="button" className="popup-primary" disabled={parsing || !Object.values(materials).some(v => v.trim())} onClick={() => void handleParseMaterials()}>
+                  {parsing && <Loader2 size={13} className="animate-spin" />}
+                  {parsing ? `解析中（已等待 ${parseElapsed} 秒）…` : '懒懒解析为创作大纲'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="bp-ops-panel">
+              <div className="bp-ops-row">
+                <span className="bp-ops-label">每章字数</span>
+                {WORD_COUNT_PRESETS.map((w) => (
+                  <button key={w} className={`word-btn ${wordCount === w ? 'on' : ''}`} onClick={() => void saveWord(w)} disabled={savingWord}>{w}</button>
+                ))}
+                <input type="number" min={500} max={20000} step={100} value={customWord}
+                  onChange={(e) => setCustomWord(e.target.value)} placeholder="自定义" className="word-input" />
+                <button className="popup-secondary trash-btn-sm" onClick={() => void saveWord(Number(customWord))} disabled={savingWord || !customWord}>应用</button>
+              </div>
+              <div className="bp-ops-grid">
+                <button type="button" className="popup-secondary" onClick={() => void handlePreviewAnchors()} disabled={previewLoading}>
+                  {previewLoading ? <Loader2 size={13} className="animate-spin" /> : <Compass size={13} />}
+                  {previewLoading ? '读取中…' : '本场戏预览'}
+                </button>
+                <button type="button" className="popup-secondary" onClick={() => { setImportView('form'); }}>
+                  <FileUp size={13} /> 导入材料
+                </button>
+                <button type="button" className="popup-secondary" onClick={() => void handleGenerate()} disabled={generating}>
+                  {generating && <Loader2 size={13} className="animate-spin" />}
+                  {generating ? '生成中…' : '懒懒生成创作大纲'}
+                </button>
+                <button type="button" className="popup-secondary" onClick={() => void handleAbsorb()} disabled={absorbing}>
+                  {absorbing ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />}
+                  {absorbing ? '回填中…' : '卷末回填'}
+                </button>
+                {openPostInterview && (
+                  <button type="button" className="popup-secondary" onClick={() => { onClose(); openPostInterview(); }}>
+                    <MessageSquareText size={13} />
+                    读正文访谈调纲
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </AppModal>
+      )}
     </AppModal>
   );
 }
@@ -590,7 +598,7 @@ function CardOps({ showSettings, onOpenWorld, onToggleSettings }: Omit<CardActio
   return (
     <>
       <button className="ghost-btn" onClick={onToggleSettings}>
-        <Settings size={13} /> {showSettings ? '收起设定' : '设定'}
+        <Settings size={13} /> {showSettings ? '关闭设定' : '大纲设定'}
       </button>
       <button className="ghost-btn" onClick={onOpenWorld}><Globe2 size={13} /> 世界观</button>
     </>

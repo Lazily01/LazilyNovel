@@ -17,6 +17,7 @@ import { SKIN_OPTIONS, type Skin } from '../useSkin';
 import { getStoryStyle, type StyleConstraint } from '../lib/api/styleSample';
 import { useAssistantStore, type PlanRequest } from './writePage/assistantStore';
 import BlueprintModal from './writePage/BlueprintModal';
+import ScriptOutlineModal from './writePage/ScriptOutlineModal';
 import HealthReportModal from './health/HealthReportModal';
 import './health/health.css';
 
@@ -169,7 +170,7 @@ export default function WorkspaceHeader({
           <button
             onClick={() => setBlueprintOpen(true)}
             className="wp2-ghost"
-            title="创作大纲：篇纲/伏笔账本/进度/纪律"
+            title={story?.length_type === 'script' ? '查看/微调短剧骨架五件套' : '创作大纲：篇纲/伏笔账本/进度/纪律'}
           >
             <Map size={13} />
             {!isMobile && '大纲'}
@@ -272,8 +273,15 @@ export default function WorkspaceHeader({
         </AppModal>
       )}
 
-      {/* 创作大纲弹窗 */}
-      {blueprintOpen && story && (
+      {/* 创作大纲弹窗：短剧走服务端五件套预览与微调，小说走 BlueprintModal */}
+      {blueprintOpen && story && story.length_type === 'script' && (
+        <ScriptOutlineModal
+          storyId={story.id}
+          storyTitle={story.title}
+          onClose={() => setBlueprintOpen(false)}
+        />
+      )}
+      {blueprintOpen && story && story.length_type !== 'script' && (
         <BlueprintModal
           open={blueprintOpen}
           storyId={story.id}

@@ -153,7 +153,7 @@
 
 /* 案卷工具条（hover 浮现）：白底 pill，语义色 hover，微上浮 */
 .wr2-tools {
-  position: absolute; right: 12px; top: 12px; z-index: 6;
+  position: absolute; right: 12px; bottom: 12px; z-index: 6;
   display: flex; gap: 2px; padding: 4px;
   background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px;
   box-shadow: 0 2px 6px rgba(35, 33, 29, .05), 0 12px 26px -14px rgba(35, 33, 29, .28);

@@ -128,7 +128,7 @@ export default function WriteHubPage({ onSelectStory, onOpenWorld, onOpenGenWrit
                     mode === 'script'
                       // 读者默认「全频」：与首页一句话入口（CreateBar）保持一致，
                       // 避免向导「读者必填」校验一进来就卡住
-                      ? onOpenGenWrite({ prompt: '', genre: '', audience: '全频', length: '短剧' })
+                      ? onOpenGenWrite({ prompt: '', genre: '都市', audience: '全频', length: '短剧' })
                       : shelf.openNew(mode)
                   }
                 >

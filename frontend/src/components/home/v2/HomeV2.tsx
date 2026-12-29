@@ -21,7 +21,8 @@ import { fetchDashboardStats, type Story, type DashboardStats } from '../../../l
 import { listChapters, type Chapter } from '../../../lib/api/chapters';
 import { getGraphStatus, listTasks, type GraphStatus } from '../../../lib/api/stories';
 import { listGenerationJobs } from '../../../lib/api/generationJobs';
-import { listStoryDrafts } from '../../../lib/api/storyDrafts';
+import { getWizardPlanRun, resetWizardPlanRun } from '../../homePage/genWizard/wizardPlanRun';
+import { getStoryDraft, listStoryDrafts } from '../../../lib/api/storyDrafts';
 import { getScriptOutline } from '../../../lib/api/scriptWriting';
 import { GENRES, metaLabel } from '../../../storyMeta';
 import { authStore } from '../../../lib/auth/authStore';
@@ -348,7 +349,7 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
       // E. 最近搞的：历史建书草稿与最近创作记录
       try {
         const drafts = await listStoryDrafts();
-        for (const d of drafts.slice(0, 8)) {
+        for (const d of drafts.filter(d => d.status !== "discarded").slice(0, 8)) {
           historyItems.push({
             id: `draft-${d.id}`,
             name: `《${d.title}》`,
@@ -361,7 +362,17 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                 if (target) onSelectStory(target);
                 else onNavigate('write');
               } else if (d.kind === 'gen_wizard') {
-                onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '', resumeDraft: true });
+                void getStoryDraft(d.id).then(saved => {
+                  if (saved.status !== 'pending' || !saved.payload?.outline) throw new Error();
+                  if (getWizardPlanRun().phase === 'running') {
+                    toast.info('正在生成规划，完成后可恢复其他草稿');
+                    return;
+                  }
+                  resetWizardPlanRun();
+                  localStorage.setItem(LS_KEYS.genWizardDraft, JSON.stringify(saved.payload));
+                  localStorage.setItem(LS_KEYS.genWizardDraftId, String(saved.id));
+                  onOpenGenWrite?.({ prompt: '', genre: '', audience: '', length: '', resumeDraft: true });
+                }).catch(() => toast.error('无法恢复这份草稿，请刷新后重试'));
               } else {
                 onNavigate('market');
               }
@@ -656,7 +667,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                         type="button"
                         role="radio"
                         aria-checked={length === opt.value}
-                        tabIndex={-1}
                         className="wb-chip"
                         onClick={() => setLength(opt.value)}
                       >
@@ -675,7 +685,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                         type="button"
                         role="radio"
                         aria-checked={audience === option}
-                        tabIndex={-1}
                         className="wb-chip"
                           onClick={() => setAudience(option)}
                         >
@@ -695,7 +704,6 @@ export default function HomeV2({ onSelectStory, onOpenApiKey, onNavigate, onOpen
                         type="button"
                         role="radio"
                         aria-checked={genre === option}
-                        tabIndex={-1}
                         className="wb-chip"
                         onClick={() => setGenre(option)}
                       >
